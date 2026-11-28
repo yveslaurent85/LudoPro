@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'accounts.dart';
 import 'admin_dashboard.dart';
 import 'admin_manual.dart';
+import 'admin_map.dart';
 import 'cashiers_admin.dart';
 import 'hostess_screen.dart';
 import 'paris_screen.dart';
@@ -281,6 +282,8 @@ class _AdminHomeState extends State<AdminHome> {
                   _section('Joueurs'),
                   _gap(_module(Icons.people_alt_outlined, 'Joueurs', 'Liste, profils, soldes, historique', _blue,
                       () => _open(const AdminPlayersScreen()))),
+                  _gap(_module(Icons.place_outlined, 'Carte des joueurs', 'Inscrits par ville, connectés ou non', _green,
+                      () => _open(const AdminPlayersMapScreen()))),
                   _section('Partenaires et équipes'),
                   _gap(_module(Icons.map_outlined, 'Zones et partenaires', 'Villes, partenaires de zone, commissions', _orange,
                       () => _open(const AdminZonesScreen()))),
