@@ -9292,7 +9292,7 @@ async function adminPlayersMap({ uid, env }) {
 // ======================================================================
 // KATIKA VIRTUAL PLAYERS (KVP) — joueurs virtuels IDENTIFIÉS (badge « Bot ») — Ludo
 // ======================================================================
-// app/kvp            : { enabled (true par défaut), waitSec (90), stepSec (20), maxBots (4), maxStake (1000), blunderPct (35), games (['games']) }
+// app/kvp            : { enabled (true par défaut), waitSec (30) à waitMaxSec (55) : délai aléatoire par table avant le 1er bot, stepSec (20), maxBots (4), maxStake (1000), blunderPct (35), games (['games']) }
 // kvpProfiles/{id}   : { pseudo, style, enabled, aggression 0-100, caution 0-100, busyGame }
 // Un bot est un joueur { uid: 'bot_<id>', name, bot: true } : l'appli l'affiche toujours avec « 🤖 Bot ».
 // Parties avec mise réelle jusqu'à maxStake (1000 FCFA) ; la mise des bots est financée par Katika (kvpFunded), leurs gains restent sur leur compte bot.
@@ -9313,7 +9313,8 @@ async function kvpConfig(env) {
   const c = (await readDoc(env, 'app/kvp')) || {};
   return {
     enabled: c.enabled !== false,
-    waitSec: Math.max(10, intOr(c.waitSec, 90)),
+    waitSec: Math.max(5, intOr(c.waitSec, 30)),
+    waitMaxSec: Math.max(Math.max(5, intOr(c.waitSec, 30)), intOr(c.waitMaxSec, 55)),
     stepSec: Math.max(5, intOr(c.stepSec, 20)),
     maxStake: Math.max(50, Math.min(50000, intOr(c.maxStake, 1000))),
     blunderPct: Math.max(0, Math.min(100, intOr(c.blunderPct, 35))),
@@ -9356,7 +9357,10 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
   // 1er bot : après waitSec sans arrivée ; les suivants : un toutes les stepSec, au fur et à mesure.
   const lastBot = intOr(g0.kvpLastMs, 0);
   const since = Date.now() - (lastBot > 0 ? lastBot : created);
-  const need0 = lastBot > 0 ? cfg.stepSec * 1000 : cfg.waitSec * 1000;
+  let hsh = 0;
+  for (const ch of String(gameId)) hsh = (hsh * 31 + ch.charCodeAt(0)) % 100003;
+  const firstWait = cfg.waitSec + (hsh % (cfg.waitMaxSec - cfg.waitSec + 1)); // entre waitSec et waitMaxSec, fixe pour cette table
+  const need0 = lastBot > 0 ? cfg.stepSec * 1000 : firstWait * 1000;
   if (!force && !(created > 0 && since >= need0)) return { filled: 0, reason: 'early' };
 
   // Profils libres : activés et pas déjà à une autre table.
@@ -9560,7 +9564,8 @@ async function kvpAdminSet({ uid, data, env }) {
     if (c.stepSec !== undefined) set.stepSec = Math.max(5, Math.min(600, intOr(c.stepSec, 20)));
     if (c.maxStake !== undefined) set.maxStake = Math.max(50, Math.min(50000, intOr(c.maxStake, 1000)));
     if (c.blunderPct !== undefined) set.blunderPct = Math.max(0, Math.min(100, intOr(c.blunderPct, 35)));
-    if (c.waitSec !== undefined) set.waitSec = Math.max(10, Math.min(600, intOr(c.waitSec, 60)));
+    if (c.waitSec !== undefined) set.waitSec = Math.max(5, Math.min(600, intOr(c.waitSec, 30)));
+    if (c.waitMaxSec !== undefined) set.waitMaxSec = Math.max(5, Math.min(600, intOr(c.waitMaxSec, 55)));
     if (c.maxBots !== undefined) set.maxBots = Math.max(1, Math.min(5, intOr(c.maxBots, 4)));
     if (Object.keys(set).length) tx.write('app/kvp', { set });
     for (const p of Array.isArray(data.profiles) ? data.profiles : []) {
