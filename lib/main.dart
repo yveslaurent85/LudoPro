@@ -3463,6 +3463,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       final d = snap.data();
       if (d == null || !mounted) return;
       _srv = d['srv'] == true;
+      _kvpDoc = d;
       if (d['over'] == true) setState(() => _lastDoc = d);
       if (snap.metadata.hasPendingWrites) return;
       if (_localRoll) return; // mon propre lancer est en cours
@@ -3519,13 +3520,14 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   // --- Partie « serveur » : le serveur lance le dé et valide les coups -----
   bool _srv = false;
   Timer? _kvpTimer;
+  Map<String, dynamic>? _kvpDoc;
   bool _kvpBusy = false;
 
   /// Fait jouer les joueurs virtuels (🤖 Bot) : un seul joueur humain de la table
   /// (le plus petit identifiant) demande au serveur de jouer leur tour.
   Future<void> _kvpDrive() async {
     final o = widget.online;
-    final d = _latestDoc;
+    final d = _kvpDoc;
     if (o == null || d == null || _kvpBusy || !mounted) return;
     if (d['status'] != 'playing' || d['over'] == true) return;
     final all = [for (final u in (d['uids'] as List? ?? const [])) '$u'];
@@ -3533,6 +3535,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     if (!all.any((u) => u.startsWith('bot_'))) return;
     final me = FirebaseAuth.instance.currentUser?.uid;
     if (me == null || o.spectator || !all.contains(me)) return;
+    if (d['srv'] != true) {
+      if (mounted && !message.startsWith('Bot')) {
+        setState(() => message = 'Bot inactif : partie non gérée par le serveur (SERVER_AUTH=1 manquant dans Cloudflare ?).');
+      }
+      return;
+    }
     _kvpBusy = true;
     try {
       final r = await Wallet.kvpTick(o.gameId);
