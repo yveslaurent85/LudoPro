@@ -1309,7 +1309,7 @@ async function startGame({ uid, data, env }) {
         else throw new HttpError('failed-precondition', 'Forme les binômes avant de lancer la partie.');
       }
     }
-    if ((g.col === 'games' || g.col === 'deuxdes') && String(env.SERVER_AUTH || '') === '1') set.srv = true;
+    if ((g.col === 'games' || g.col === 'deuxdes') && (String(env.SERVER_AUTH || '') === '1' || players.some((p) => p && p.bot === true))) set.srv = true; // les parties avec joueurs virtuels sont toujours gérées par le serveur
     // Ludo lancé à moins de joueurs que de places : les autres peuvent encore
     // entrer tant que personne n'a joué de 6 (voir ludoJoinRunning).
     const cap = intOr(d.maxPlayers, 2);
