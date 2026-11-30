@@ -9527,7 +9527,27 @@ async function kvpTick({ uid, data, env }) {
 /** Administrateur : configuration et profils des joueurs virtuels. */
 async function kvpAdminGet({ uid, env }) {
   requireAdmin(uid, env);
-  return { config: await kvpConfig(env), profiles: await kvpProfiles(env) };
+  return { config: await kvpConfig(env), profiles: await kvpProfilesWithStats(env) };
+}
+/** Profils + statistiques de chaque bot (parties, victoires, bilan Katika = solde - mises financées). */
+async function kvpProfilesWithStats(env) {
+  const list = await kvpProfiles(env);
+  const out = [];
+  for (const p of list) {
+    const u = (await readDoc(env, `users/bot_${p.id}`).catch(() => null)) || {};
+    const played = intOr(u.statPlayed, 0);
+    const won = intOr(u.statWon, 0);
+    out.push({
+      ...p,
+      played,
+      won,
+      winRate: played > 0 ? Math.round((won * 1000) / played) / 10 : 0,
+      staked: intOr(u.kvpFunded, 0),
+      balance: intOr(u.balance, 0),
+      net: intOr(u.balance, 0) - intOr(u.kvpFunded, 0),
+    });
+  }
+  return out;
 }
 async function kvpAdminSet({ uid, data, env }) {
   requireAdmin(uid, env);
@@ -9553,7 +9573,7 @@ async function kvpAdminSet({ uid, data, env }) {
       if (Object.keys(s).length) tx.write(`kvpProfiles/${id}`, { set: s });
     }
   });
-  return { config: await kvpConfig(env), profiles: await kvpProfiles(env) };
+  return { config: await kvpConfig(env), profiles: await kvpProfilesWithStats(env) };
 }
 
 const HANDLERS = {
