@@ -3839,6 +3839,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   bool _isStale(String uid) {
+    if (uid.startsWith('bot_')) return false; // un joueur virtuel n'est jamais « déconnecté » : pas de pilote auto ni de forfait
     final at = _presenceAt[uid] ?? _presenceStart;
     return DateTime.now().difference(at) > const Duration(seconds: staleSeconds);
   }

@@ -6,6 +6,7 @@ import 'admin_manual.dart';
 import 'admin_map.dart';
 import 'cashiers_admin.dart';
 import 'hostess_screen.dart';
+import 'kvp_admin.dart';
 import 'paris_screen.dart';
 import 'player_stats.dart';
 import 'tournaments_screen.dart';
@@ -284,6 +285,8 @@ class _AdminHomeState extends State<AdminHome> {
                       () => _open(const AdminPlayersScreen()))),
                   _gap(_module(Icons.place_outlined, 'Carte des joueurs', 'Inscrits par ville, connectés ou non', _green,
                       () => _open(const AdminPlayersMapScreen()))),
+                  _gap(_module(Icons.smart_toy_outlined, 'Joueurs virtuels', 'Bots : réglages, victoires, bilan Katika', _blue,
+                      () => _open(const AdminKvpScreen()))),
                   _section('Partenaires et équipes'),
                   _gap(_module(Icons.map_outlined, 'Zones et partenaires', 'Villes, partenaires de zone, commissions', _orange,
                       () => _open(const AdminZonesScreen()))),
