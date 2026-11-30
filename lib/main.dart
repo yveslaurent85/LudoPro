@@ -3535,8 +3535,13 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     if (me == null || o.spectator || !all.contains(me)) return;
     _kvpBusy = true;
     try {
-      await Wallet.kvpTick(o.gameId);
-    } catch (_) {
+      final r = await Wallet.kvpTick(o.gameId);
+      // Diagnostic visible (temporaire) : le serveur ne fait pas jouer le bot.
+      if (r['reason'] == 'srv' && mounted) {
+        setState(() => message = 'Bot inactif : partie non gérée par le serveur (variable SERVER_AUTH=1 manquante ?).');
+      }
+    } catch (e) {
+      if (mounted) setState(() => message = 'Bot : ${Wallet.errorText(e)}');
     } finally {
       _kvpBusy = false;
     }
