@@ -3518,6 +3518,31 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   /// Prévient les autres joueurs que je lance le dé.
   // --- Partie « serveur » : le serveur lance le dé et valide les coups -----
   bool _srv = false;
+  Timer? _kvpTimer;
+  bool _kvpBusy = false;
+
+  /// Fait jouer les joueurs virtuels (🤖 Bot) : un seul joueur humain de la table
+  /// (le plus petit identifiant) demande au serveur de jouer leur tour.
+  Future<void> _kvpDrive() async {
+    final o = widget.online;
+    final d = _latestDoc;
+    if (o == null || d == null || _kvpBusy || !mounted) return;
+    if (d['hasBots'] != true || d['status'] != 'playing' || d['over'] == true) return;
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    final humans = [for (final u in (d['uids'] as List? ?? const [])) '$u']
+        .where((u) => !u.startsWith('bot_'))
+        .toList()
+      ..sort();
+    if (me == null || humans.isEmpty || humans.first != me) return;
+    _kvpBusy = true;
+    try {
+      await Wallet.kvpTick(o.gameId);
+    } catch (_) {
+    } finally {
+      _kvpBusy = false;
+    }
+  }
+
   bool _rollHold = false;
   Map<String, dynamic>? _latestDoc;
 
@@ -3798,6 +3823,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
     beat();
     _beat = Timer.periodic(const Duration(seconds: 5), (_) => beat());
+    _kvpTimer = Timer.periodic(const Duration(seconds: 2), (_) => _kvpDrive());
 
     // On note quand la présence de chacun a changé pour la dernière fois
     // (horloge locale : pas de décalage entre téléphones).
@@ -4138,6 +4164,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     _capSub?.cancel();
     _replaySub?.cancel();
     _beat?.cancel();
+    _kvpTimer?.cancel();
     _presenceSub?.cancel();
     _reactions?.dispose();
     _autoTimer?.cancel();

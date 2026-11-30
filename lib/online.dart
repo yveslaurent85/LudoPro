@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -48,6 +49,9 @@ List<int> _startPawns(int count, bool startOut, [bool startDoor = false]) =>
       count,
       (i) => startOut ? 43 + (i % 2) : (startDoor ? 0 : -1),
     );
+
+/// Nom affiché d'un joueur : les joueurs virtuels sont toujours signalés « Bot ».
+String _pname(Map p) => p['bot'] == true ? '${p['name']} 🤖 Bot' : '${p['name']}';
 
 /// Infos passées au plateau de jeu quand la partie est en ligne.
 class OnlineSession {
@@ -871,7 +875,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
               Builder(
                 builder: (context) {
                   final d = doc.data();
-                  final names = _playersOf(d).map((p) => '${p['name']}');
+                  final names = _playersOf(d).map((p) => _pname(p));
                   final team = d['teamMode'] == true ? ' • 2v2' : '';
                   final when = _createdText(d['createdAt']);
                   return _tile(
@@ -1588,6 +1592,17 @@ class OnlineGameRoom extends StatelessWidget {
                           "joueurs (même si la salle n'est pas pleine).",
                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
+                if (d['hasBots'] == true)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      tr('🤖 Des joueurs virtuels (badge « Bot ») complètent cette table.',
+                          '🤖 Virtual players (marked “Bot”) are filling this table.'),
+                      style: const TextStyle(color: Color(0xFFFFE082), fontSize: 12, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                if (d['hostUid'] == uid && players.length < max)
+                  _KvpFiller(gameId: gameId, createdAt: d['createdAt']),
                 if (d['stake'] != null) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -1668,7 +1683,7 @@ class OnlineGameRoom extends StatelessWidget {
                         Expanded(
                           child: Text(
                             i < players.length
-                                ? '${players[i]['name']}'
+                                ? _pname(players[i]) +
                                     '${paid.contains(players[i]['uid']) ? ' ✅' : ''}'
                                     '${d['dbl'] == true && i < 2 ? tr('  (2 cases)', '  (2 seats)') : ''}'
                                     '${teamOn && partners[i] != -1 && partners[i] < players.length ? '  🤝 ${players[partners[i]]['name']}' : ''}'
@@ -1762,7 +1777,7 @@ class OnlineGameRoom extends StatelessWidget {
               mySeat: -1,
               spectator: true,
               replay: replay,
-              names: [for (final p in players) '${p['name']}'],
+              names: [for (final p in players) _pname(p)],
               uids: [for (final p in players) '${p['uid']}'],
             ),
           );
@@ -1795,7 +1810,7 @@ class OnlineGameRoom extends StatelessWidget {
             gameId: gameId,
             uid: user.uid,
             mySeat: seat,
-            names: [for (final p in players) '${p['name']}'],
+            names: [for (final p in players) _pname(p)],
             uids: [for (final p in players) '${p['uid']}'],
           ),
         );
@@ -1804,6 +1819,56 @@ class OnlineGameRoom extends StatelessWidget {
   }
 }
 
+
+/// Après 1 min 30 d'attente, le créateur demande au serveur de compléter la table avec des
+/// joueurs virtuels (le serveur décide : option activée, mise ≤ 1000 FCFA, profils libres, un bot à la fois).
+class _KvpFiller extends StatefulWidget {
+  const _KvpFiller({required this.gameId, required this.createdAt});
+
+  final String gameId;
+  final dynamic createdAt;
+
+  @override
+  State<_KvpFiller> createState() => _KvpFillerState();
+}
+
+class _KvpFillerState extends State<_KvpFiller> {
+  Timer? _t;
+  bool _stop = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 6), (_) => _check());
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    if (_stop || _busy || !mounted) return;
+    final c = widget.createdAt;
+    if (c is! Timestamp) return;
+    if (DateTime.now().difference(c.toDate()).inSeconds < 88) return;
+    _busy = true;
+    try {
+      final r = await Wallet.kvpFill(widget.gameId);
+      final reason = '${r['reason'] ?? ''}';
+      if (reason == 'off' || reason == 'mode' || reason == 'srv') _stop = true;
+    } catch (_) {
+      _stop = true;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
 
 /// Invitation de binôme : grande bannière dorée qui pulse, impossible à rater.
 class _InviteBanner extends StatefulWidget {

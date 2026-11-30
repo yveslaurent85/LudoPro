@@ -56,7 +56,7 @@ class Wallet {
   /// Mise minimale, et mises proposées.
   static const int minStake = 50;
   /// 0 = partie gratuite.
-  static const List<int> stakes = [50, 100, 200, 500, 1000, 2000, 5000];
+  static const List<int> stakes = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
 
   static String stakeLabel(int v) => v == 0 ? 'Gratuit' : '$v';
 
@@ -464,6 +464,17 @@ class Wallet {
   /// Administrateur : joueurs inscrits par ville, avec leur état connecté / non connecté.
   static Future<Map<String, dynamic>> adminPlayersMap() =>
       _call('adminPlayersMap', <String, dynamic>{});
+
+  /// Joueurs virtuels : le créateur demande de compléter la table / un humain fait jouer un bot.
+  static Future<Map<String, dynamic>> kvpFill(String gameId) =>
+      _call('kvpFill', <String, dynamic>{'gameId': gameId});
+  static Future<Map<String, dynamic>> kvpTick(String gameId) =>
+      _call('kvpTick', <String, dynamic>{'gameId': gameId});
+
+  /// Administrateur : réglages des joueurs virtuels (activation, délai, mise max, niveau).
+  static Future<Map<String, dynamic>> kvpAdminGet() => _call('kvpAdminGet', <String, dynamic>{});
+  static Future<Map<String, dynamic>> kvpAdminSet(Map<String, dynamic> config) =>
+      _call('kvpAdminSet', <String, dynamic>{'config': config});
 
   static Future<Map<String, dynamic>> myRole() => _call('myRole', <String, dynamic>{});
 
