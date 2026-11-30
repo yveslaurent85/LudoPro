@@ -22,7 +22,7 @@
 // Exception : /campay/webhook est appelé par Campay (sans connexion joueur).
 
 const WELCOME = 0; // plus de jetons offerts : seul l'argent réel compte
-const MIN_STAKE = 100; // mise minimale
+const MIN_STAKE = 50; // mise minimale
 const MAX_STAKE = 250000; // mise maximale
 const MIN_CAPTURE = 100; // capture payante : montant minimum par pion
 const MAX_CAPTURE = 5000; // et maximum
@@ -962,8 +962,8 @@ async function payStake({ uid, data, env }) {
     }
 
     const perSeat = stakeFor(d, uid);
-    if (perSeat > 0 && (perSeat < MIN_STAKE || perSeat > MAX_STAKE)) {
-      throw new HttpError('failed-precondition', 'Mise invalide.');
+    if (perSeat <= 0 || perSeat < MIN_STAKE || perSeat > MAX_STAKE) {
+      throw new HttpError('failed-precondition', 'Mise invalide : les parties gratuites sont désactivées.');
     }
     const stake = perSeat * seatsOf(d, uid); // 2 places = 2 mises
     // Mises différentes : les deux doivent être payantes (ou les deux gratuites).
@@ -1588,7 +1588,7 @@ async function settleGameCore({ uid, data, env }) {
  *  c'est bien lui) et crée la partie. `game` = 'ludo' ou 'deuxdes'. */
 async function startLocalGame({ uid: hostUid, data, env }) {
   const stake = intOr(data.stake, -1);
-  if (stake < 0 || (stake > 0 && (stake < MIN_STAKE || stake > MAX_STAKE))) {
+  if (stake <= 0 || stake < MIN_STAKE || stake > MAX_STAKE) {
     throw new HttpError('invalid-argument', 'Mise invalide.');
   }
   const game =
@@ -5639,8 +5639,8 @@ function cardsGameOf(v) {
   return v;
 }
 
-/** FAP-FAP et ANTI-COTE démarrent à 50 FCFA ; les autres jeux de cartes à MIN_STAKE. */
-const CARDS_MIN_STAKE_LOW = 50;
+/** FAP-FAP et ANTI-COTE démarrent à 25 FCFA ; les autres jeux de cartes à MIN_STAKE. */
+const CARDS_MIN_STAKE_LOW = 25;
 function cardsMinStake(game) {
   return game === 'fapfap' || game === 'anticote' ? CARDS_MIN_STAKE_LOW : MIN_STAKE;
 }
@@ -5648,8 +5648,8 @@ function cardsMinStake(game) {
 function cardsStakeOf(data, game) {
   const stake = intOr(data.stake, 0);
   const min = cardsMinStake(game);
-  if (stake !== 0 && (stake < min || stake > MAX_STAKE)) {
-    throw new HttpError('invalid-argument', `Mise : 0 (gratuit) ou entre ${min} et ${MAX_STAKE} FCFA.`);
+  if (stake < min || stake > MAX_STAKE) {
+    throw new HttpError('invalid-argument', `Mise : entre ${min} et ${MAX_STAKE} FCFA.`);
   }
   return stake;
 }
