@@ -29,11 +29,74 @@
       border: 5px solid rgba(255, 255, 255, 0.25); border-top-color: #FFC21A;
       animation: katika-spin 0.9s linear infinite;
     }
+    #katika-boot .bar {
+      margin-top: 26px; width: min(70vw, 300px); height: 12px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.22); overflow: hidden;
+    }
+    #katika-boot .bar > i {
+      display: block; height: 100%; width: 0%; border-radius: 8px;
+      background: linear-gradient(90deg, #FFC21A, #FFE082); transition: width 0.25s ease-out;
+    }
+    #katika-boot .pct {
+      margin-top: 12px; font: 700 18px Roboto, Arial, sans-serif; font-style: normal;
+      letter-spacing: 0.5px; color: #fff;
+    }
     @keyframes katika-spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
-  <div id="katika-boot"><div>Katika</div><div class="ring"></div></div>
+  <div id="katika-boot"><div>Katika</div><div class="bar"><i id="katika-bar"></i></div><div class="pct" id="katika-pct">Chargement 0 %</div></div>
+  <script>
+    // Pourcentage de chargement : vrai si le serveur donne la taille du fichier,
+    // sinon progression estimée qui ralentit vers 95 % ; 100 % dès que l'appli s'affiche.
+    (function () {
+      var boot = document.getElementById('katika-boot');
+      var bar = document.getElementById('katika-bar');
+      var txt = document.getElementById('katika-pct');
+      var real = 0, fake = 0, shown = 0, done = false;
+      function render(p) {
+        p = Math.max(shown, Math.min(100, Math.floor(p)));
+        shown = p;
+        bar.style.width = p + '%';
+        txt.textContent = 'Chargement ' + p + ' %';
+      }
+      var t0 = Date.now();
+      var timer = setInterval(function () {
+        if (done) return;
+        var s = (Date.now() - t0) / 1000;
+        fake = 95 * (1 - Math.exp(-s / 6));
+        render(Math.max(fake, real * 0.95));
+      }, 120);
+      function finish() {
+        if (done) return;
+        done = true; clearInterval(timer); render(100);
+        setTimeout(function () { if (boot && boot.parentNode) boot.parentNode.removeChild(boot); }, 350);
+      }
+      // Progression réelle du téléchargement de l'appli (le fichier reste ensuite en cache).
+      try {
+        fetch('main.dart.js').then(function (r) {
+          var total = parseInt(r.headers.get('content-length') || '0', 10);
+          if (!r.body || !total) return;
+          var rd = r.body.getReader(), got = 0;
+          (function pump() {
+            return rd.read().then(function (x) {
+              if (x.done) { real = 100; return; }
+              got += x.value.length; real = Math.min(100, got * 100 / total); return pump();
+            });
+          })();
+        }).catch(function () {});
+      } catch (e) {}
+      // Fin : dès que Flutter a affiché son premier écran.
+      var mo = new MutationObserver(function () {
+        if (document.querySelector('flt-glass-pane, flutter-view')) {
+          setTimeout(finish, 600);
+          mo.disconnect();
+        }
+      });
+      mo.observe(document.documentElement, { childList: true, subtree: true });
+      setTimeout(finish, 45000);
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
