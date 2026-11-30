@@ -5,9 +5,9 @@ import 'accounts.dart';
 import 'lang.dart';
 
 /// Mise maximale autorisée (doit être la même que MAX_STAKE dans worker.js).
-const int kMaxStake = 250000;
+const int kMaxStake = 50000;
 
-/// 250000 -> « 250 000 ».
+/// 50000 -> « 50 000 ».
 String _fmtSpaces(int v) {
   final s = v.toString();
   final b = StringBuffer();
@@ -229,7 +229,7 @@ class _BetAmountFieldState extends State<BetAmountField> {
 
   void _typed(String t) {
     final v = int.tryParse(t) ?? 0;
-    final out = (v < _min || v > kMaxStake) ? -1 : v;
+    final out = (v < Wallet.minStake || v > kMaxStake) ? -1 : v;
     _last = out;
     widget.onChanged(out);
   }
@@ -273,9 +273,9 @@ class _BetAmountFieldState extends State<BetAmountField> {
         const SizedBox(height: 6),
         Text(
           tr(
-            'Minimum : ${_fmtSpaces(_min)} FCFA  ·  '
+            'Minimum : ${_fmtSpaces(Wallet.minStake)} FCFA  ·  '
                 'Maximum : ${_fmtSpaces(kMaxStake)} FCFA',
-            'Minimum: ${_fmtSpaces(_min)} FCFA  ·  '
+            'Minimum: ${_fmtSpaces(Wallet.minStake)} FCFA  ·  '
                 'Maximum: ${_fmtSpaces(kMaxStake)} FCFA',
           ),
           style: TextStyle(
