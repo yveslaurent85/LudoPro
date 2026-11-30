@@ -54,9 +54,9 @@ class Wallet {
   static const int welcomeBonus = 0;
 
   /// Mise minimale, et mises proposées.
-  static const int minStake = 100;
+  static const int minStake = 50;
   /// 0 = partie gratuite.
-  static const List<int> stakes = [0, 100, 200, 500, 1000, 2000, 5000];
+  static const List<int> stakes = [50, 100, 200, 500, 1000, 2000, 5000];
 
   static String stakeLabel(int v) => v == 0 ? 'Gratuit' : '$v';
 

@@ -1556,7 +1556,7 @@ class _CardsSetup extends StatefulWidget {
 
 class _CardsSetupState extends State<_CardsSetup> {
   int _n = 2;
-  int _stake = 0;
+  int _stake = Wallet.minStake;
   bool _starting = false;
   final Map<int, PlayerAccount> _acc = {};
   final List<TextEditingController> _c = List.generate(6, (_) => TextEditingController());
@@ -1759,14 +1759,6 @@ class _CardsSetupState extends State<_CardsSetup> {
               style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           StakeField(stake: _stake, players: _n, local: true, onChanged: (v) => setState(() => _stake = v)),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => setState(() => _stake = 0),
-              child: Text(tr('Jouer gratuit', 'Play for free'),
-                  style: TextStyle(color: _stake == 0 ? _gold : Colors.white70, fontWeight: FontWeight.w800)),
-            ),
-          ),
         ],
         Text(
           _paid
@@ -2873,7 +2865,7 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
   Timer? _timer;
   List<Map<String, dynamic>> _open = [];
   List<Map<String, dynamic>> _mine = [];
-  int _stake = 0;
+  int _stake = Wallet.minStake;
   int _max = 4;
   bool _public = true;
   bool _busy = false;
@@ -3135,7 +3127,7 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
               const SizedBox(height: 6),
               Text(tr('Mise de chaque joueur (0 = gratuit)', "Each player's stake (0 = free)"),
                   style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              StakeField(stake: _stake, players: _max, min: (widget.game == 'fapfap' || widget.game == 'anticote') ? 50 : 0, onChanged: (v) => setState(() => _stake = v)),
+              StakeField(stake: _stake, players: _max, min: (widget.game == 'fapfap' || widget.game == 'anticote') ? 25 : 0, onChanged: (v) => setState(() => _stake = v)),
               if (widget.game == 'fapfap' || widget.game == 'anticote' || widget.game == 'tchek')
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
@@ -3154,14 +3146,6 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
                     style: const TextStyle(color: _goldSoft, fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                 ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => setState(() => _stake = 0),
-                  child: Text(tr('Jouer gratuit', 'Play for free'),
-                      style: TextStyle(color: _stake == 0 ? _gold : Colors.white70, fontWeight: FontWeight.w800)),
-                ),
-              ),
               Text(tr('Nombre de joueurs maximum', 'Maximum players'),
                   style: const TextStyle(color: Colors.white70, fontSize: 12)),
               Wrap(spacing: 8, children: [
