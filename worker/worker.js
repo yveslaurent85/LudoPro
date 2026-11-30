@@ -23,7 +23,7 @@
 
 const WELCOME = 0; // plus de jetons offerts : seul l'argent réel compte
 const MIN_STAKE = 50; // mise minimale
-const MAX_STAKE = 250000; // mise maximale
+const MAX_STAKE = 50000; // mise maximale
 const MIN_CAPTURE = 100; // capture payante : montant minimum par pion
 const MAX_CAPTURE = 5000; // et maximum
 const COMMISSION_PERCENT = 5; // en ligne : part gardée par Katika sur la cagnotte (0-100)
@@ -1275,6 +1275,7 @@ async function startGame({ uid, data, env }) {
       let pot = 0;
       ids.forEach((u, i) => {
         const st = stakeTotal(d, u);
+        if (isBotUid(u)) { pot += st; return; } // joueur virtuel : mise financée par Katika
         if ((st > 0 || capNeed > 0) && balanceOf(docs[i]) < st + capNeed) {
           const pl = players.find((p) => p.uid === u);
           short.push((pl && pl.name) || 'Un joueur');
@@ -1289,6 +1290,7 @@ async function startGame({ uid, data, env }) {
       }
       ids.forEach((u) => {
         const st = stakeTotal(d, u);
+        if (isBotUid(u)) { if (st > 0) tx.write(`users/${u}`, { incr: { kvpFunded: st } }); return; }
         if (st > 0) tx.write(`users/${u}`, { incr: { balance: -st } });
       });
       set.charged = true;
@@ -8125,6 +8127,7 @@ async function maybeSweep(env, force = false) {
       tx.write('app/sweep', { set: { lastMs: now } });
     });
     const n = await sweepWaitingGames(env);
+    try { await kvpFillTables(env); } catch (e) { console.error('kvpFillTables', e); }
     return n;
   } catch (e) {
     console.error('maybeSweep', e);
@@ -9284,6 +9287,275 @@ async function adminPlayersMap({ uid, env }) {
   return { now, total: docs.length, online, day, truncated: docs.length >= LIMIT, cities: list };
 }
 
+
+// ======================================================================
+// KATIKA VIRTUAL PLAYERS (KVP) — joueurs virtuels IDENTIFIÉS (badge « Bot ») — Ludo
+// ======================================================================
+// app/kvp            : { enabled (true par défaut), waitSec (90), stepSec (20), maxBots (4), maxStake (1000), blunderPct (35), games (['games']) }
+// kvpProfiles/{id}   : { pseudo, style, enabled, aggression 0-100, caution 0-100, busyGame }
+// Un bot est un joueur { uid: 'bot_<id>', name, bot: true } : l'appli l'affiche toujours avec « 🤖 Bot ».
+// Parties avec mise réelle jusqu'à maxStake (1000 FCFA) ; la mise des bots est financée par Katika (kvpFunded), leurs gains restent sur leur compte bot.
+// Les dés restent aléatoires et identiques pour tous : le niveau du bot se règle seulement par sa façon de jouer (blunderPct).
+// Les profils et la config se modifient sans toucher au code (Firestore ou kvpAdminSet).
+
+const KVP_DEFAULT_PROFILES = [
+  { id: 'kvp1', pseudo: 'Couptout', style: 'agressif', aggression: 85, caution: 25 },
+  { id: 'kvp2', pseudo: 'Colonnel', style: 'stratège', aggression: 55, caution: 75 },
+  { id: 'kvp3', pseudo: 'Jackson', style: 'équilibré', aggression: 50, caution: 50 },
+  { id: 'kvp4', pseudo: 'Fil barbelés', style: 'défensif', aggression: 25, caution: 90 },
+  { id: 'kvp5', pseudo: 'Efficace', style: 'opportuniste', aggression: 70, caution: 50 },
+];
+const KVP_THINK_MS = 1500; // délai entre deux actions d'un bot
+const isBotUid = (u) => typeof u === 'string' && u.startsWith('bot_');
+
+async function kvpConfig(env) {
+  const c = (await readDoc(env, 'app/kvp')) || {};
+  return {
+    enabled: c.enabled !== false,
+    waitSec: Math.max(10, intOr(c.waitSec, 90)),
+    stepSec: Math.max(5, intOr(c.stepSec, 20)),
+    maxStake: Math.max(50, Math.min(50000, intOr(c.maxStake, 1000))),
+    blunderPct: Math.max(0, Math.min(100, intOr(c.blunderPct, 35))),
+    maxBots: Math.min(5, Math.max(1, intOr(c.maxBots, 4))),
+    games: Array.isArray(c.games) && c.games.length ? c.games.map(String) : ['games'],
+  };
+}
+
+/** Profils (créés avec les valeurs par défaut au premier appel). */
+async function kvpProfiles(env) {
+  let list = await queryDocs(env, 'kvpProfiles', undefined, 20).catch(() => []);
+  if (!list.length) {
+    await runTx(env, async (tx) => {
+      for (const p of KVP_DEFAULT_PROFILES) {
+        tx.write(`kvpProfiles/${p.id}`, { set: { pseudo: p.pseudo, style: p.style, aggression: p.aggression, caution: p.caution, enabled: true, busyGame: '' } });
+        tx.write(`users/bot_${p.id}`, { set: { pseudo: p.pseudo, isBot: true, balance: 0 } });
+      }
+    });
+    list = KVP_DEFAULT_PROFILES.map((p) => ({ ...p, enabled: true, busyGame: '' }));
+  }
+  return list.map((p) => ({ ...p, id: String(p.id) }));
+}
+
+/** Remplit une table incomplète avec des bots (après le délai d'attente). */
+async function kvpFillOne(env, col, gameId, { force = false } = {}) {
+  const cfg = await kvpConfig(env);
+  if (!cfg.enabled || !cfg.games.includes(col)) return { filled: 0, reason: 'off' };
+  const g0 = await readDoc(env, `${col}/${gameId}`);
+  if (!g0 || g0.status !== 'waiting' || g0.over === true || g0.settled === true) return { filled: 0 };
+  // Mise réelle uniquement, plafonnée (aucun bot au-dessus de maxStake), salle « différée » (mise prélevée au lancement).
+  const stBase = Math.max(0, intOr(g0.stake, 0));
+  const stOpp = g0.stakeOpp === undefined || g0.stakeOpp === null ? stBase : Math.max(0, intOr(g0.stakeOpp, 0));
+  if (stBase <= 0 || stOpp <= 0 || Math.max(stBase, stOpp) > cfg.maxStake || g0.deferred !== true || g0.private === true || g0.teamMode === true || intOr(g0.capturePay, 0) > 0) {
+    return { filled: 0, reason: 'mode' };
+  }
+  const cap = intOr(g0.maxPlayers, 2);
+  const pl0 = playersOf(g0);
+  if (pl0.length < 1 || pl0.length >= cap) return { filled: 0 };
+  const created = typeof g0.createdAt === 'string' ? Date.parse(g0.createdAt) : 0;
+  // 1er bot : après waitSec sans arrivée ; les suivants : un toutes les stepSec, au fur et à mesure.
+  const lastBot = intOr(g0.kvpLastMs, 0);
+  const since = Date.now() - (lastBot > 0 ? lastBot : created);
+  const need0 = lastBot > 0 ? cfg.stepSec * 1000 : cfg.waitSec * 1000;
+  if (!force && !(created > 0 && since >= need0)) return { filled: 0, reason: 'early' };
+
+  // Profils libres : activés et pas déjà à une autre table.
+  const all = (await kvpProfiles(env)).filter((p) => p.enabled !== false);
+  const free = [];
+  const inGame = new Set(pl0.map((p) => p.uid));
+  for (const p of all) {
+    if (inGame.has(`bot_${p.id}`)) continue;
+    if (p.busyGame && p.busyGame !== gameId) {
+      const bg = await readDoc(env, `games/${p.busyGame}`).catch(() => null);
+      if (bg && (bg.status === 'waiting' || bg.status === 'playing') && bg.over !== true) continue;
+    }
+    free.push(p);
+  }
+  const botsIn = pl0.filter((p) => p.bot === true).length;
+  const need = Math.min(1, cap - pl0.length, cfg.maxBots - botsIn, free.length);
+  if (need <= 0) return { filled: 0, reason: 'nobody' };
+  for (let i = free.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [free[i], free[j]] = [free[j], free[i]];
+  }
+  const picks = free.slice(0, need);
+
+  const ok = await runTx(env, async (tx) => {
+    const g = await tx.get(`${col}/${gameId}`);
+    if (!g || g.status !== 'waiting') return false;
+    const pl = playersOf(g);
+    if (pl.length >= cap || pl.length < 1) return false;
+    const room = Math.min(picks.length, cap - pl.length);
+    const use = picks.slice(0, room);
+    const botPlayers = use.map((p) => ({ uid: `bot_${p.id}`, name: String(p.pseudo || 'Bot'), bot: true }));
+    tx.write(`${col}/${gameId}`, {
+      set: {
+        players: [...pl, ...botPlayers],
+        bots: [...(Array.isArray(g.bots) ? g.bots : []), ...use.map((p) => `bot_${p.id}`)],
+        hasBots: true,
+        kvpLastMs: Date.now(),
+        msg: 'Des joueurs virtuels (🤖 Bot) ont rejoint la table.',
+      },
+      union: { uids: botPlayers.map((b) => b.uid), paid: botPlayers.map((b) => b.uid) },
+    });
+    for (const p of use) tx.write(`kvpProfiles/${p.id}`, { set: { busyGame: gameId } });
+    return use.length;
+  });
+  if (!ok) return { filled: 0 };
+  // Table pleine : le serveur lance la partie au nom du créateur.
+  const g1 = await readDoc(env, `${col}/${gameId}`);
+  if (g1 && g1.status === 'waiting' && playersOf(g1).length >= cap && g1.hostUid && !isBotUid(g1.hostUid)) {
+    try {
+      await startGame({ uid: g1.hostUid, data: { gameId }, env });
+    } catch (e) {
+      console.error('kvp start', gameId, e && e.message);
+    }
+  }
+  return { filled: ok };
+}
+
+/** Un joueur de la table demande le remplissage (appelé par l'appli après le délai). */
+async function kvpFill({ uid, data, env }) {
+  const gameId = idOf(data);
+  const col = 'games';
+  const g = await readDoc(env, `${col}/${gameId}`);
+  if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
+  if (!(Array.isArray(g.uids) ? g.uids : []).includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+  return kvpFillOne(env, col, gameId);
+}
+
+/** Balayage planifié : remplit les tables qui attendent depuis assez longtemps. */
+async function kvpFillTables(env) {
+  const cfg = await kvpConfig(env);
+  if (!cfg.enabled) return 0;
+  let n = 0;
+  for (const col of cfg.games) {
+    if (col !== 'games') continue;
+    const docs = await queryDocs(env, col, eqFilter('status', 'waiting'), 100).catch(() => []);
+    for (const d of docs) {
+      try {
+        const r = await kvpFillOne(env, col, d.id);
+        n += r.filled || 0;
+      } catch (e) {
+        console.error('kvp fill', d.id, e && e.message);
+      }
+    }
+  }
+  return n;
+}
+
+/** Choix du pion par un bot, selon son profil (agressivité / prudence). */
+function kvpPickMove(d, cur, prof, blunder = 0) {
+  const aggr = intOr(prof && prof.aggression, 50);
+  const caut = intOr(prof && prof.caution, 50);
+  const dv = intOr(d.dice, 1);
+  const legal = ludoLegal(d, cur, dv);
+  const safe = ludoSafeCells(d);
+  const old = ludoPawns(d, cur);
+  if (legal.length > 1 && Math.random() * 100 < blunder) return legal[Math.floor(Math.random() * legal.length)];
+  let best = legal[0];
+  let bestScore = -Infinity;
+  for (const i of legal) {
+    const c = JSON.parse(JSON.stringify(d));
+    const r = ludoApplyMove(c, i);
+    const np = ludoPawns(c, cur)[i];
+    let s = 0;
+    if (r.won) s += 1000;
+    s += r.victims.length * (40 + aggr * 1.2);
+    if (old[i] === -1) s += 30 + aggr * 0.3; // sortir un pion
+    if (np === 56) s += 50;
+    s += (np - old[i]) * 0.8;
+    if (np >= 0 && np < 51) {
+      const abs = (LUDO_START[cur] + np) % 52;
+      if (safe.has(abs)) s += caut * 0.3;
+      else {
+        // exposé : un adversaire est 1 à 6 cases derrière
+        let exposed = false;
+        for (const o of ludoColors(c)) {
+          if (o === cur || ludoIsMate(c, o, cur)) continue;
+          for (const q of ludoPawns(c, o)) {
+            if (q >= 0 && q < 51 && ((abs - (LUDO_START[o] + q) % 52 + 52) % 52) >= 1 && ((abs - (LUDO_START[o] + q) % 52 + 52) % 52) <= 6) exposed = true;
+          }
+        }
+        if (exposed && !ludoIsBlock(c, cur, np)) s -= caut * 0.5;
+      }
+    }
+    s += Math.random() * 6; // un peu d'imprévu
+    if (s > bestScore) {
+      bestScore = s;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** Fait jouer UNE action au bot dont c'est le tour (appelé par les joueurs de la table). */
+async function kvpTick({ uid, data, env }) {
+  const gameId = idOf(data);
+  const d = await readDoc(env, `games/${gameId}`);
+  if (!d || d.status !== 'playing' || d.over === true || d.srv !== true) return { idle: true };
+  const uids = Array.isArray(d.uids) ? d.uids : [];
+  if (!uids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+  const colors = ludoColors(d);
+  const cur = intOr(d.cur, 0);
+  const botUid = uids[colors.indexOf(cur)];
+  if (!isBotUid(botUid) || ludoActive(d).indexOf(cur) < 0) return { idle: true };
+  const rp = Array.isArray(d.rp) ? d.rp : [];
+  let last = 0;
+  if (rp.length) {
+    try { last = intOr(JSON.parse(rp[rp.length - 1])[0], 0); } catch (_) {}
+  } else {
+    last = typeof d.startedAt === 'string' ? Date.parse(d.startedAt) || 0 : 0;
+  }
+  if (Date.now() - last < KVP_THINK_MS) return { wait: true };
+  const prof = (await readDoc(env, `kvpProfiles/${botUid.replace(/^bot_/, '')}`)) || {};
+  const base = { gameId };
+  if (d.hasRolled !== true) {
+    await ludoAct({ uid: botUid, data: { ...base, act: 'roll' }, env });
+    return { ok: true, act: 'roll' };
+  }
+  const dv = intOr(d.dice, 1);
+  if (ludoLegal(d, cur, dv).length === 0) {
+    await ludoAct({ uid: botUid, data: { ...base, act: 'pass' }, env });
+    return { ok: true, act: 'pass' };
+  }
+  const cfg = await kvpConfig(env);
+  const pawn = kvpPickMove(d, cur, prof, cfg.blunderPct);
+  await ludoAct({ uid: botUid, data: { ...base, act: 'move', pawn }, env });
+  return { ok: true, act: 'move' };
+}
+
+/** Administrateur : configuration et profils des joueurs virtuels. */
+async function kvpAdminGet({ uid, env }) {
+  requireAdmin(uid, env);
+  return { config: await kvpConfig(env), profiles: await kvpProfiles(env) };
+}
+async function kvpAdminSet({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const c = data.config || {};
+  await runTx(env, async (tx) => {
+    const set = {};
+    if (typeof c.enabled === 'boolean') set.enabled = c.enabled;
+    if (c.stepSec !== undefined) set.stepSec = Math.max(5, Math.min(600, intOr(c.stepSec, 20)));
+    if (c.maxStake !== undefined) set.maxStake = Math.max(50, Math.min(50000, intOr(c.maxStake, 1000)));
+    if (c.blunderPct !== undefined) set.blunderPct = Math.max(0, Math.min(100, intOr(c.blunderPct, 35)));
+    if (c.waitSec !== undefined) set.waitSec = Math.max(10, Math.min(600, intOr(c.waitSec, 60)));
+    if (c.maxBots !== undefined) set.maxBots = Math.max(1, Math.min(5, intOr(c.maxBots, 4)));
+    if (Object.keys(set).length) tx.write('app/kvp', { set });
+    for (const p of Array.isArray(data.profiles) ? data.profiles : []) {
+      const id = String(p.id || '').replace(/[^a-z0-9]/gi, '');
+      if (!id) continue;
+      const s = {};
+      if (typeof p.enabled === 'boolean') s.enabled = p.enabled;
+      if (typeof p.pseudo === 'string' && p.pseudo.trim()) s.pseudo = p.pseudo.trim().slice(0, 24);
+      if (p.aggression !== undefined) s.aggression = Math.max(0, Math.min(100, intOr(p.aggression, 50)));
+      if (p.caution !== undefined) s.caution = Math.max(0, Math.min(100, intOr(p.caution, 50)));
+      if (typeof p.style === 'string') s.style = p.style.slice(0, 24);
+      if (Object.keys(s).length) tx.write(`kvpProfiles/${id}`, { set: s });
+    }
+  });
+  return { config: await kvpConfig(env), profiles: await kvpProfiles(env) };
+}
+
 const HANDLERS = {
   adminPlayerInfo,
   adminDebitAccount,
@@ -9324,6 +9596,10 @@ const HANDLERS = {
   ludoJoinRunning,
   appPing,
   adminPlayersMap,
+  kvpFill,
+  kvpTick,
+  kvpAdminGet,
+  kvpAdminSet,
   startGame,
   captureFee,
   adminPlayers,
