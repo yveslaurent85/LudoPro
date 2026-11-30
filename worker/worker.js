@@ -9493,7 +9493,8 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
 async function kvpTick({ uid, data, env }) {
   const gameId = idOf(data);
   const d = await readDoc(env, `games/${gameId}`);
-  if (!d || d.status !== 'playing' || d.over === true || d.srv !== true) return { idle: true };
+  if (!d || d.status !== 'playing' || d.over === true) return { idle: true, reason: 'state' };
+  if (d.srv !== true) return { idle: true, reason: 'srv' };
   const uids = Array.isArray(d.uids) ? d.uids : [];
   if (!uids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
   const colors = ludoColors(d);
