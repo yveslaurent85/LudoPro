@@ -3527,13 +3527,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     final o = widget.online;
     final d = _latestDoc;
     if (o == null || d == null || _kvpBusy || !mounted) return;
-    if (d['hasBots'] != true || d['status'] != 'playing' || d['over'] == true) return;
+    if (d['status'] != 'playing' || d['over'] == true) return;
+    final all = [for (final u in (d['uids'] as List? ?? const [])) '$u'];
+    // Détecté d'après les joueurs (marche aussi après « Rejouer »), pas d'après un indicateur.
+    if (!all.any((u) => u.startsWith('bot_'))) return;
     final me = FirebaseAuth.instance.currentUser?.uid;
-    final humans = [for (final u in (d['uids'] as List? ?? const [])) '$u']
-        .where((u) => !u.startsWith('bot_'))
-        .toList()
-      ..sort();
-    if (me == null || humans.isEmpty || humans.first != me) return;
+    if (me == null || o.spectator || !all.contains(me)) return;
     _kvpBusy = true;
     try {
       await Wallet.kvpTick(o.gameId);
