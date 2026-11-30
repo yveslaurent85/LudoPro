@@ -8766,6 +8766,7 @@ async function ludoAct({ uid, data, env }) {
     if (!colors.includes(target)) throw new HttpError('invalid-argument', 'Siège invalide.');
     const owner = seatUid(target);
     if (owner !== uid) {
+      if (isBotUid(owner)) throw new HttpError('permission-denied', 'Ce joueur virtuel joue seul.');
       if (data.proxy !== true) throw new HttpError('permission-denied', "Ce n'est pas ton tour.");
       const pres = await tx.get(`${path}/presence/${owner}`);
       const t = pres ? intOr(pres.t, 0) : 0;
