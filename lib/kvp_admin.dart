@@ -23,6 +23,7 @@ class _AdminKvpScreenState extends State<AdminKvpScreen> {
   Map<String, dynamic> _cfg = {};
   List<Map<String, dynamic>> _bots = [];
   final _wait = TextEditingController();
+  final _waitMax = TextEditingController();
   final _step = TextEditingController();
   final _maxStake = TextEditingController();
   final _blunder = TextEditingController();
@@ -37,6 +38,7 @@ class _AdminKvpScreenState extends State<AdminKvpScreen> {
   @override
   void dispose() {
     _wait.dispose();
+    _waitMax.dispose();
     _step.dispose();
     _maxStake.dispose();
     _blunder.dispose();
@@ -65,6 +67,7 @@ class _AdminKvpScreenState extends State<AdminKvpScreen> {
       _bots = [for (final p in (r['profiles'] as List? ?? const [])) Map<String, dynamic>.from(p as Map)];
       _enabled = _cfg['enabled'] != false;
       _wait.text = '${_n(_cfg['waitSec'])}';
+      _waitMax.text = '${_n(_cfg['waitMaxSec'])}';
       _step.text = '${_n(_cfg['stepSec'])}';
       _maxStake.text = '${_n(_cfg['maxStake'])}';
       _blunder.text = '${_n(_cfg['blunderPct'])}';
@@ -79,7 +82,8 @@ class _AdminKvpScreenState extends State<AdminKvpScreen> {
     try {
       await Wallet.kvpAdminSet({
         'enabled': _enabled,
-        'waitSec': int.tryParse(_wait.text) ?? 90,
+        'waitSec': int.tryParse(_wait.text) ?? 30,
+        'waitMaxSec': int.tryParse(_waitMax.text) ?? 55,
         'stepSec': int.tryParse(_step.text) ?? 20,
         'maxStake': int.tryParse(_maxStake.text) ?? 1000,
         'blunderPct': int.tryParse(_blunder.text) ?? 35,
@@ -164,7 +168,8 @@ class _AdminKvpScreenState extends State<AdminKvpScreen> {
                       title: Text(tr('Joueurs virtuels activés', 'Virtual players enabled')),
                       contentPadding: EdgeInsets.zero,
                     ),
-                    _field(tr('Attente avant le 1er bot (secondes)', 'Wait before 1st bot (s)'), _wait),
+                    _field(tr('1er bot : attente minimale (secondes)', '1st bot: min wait (s)'), _wait),
+                    _field(tr('1er bot : attente maximale (secondes)', '1st bot: max wait (s)'), _waitMax),
                     _field(tr('Délai entre deux bots (secondes)', 'Delay between bots (s)'), _step),
                     _field(tr('Mise maximale avec bots (FCFA)', 'Max stake with bots (FCFA)'), _maxStake),
                     _field(tr('Erreurs volontaires du bot (%) — plus haut = bot plus faible', 'Bot blunders (%) — higher = weaker bot'), _blunder),

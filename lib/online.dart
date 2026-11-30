@@ -1820,7 +1820,7 @@ class OnlineGameRoom extends StatelessWidget {
 }
 
 
-/// Après 1 min 30 d'attente, le créateur demande au serveur de compléter la table avec des
+/// Après 30 à 55 s d'attente, le créateur demande au serveur de compléter la table avec des
 /// joueurs virtuels (le serveur décide : option activée, mise ≤ 1000 FCFA, profils libres, un bot à la fois).
 class _KvpFiller extends StatefulWidget {
   const _KvpFiller({required this.gameId, required this.createdAt});
@@ -1853,7 +1853,7 @@ class _KvpFillerState extends State<_KvpFiller> {
     if (_stop || _busy || !mounted) return;
     final c = widget.createdAt;
     if (c is! Timestamp) return;
-    if (DateTime.now().difference(c.toDate()).inSeconds < 88) return;
+    if (DateTime.now().difference(c.toDate()).inSeconds < 28) return;
     _busy = true;
     try {
       final r = await Wallet.kvpFill(widget.gameId);
