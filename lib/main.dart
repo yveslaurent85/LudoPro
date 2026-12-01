@@ -4080,7 +4080,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 55; // vitesse des pions (ms par case)
+  int stepMs = 75; // vitesse des pions (ms par case)
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -4326,11 +4326,20 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     sfx.roll();
     _pushRoll(); // les adversaires voient mon dé rouler
 
+    // Partie serveur : on attend d'abord la vraie valeur, pour que le dé roule directement vers
+    // la face tirée (plus de chiffre au hasard suivi d'un autre chiffre).
+    int? srvV;
+    if (srvRoll != null) {
+      final res0 = await srvRoll;
+      srvV = (res0?['dice'] as num?)?.toInt();
+      if (srvV != null && srvV >= 1 && srvV <= 6 && mounted && rollToken == _token) {
+        setState(() => pendingDice = srvV!);
+      }
+    }
     _flight.duration = const Duration(milliseconds: 550);
     await _flight.forward(from: 0);
     if (srvRoll != null) {
-      final res = await srvRoll;
-      final v = (res?['dice'] as num?)?.toInt() ?? 0;
+      final v = srvV ?? 0;
       if (v < 1 || v > 6) {
         _localRoll = false;
         if (mounted) {
@@ -5605,7 +5614,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   void showSettings() {
-    const speeds = <String, int>{'Lente': 110, 'Normale': 55, 'Rapide': 30};
+    const speeds = <String, int>{'Lente': 140, 'Normale': 75, 'Rapide': 40};
 
     showModalBottomSheet<void>(
       context: context,
