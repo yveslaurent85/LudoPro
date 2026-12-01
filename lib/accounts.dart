@@ -466,10 +466,10 @@ class Wallet {
       _call('adminPlayersMap', <String, dynamic>{});
 
   /// Joueurs virtuels : le créateur demande de compléter la table / un humain fait jouer un bot.
-  static Future<Map<String, dynamic>> kvpFill(String gameId) =>
-      _call('kvpFill', <String, dynamic>{'gameId': gameId});
-  static Future<Map<String, dynamic>> kvpTick(String gameId) =>
-      _call('kvpTick', <String, dynamic>{'gameId': gameId});
+  static Future<Map<String, dynamic>> kvpFill(String gameId, {String col = 'games'}) =>
+      _call('kvpFill', <String, dynamic>{'gameId': gameId, 'col': col});
+  static Future<Map<String, dynamic>> kvpTick(String gameId, {String col = 'games'}) =>
+      _call('kvpTick', <String, dynamic>{'gameId': gameId, 'col': col});
 
   /// Administrateur : réglages des joueurs virtuels (activation, délai, mise max, niveau).
   static Future<Map<String, dynamic>> kvpAdminGet() => _call('kvpAdminGet', <String, dynamic>{});

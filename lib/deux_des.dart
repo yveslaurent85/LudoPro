@@ -14,6 +14,7 @@ import 'dice3d.dart';
 import 'game_hub.dart';
 import 'lang.dart';
 import 'share_menu.dart';
+import 'kvp_widgets.dart';
 import 'lobby_widgets.dart';
 import 'main.dart';
 import 'jackpot_live.dart';
@@ -1858,7 +1859,7 @@ class _OnlineHubState extends State<_OnlineHub> {
             for (final doc in docs)
               Builder(builder: (context) {
                 final d = doc.data();
-                final names = _playersOf(d).map((p) => '${p['name']}');
+                final names = _playersOf(d).map((p) => kvpName(p));
                 final when = _createdText(d['createdAt']);
                 return _tile(
                   names.join(' vs '),
@@ -2081,12 +2082,21 @@ class _OnlineRoom extends StatefulWidget {
 class _OnlineRoomState extends State<_OnlineRoom> {
   bool _settled = false;
   int _tries = 0;
+  Map<String, dynamic>? _kvpD;
+  late final KvpDriver _kvp = KvpDriver(col: 'deuxdes', gameId: widget.roomId, doc: () => _kvpD);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.replay == null && !widget.spectate) _kvp.start();
+  }
 
   /// Emojis envoyés aux joueurs (créé quand on est assis à la table).
   EmojiReactions? _reactions;
 
   @override
   void dispose() {
+    _kvp.stop();
     _reactions?.dispose();
     super.dispose();
   }
@@ -2316,6 +2326,8 @@ class _OnlineRoomState extends State<_OnlineRoom> {
               ],
             ),
           ),
+          if (isHost && players.length < max)
+            KvpFiller(col: 'deuxdes', gameId: widget.roomId, createdAt: d['createdAt']),
           ShareMenuButton(collection: 'deuxdes', gameId: widget.roomId),
           const SizedBox(height: 14),
           for (int i = 0; i < max; i++)
@@ -2334,7 +2346,7 @@ class _OnlineRoomState extends State<_OnlineRoom> {
                   Expanded(
                     child: Text(
                       i < players.length
-                          ? '${players[i]['name']}'
+                          ? kvpName(players[i])
                               '${paid.contains(players[i]['uid']) ? ' ✅' : ''}'
                           : "En attente d'un joueur...",
                       style: TextStyle(
@@ -2404,6 +2416,7 @@ class _OnlineRoomState extends State<_OnlineRoom> {
           );
         }
         _srv = d['srv'] == true;
+        _kvpD = d;
         final over = d['over'] == true;
         if (over && seat >= 0) _settle();
         final cur = (d['cur'] as num?)?.toInt() ?? 0;
@@ -2452,7 +2465,7 @@ class _OnlineRoomState extends State<_OnlineRoom> {
                   SideBetsBar(roomId: widget.roomId, uid: user.uid, room: d),
                 Expanded(
                   child: _DiceTable(
-                    names: [for (final p in players) '${p['name']}'],
+                    names: [for (final p in players) kvpName(p)],
                     uids: [for (final p in players) '${p['uid']}'],
                     reactions: seat >= 0 ? _reactions : null,
                     scores: _ints(d['scores'], const []),
