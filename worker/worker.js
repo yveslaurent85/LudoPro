@@ -5802,20 +5802,7 @@ function fapAfter(d, patch) {
       const p2 = fapPlay({ ...d, ...patch }, nu, nh[0]);
       return { ...patch, ...p2 };
     }
-    // Pas de carte de la famille demandée : aucune carte ne peut gagner le pli, donc la carte
-    // part toute seule, de la plus grande à la plus petite (gagner avec un 3 = Corat, on garde
-    // le 3 pour la fin). Sauf si le joueur peut « passer » (4e pli).
-    const tk = patch.trick || [];
-    if (nh.length > 1 && tk.length && !(d.early && d.early.uid === nu)) {
-      const lead = cardSuit(tk[0].card);
-      if (!nh.some((c) => cardSuit(c) === lead)) {
-        const d2 = { ...d, ...patch };
-        if (fapPassCard(d2, nu) < 0) {
-          const best = [...nh].sort((a, b) => cardVal(b) - cardVal(a) || b - a)[0];
-          return { ...patch, ...fapPlay(d2, nu, best) };
-        }
-      }
-    }
+    // Sans carte de la famille demandée, le joueur choisit lui-même sa carte (aucun jeu automatique).
     return patch;
   }
   const hands = patch.hands;
