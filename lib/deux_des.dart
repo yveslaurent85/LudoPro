@@ -2346,8 +2346,8 @@ class _OnlineRoomState extends State<_OnlineRoom> {
                   Expanded(
                     child: Text(
                       i < players.length
-                          ? kvpName(players[i])
-                              '${paid.contains(players[i]['uid']) ? ' ✅' : ''}'
+                          ? kvpName(players[i]) +
+                              (paid.contains(players[i]['uid']) ? ' ✅' : '')
                           : "En attente d'un joueur...",
                       style: TextStyle(
                         color:
