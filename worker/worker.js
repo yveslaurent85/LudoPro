@@ -9522,7 +9522,7 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
 /** Fait jouer UNE action au bot dont c'est le tour (appelé par les joueurs de la table). */
 
 // ---- Joueurs virtuels : jeux de cartes (Fap-Fap, Tiah, Anti-Cote) -------------------------
-const KVP_CARDS_GAMES = ['fapfap', 'tiah', 'anticote'];
+const KVP_CARDS_GAMES = ['tiah', 'boubayah']; // jeux de cartes où les bots jouent (pas Fap-Fap ni Anti-Cote)
 
 /** Un bot rejoint une salle de cartes en attente (mise réelle <= maxStake, mise financée par Katika). */
 async function kvpFillCards(env, gameId) {
