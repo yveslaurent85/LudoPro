@@ -7013,6 +7013,21 @@ async function cardsReadBets(env, gid) {
 async function cardsFetch(env, gid, uid) {
   await accessToken(env);
   let g = await readDoc(env, `cards/${gid}`);
+  // Joueurs virtuels : un bot rejoint la salle d'attente / joue son tour (appelé par chaque lecture).
+  if (g && KVP_CARDS_GAMES.includes(g.game) && g.over !== true) {
+    try {
+      if (g.status === 'waiting' && intOr(g.stake, 0) > 0 && Date.now() - intOr(g.createdAtMs, 0) > 25000) {
+        if ((await kvpFillCards(env, gid)).filled) g = (await readDoc(env, `cards/${gid}`)) || g;
+      } else if (g.status === 'playing' && playersOf(g).some((p) => p.bot === true)) {
+        for (let i = 0; i < 2; i++) {
+          if (!(await kvpCardsStep(env, gid))) break;
+          g = (await readDoc(env, `cards/${gid}`)) || g;
+        }
+      }
+    } catch (e) {
+      console.error('kvp cards', e);
+    }
+  }
   if (g && isFl(g.game)) {
     // Jeux rapides (pas de paris) : on ne rejoue le temps écoulé que si le délai est dépassé.
     if (g.status === 'playing' && g.over !== true && Date.now() - intOr(g.turnAt, 0) > cardsTurnMs(g)) {
@@ -7218,13 +7233,14 @@ async function cardsStart({ uid, data, env }) {
       // Chaque joueur doit avoir une position récente et personne ne doit être à moins de 150 m d'un autre.
       const locs = g.locs || {};
       for (const p of players) {
+        if (isBotUid(p.uid)) continue; // joueur virtuel : pas de localisation
         const o = locs[p.uid];
         if (!o || Date.now() - intOr(o.ms, 0) > FAP_LOC_FRESH_MS) {
           throw new HttpError('failed-precondition', `La position de ${p.name || 'un joueur'} n'est pas à jour. Chacun doit garder la localisation activée et l'appli ouverte.`);
         }
       }
       for (const p of players) {
-        if (fapTooClose(locs, p.uid, locs[p.uid])) {
+        if (!isBotUid(p.uid) && fapTooClose(locs, p.uid, locs[p.uid])) {
           throw new HttpError('failed-precondition', 'Deux joueurs sont à moins de 150 m l\'un de l\'autre : la manche ne peut pas démarrer. Éloignez-vous ou quittez la table.');
         }
       }
@@ -8859,6 +8875,7 @@ async function deuxDesAct({ uid, data, env }) {
     const scores = Array.isArray(d.scores) ? d.scores.map((x) => intOr(x, 0)) : [];
     if (cur < 0 || cur >= scores.length || cur >= uids.length) throw new HttpError('invalid-argument', 'Siège invalide.');
     const last = intOr(d.turnAt, 0) || (typeof d.startedAt === 'string' ? Date.parse(d.startedAt) : 0) || 0;
+    if (uids[cur] !== uid && isBotUid(uids[cur])) throw new HttpError('permission-denied', 'Ce joueur virtuel joue seul.');
     if (uids[cur] !== uid && Date.now() - last < DD_IDLE_MS) {
       throw new HttpError('permission-denied', "Ce n'est pas ton tour.");
     }
@@ -9319,7 +9336,7 @@ async function kvpConfig(env) {
     maxStake: Math.max(50, Math.min(50000, intOr(c.maxStake, 1000))),
     blunderPct: Math.max(0, Math.min(100, intOr(c.blunderPct, 35))),
     maxBots: Math.min(5, Math.max(1, intOr(c.maxBots, 4))),
-    games: Array.isArray(c.games) && c.games.length ? c.games.map(String) : ['games'],
+    games: Array.isArray(c.games) && c.games.length ? c.games.map(String) : ['games', 'deuxdes'],
   };
 }
 
@@ -9369,8 +9386,9 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
   const inGame = new Set(pl0.map((p) => p.uid));
   for (const p of all) {
     if (inGame.has(`bot_${p.id}`)) continue;
-    if (p.busyGame && p.busyGame !== gameId) {
-      const bg = await readDoc(env, `games/${p.busyGame}`).catch(() => null);
+    const here = `${col}/${gameId}`;
+    if (p.busyGame && p.busyGame !== gameId && p.busyGame !== here) {
+      const bg = await readDoc(env, p.busyGame.includes('/') ? p.busyGame : `games/${p.busyGame}`).catch(() => null);
       if (bg && (bg.status === 'waiting' || bg.status === 'playing') && bg.over !== true) continue;
     }
     free.push(p);
@@ -9402,7 +9420,7 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
       },
       union: { uids: botPlayers.map((b) => b.uid), paid: botPlayers.map((b) => b.uid) },
     });
-    for (const p of use) tx.write(`kvpProfiles/${p.id}`, { set: { busyGame: gameId } });
+    for (const p of use) tx.write(`kvpProfiles/${p.id}`, { set: { busyGame: `${col}/${gameId}` } });
     return use.length;
   });
   if (!ok) return { filled: 0 };
@@ -9421,7 +9439,7 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
 /** Un joueur de la table demande le remplissage (appelé par l'appli après le délai). */
 async function kvpFill({ uid, data, env }) {
   const gameId = idOf(data);
-  const col = 'games';
+  const col = data.col === 'deuxdes' ? 'deuxdes' : 'games';
   const g = await readDoc(env, `${col}/${gameId}`);
   if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
   if (!(Array.isArray(g.uids) ? g.uids : []).includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
@@ -9434,7 +9452,7 @@ async function kvpFillTables(env) {
   if (!cfg.enabled) return 0;
   let n = 0;
   for (const col of cfg.games) {
-    if (col !== 'games') continue;
+    if (col !== 'games' && col !== 'deuxdes') continue;
     const docs = await queryDocs(env, col, eqFilter('status', 'waiting'), 100).catch(() => []);
     for (const d of docs) {
       try {
@@ -9443,6 +9461,14 @@ async function kvpFillTables(env) {
       } catch (e) {
         console.error('kvp fill', d.id, e && e.message);
       }
+    }
+  }
+  const cdocs = await queryDocs(env, 'cards', eqFilter('status', 'waiting'), 100).catch(() => []);
+  for (const d of cdocs) {
+    try {
+      n += (await kvpFillCards(env, d.id)).filled || 0;
+    } catch (e) {
+      console.error('kvp fill cards', d.id, e && e.message);
     }
   }
   return n;
@@ -9494,7 +9520,142 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
 }
 
 /** Fait jouer UNE action au bot dont c'est le tour (appelé par les joueurs de la table). */
+
+// ---- Joueurs virtuels : jeux de cartes (Fap-Fap, Tiah, Anti-Cote) -------------------------
+const KVP_CARDS_GAMES = ['fapfap', 'tiah', 'anticote'];
+
+/** Un bot rejoint une salle de cartes en attente (mise réelle <= maxStake, mise financée par Katika). */
+async function kvpFillCards(env, gameId) {
+  const cfg = await kvpConfig(env);
+  if (!cfg.enabled) return { filled: 0, reason: 'off' };
+  const g0 = await readDoc(env, `cards/${gameId}`);
+  if (!g0 || g0.status !== 'waiting' || g0.over === true || !KVP_CARDS_GAMES.includes(g0.game)) return { filled: 0, reason: 'mode' };
+  const stake = intOr(g0.stake, 0);
+  if (stake <= 0 || stake > cfg.maxStake) return { filled: 0, reason: 'mode' };
+  const cap = intOr(g0.maxPlayers, 4);
+  const pl0 = playersOf(g0);
+  if (pl0.length < 1 || pl0.length >= cap || pl0.length < 1) return { filled: 0 };
+  const created = intOr(g0.createdAtMs, 0);
+  const lastBot = intOr(g0.kvpLastMs, 0);
+  let hsh = 0;
+  for (const ch of String(gameId)) hsh = (hsh * 31 + ch.charCodeAt(0)) % 100003;
+  const firstWait = cfg.waitSec + (hsh % (cfg.waitMaxSec - cfg.waitSec + 1));
+  const since = Date.now() - (lastBot > 0 ? lastBot : created);
+  if (!(created > 0 && since >= (lastBot > 0 ? cfg.stepSec : firstWait) * 1000)) return { filled: 0, reason: 'early' };
+  const botsIn = pl0.filter((p) => p.bot === true).length;
+  if (botsIn >= cfg.maxBots) return { filled: 0, reason: 'max' };
+  const here = `cards/${gameId}`;
+  const inGame = new Set(pl0.map((p) => p.uid));
+  const free = [];
+  for (const p of (await kvpProfiles(env)).filter((x) => x.enabled !== false)) {
+    if (inGame.has(`bot_${p.id}`)) continue;
+    if (p.busyGame && p.busyGame !== here) {
+      const bg = await readDoc(env, p.busyGame.includes('/') ? p.busyGame : `games/${p.busyGame}`).catch(() => null);
+      if (bg && (bg.status === 'waiting' || bg.status === 'playing') && bg.over !== true) continue;
+    }
+    free.push(p);
+  }
+  if (!free.length) return { filled: 0, reason: 'nobody' };
+  const pick = free[Math.floor(Math.random() * free.length)];
+  const esc = stake * (isEsc2(g0.game) ? 2 : 1);
+  const ok = await runTx(env, async (tx) => {
+    const g = await tx.get(here);
+    if (!g || g.status !== 'waiting') return false;
+    const pl = playersOf(g);
+    if (pl.length >= cap || pl.some((p) => p.uid === `bot_${pick.id}`)) return false;
+    const np = [...pl, { uid: `bot_${pick.id}`, name: `${String(pick.pseudo || 'Bot')} 🤖 Bot`, bot: true }];
+    tx.write(here, {
+      set: { players: np, uids: np.map((p) => p.uid), paid: [...(Array.isArray(g.paid) ? g.paid : []), `bot_${pick.id}`], pot: stake * np.length, hasBots: true, kvpLastMs: Date.now() },
+    });
+    tx.write(`users/bot_${pick.id}`, { incr: { kvpFunded: esc } });
+    tx.write(`kvpProfiles/${pick.id}`, { set: { busyGame: here } });
+    return true;
+  });
+  if (!ok) return { filled: 0 };
+  const g1 = await readDoc(env, here);
+  if (g1 && g1.status === 'waiting' && playersOf(g1).length >= cap && g1.hostUid && !isBotUid(g1.hostUid)) {
+    try {
+      await cardsStart({ uid: g1.hostUid, data: { gameId }, env });
+    } catch (e) {
+      console.error('kvp cards start', gameId, e && e.message);
+    }
+  }
+  return { filled: 1 };
+}
+
+/** Choix de carte d'un bot à Fap-Fap : il ne voit que sa main et le pli en cours. */
+function kvpFapPick(d, uid, blunder) {
+  const hand = (d.hands && d.hands[uid]) || [];
+  const trick = Array.isArray(d.trick) ? d.trick : [];
+  const legal = fapLegal(hand, trick);
+  if (!legal.length) return -1;
+  if (legal.length > 1 && Math.random() * 100 < blunder) return legal[Math.floor(Math.random() * legal.length)];
+  const byVal = [...legal].sort((a, b) => cardVal(a) - cardVal(b) || a - b);
+  if (!trick.length) return byVal[byVal.length - 1]; // entame avec sa plus forte carte
+  const lead = cardSuit(trick[0].card);
+  let top = 0;
+  for (const t of trick) if (cardSuit(t.card) === lead) top = Math.max(top, cardVal(t.card));
+  const winners = byVal.filter((c) => cardSuit(c) === lead && cardVal(c) > top);
+  return winners.length ? winners[0] : byVal[0]; // la plus petite qui gagne, sinon la plus faible
+}
+
+/** Fait jouer UNE action au bot dont c'est le tour dans une manche de cartes. */
+async function kvpCardsStep(env, gid) {
+  const g = await readDoc(env, `cards/${gid}`);
+  if (!g || g.status !== 'playing' || g.over === true || !KVP_CARDS_GAMES.includes(g.game)) return false;
+  const bot = (g.seq || [])[intOr(g.turnIdx, 0)];
+  if (!isBotUid(bot)) return false;
+  if (Date.now() - intOr(g.turnAt, 0) < 1800) return false;
+  const cfg = await kvpConfig(env);
+  if (!cfg.enabled) return false;
+  return runTx(env, async (tx) => {
+    const path = `cards/${gid}`;
+    const d = await tx.get(path);
+    if (!d || d.status !== 'playing' || d.over === true) return false;
+    const cur = (d.seq || [])[intOr(d.turnIdx, 0)];
+    if (cur !== bot || Date.now() - intOr(d.turnAt, 0) < 1800) return false;
+    if (d.game === 'fapfap') {
+      const c = kvpFapPick(d, bot, cfg.blunderPct);
+      if (c < 0) return false;
+      tx.write(path, { set: fapPlay(d, bot, c) });
+    } else if (d.game === 'anticote') {
+      if (d.phase === 'play') {
+        const legal = acLegal((d.hands && d.hands[bot]) || [], intOr(d.fam, 0)).sort((a, b) => cardVal(b) - cardVal(a) || a - b);
+        if (!legal.length) return false;
+        const c = legal.length > 1 && Math.random() * 100 < cfg.blunderPct ? legal[Math.floor(Math.random() * legal.length)] : legal[0];
+        await cardsWritePatch(tx, path, d, acPlay(d, bot, c));
+      } else {
+        await cardsWritePatch(tx, path, d, acOpen(d, bot));
+      }
+    } else {
+      await cardsWritePatch(tx, path, d, cardsApplyOpen(d, bot));
+    }
+    return true;
+  });
+}
+
+async function kvpTickDD({ uid, data, env }) {
+  const gameId = idOf(data);
+  const d = await readDoc(env, `deuxdes/${gameId}`);
+  if (!d || d.status !== 'playing' || d.over === true) return { idle: true, reason: 'state' };
+  if (d.srv !== true) return { idle: true, reason: 'srv' };
+  const uids = Array.isArray(d.uids) ? d.uids : [];
+  if (!uids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+  const cur = intOr(d.cur, 0);
+  const botUid = uids[cur];
+  if (!isBotUid(botUid)) return { idle: true, reason: 'turn' };
+  const last = intOr(d.turnAt, 0) || (typeof d.startedAt === 'string' ? Date.parse(d.startedAt) : 0) || 0;
+  if (Date.now() - last < 2500) return { wait: true };
+  if (d.rolled !== true) {
+    await deuxDesAct({ uid: botUid, data: { gameId, act: 'roll', seat: cur }, env });
+    return { ok: true, act: 'roll' };
+  }
+  await deuxDesAct({ uid: botUid, data: { gameId, act: 'next', seat: cur }, env });
+  return { ok: true, act: 'next' };
+}
+
 async function kvpTick({ uid, data, env }) {
+  if (data && data.col === 'deuxdes') return kvpTickDD({ uid, data, env });
   const gameId = idOf(data);
   const d = await readDoc(env, `games/${gameId}`);
   if (!d || d.status !== 'playing' || d.over === true) return { idle: true, reason: 'state' };
