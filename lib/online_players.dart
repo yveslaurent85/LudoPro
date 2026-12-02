@@ -8,7 +8,10 @@ import 'lang.dart';
 /// Joueurs connectés en ce moment (pseudos seulement). Les joueurs virtuels (🤖 Bot) sont
 /// toujours en ligne et affichés à part, avec leur propre compteur.
 class OnlinePlayersScreen extends StatefulWidget {
-  const OnlinePlayersScreen({super.key});
+  const OnlinePlayersScreen({super.key, required this.game});
+
+  /// Jeu ouvert : ludo, deuxdes, tiah, boubayah, fapfap, anticote… (les bots ne figurent que là où ils jouent).
+  final String game;
 
   @override
   State<OnlinePlayersScreen> createState() => _OnlinePlayersScreenState();
@@ -42,7 +45,7 @@ class _OnlinePlayersScreenState extends State<OnlinePlayersScreen> {
   Future<void> _load({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
     try {
-      final r = await Wallet.onlinePlayers();
+      final r = await Wallet.onlinePlayers(widget.game);
       _humans = [for (final p in (r['humans'] as List? ?? const [])) Map<String, dynamic>.from(p as Map)];
       _bots = [for (final p in (r['bots'] as List? ?? const [])) Map<String, dynamic>.from(p as Map)];
       _humansCount = (r['humansCount'] as num?)?.toInt() ?? _humans.length;
@@ -138,6 +141,78 @@ class _OnlinePlayersScreenState extends State<OnlinePlayersScreen> {
                     const SizedBox(height: 24),
                   ],
                 ),
+    );
+  }
+}
+
+/// Bandeau « joueurs en ligne » affiché à l'ouverture d'un jeu. Les joueurs virtuels n'y figurent
+/// que pour les jeux auxquels ils prennent part, toujours comptés à part et signalés « Bot ».
+class OnlineNowStrip extends StatefulWidget {
+  const OnlineNowStrip({super.key, required this.game});
+
+  final String game;
+
+  @override
+  State<OnlineNowStrip> createState() => _OnlineNowStripState();
+}
+
+class _OnlineNowStripState extends State<OnlineNowStrip> {
+  List<String> _humans = [];
+  int _humansCount = 0;
+  int _bots = 0;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _t = Timer.periodic(const Duration(seconds: 25), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await Wallet.onlinePlayers(widget.game);
+      _humans = [for (final p in (r['humans'] as List? ?? const [])) '${(p as Map)['name']}'];
+      _humansCount = (r['humansCount'] as num?)?.toInt() ?? _humans.length;
+      _bots = (r['bots'] as List? ?? const []).length;
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => OnlinePlayersScreen(game: widget.game))),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(14)),
+        child: Row(
+          children: [
+            Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF3DDC84), shape: BoxShape.circle)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                [
+                  tr('$_humansCount en ligne', '$_humansCount online'),
+                  if (_humans.isNotEmpty) _humans.take(3).join(', '),
+                  if (_bots > 0) tr('+ $_bots 🤖 Bot', '+ $_bots 🤖 Bot'),
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: Colors.white70),
+          ],
+        ),
+      ),
     );
   }
 }

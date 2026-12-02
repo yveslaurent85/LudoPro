@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'online_players.dart';
 import 'balance_dialog.dart';
 import 'replay_core.dart';
 import 'game_chat.dart';
@@ -1051,6 +1052,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                   ),
                 ],
               ),
+              if (!optionsStep && !creating) const OnlineNowStrip(game: 'ludo'),
               if (optionsStep) ...[
               _sectionTitle('Options de jeu'),
               _switchRow(

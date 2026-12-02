@@ -15,6 +15,7 @@ import 'game_hub.dart';
 import 'lang.dart';
 import 'share_menu.dart';
 import 'kvp_widgets.dart';
+import 'online_players.dart';
 import 'lobby_widgets.dart';
 import 'main.dart';
 import 'jackpot_live.dart';
@@ -1928,6 +1929,7 @@ class _OnlineHubState extends State<_OnlineHub> {
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
         children: [
           const JackpotBanner(),
+          if (!creating) const OnlineNowStrip(game: 'deuxdes'),
           if (!creating) ...[
             lobbyCreateButton(() => setState(() => creating = true)),
           _label('Rejoindre avec un code'),

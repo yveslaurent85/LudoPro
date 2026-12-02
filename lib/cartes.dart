@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:screen_protector/screen_protector.dart';
 
 import 'accounts.dart';
+import 'online_players.dart';
 import 'balance_dialog.dart';
 import 'geo_guard.dart';
 import 'lang.dart';
@@ -3072,6 +3073,7 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
                     ),
                   ),
               ]),
+              if (!_creating) OnlineNowStrip(game: widget.game),
               if (!_creating) ...[
                 const SizedBox(height: 8),
                 lobbyCreateButton(() => setState(() => _creating = true)),

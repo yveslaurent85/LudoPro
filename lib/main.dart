@@ -29,7 +29,6 @@ import 'game_hub.dart';
 import 'game_chat.dart';
 import 'dice3d.dart';
 import 'jackpot_live.dart';
-import 'online_players.dart';
 import 'lang.dart';
 import 'online.dart';
 import 'online_screen.dart';
@@ -1264,8 +1263,6 @@ class _HomeShellState extends State<_HomeShell> {
             (_) => const TxHistoryScreen()),
         _walletRow(Icons.card_giftcard, tr('Bonus et parrainage', 'Bonus and referral'), tr('Code promo, lien de parrainage', 'Promo code, referral link'),
             (_) => const PromoScreen()),
-        _walletRow(Icons.people_alt_outlined, tr('Joueurs en ligne', 'Players online'), tr('Qui est connecté maintenant', 'Who is connected now'),
-            (_) => const OnlinePlayersScreen()),
         _walletRow(Icons.bar_chart, tr('Gains des jeux', 'Game winnings'), tr('Tes statistiques', 'Your stats'),
             (_) => const MyDetailsScreen()),
         const SizedBox(height: 24),
