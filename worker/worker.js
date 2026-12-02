@@ -9294,8 +9294,10 @@ async function adminPlayersMap({ uid, env }) {
 
 
 /** Joueurs en ligne, visibles par tout joueur connecté : pseudos seulement (aucun numéro, solde ni ville).
- *  Les joueurs virtuels sont toujours en ligne, comptés et affichés à part avec « Bot ». */
-async function onlinePlayers({ uid, env }) {
+ *  Les joueurs virtuels ne sont listés que pour les jeux où ils jouent (KVP_BOT_GAMES) : toujours en ligne, à part, avec « Bot ». */
+const KVP_BOT_GAMES = ['ludo', 'deuxdes', 'tiah', 'boubayah']; // jeux où les joueurs virtuels prennent part
+
+async function onlinePlayers({ uid, data, env }) {
   if (!uid) throw new HttpError('unauthenticated', 'Connecte-toi.');
   const now = Date.now();
   const docs = await queryDocs(
@@ -9311,7 +9313,8 @@ async function onlinePlayers({ uid, env }) {
   }
   humans.sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
   const cfg = await kvpConfig(env);
-  const bots = cfg.enabled ? (await kvpProfiles(env)).filter((p) => p.enabled !== false).map((p) => ({ name: String(p.pseudo || 'Bot').slice(0, 24) })) : [];
+  const game = String((data && data.game) || '');
+  const bots = cfg.enabled && KVP_BOT_GAMES.includes(game) ? (await kvpProfiles(env)).filter((p) => p.enabled !== false).map((p) => ({ name: String(p.pseudo || 'Bot').slice(0, 24) })) : [];
   return { now, humans: humans.slice(0, 200), humansCount: humans.length, bots };
 }
 
