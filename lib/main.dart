@@ -100,27 +100,60 @@ class LudoProApp extends StatelessWidget {
       ),
       // Ordinateur / grand écran : l'application garde la forme d'un téléphone, centrée, pour que
       // tous les jeux soient visibles d'un coup, sans avoir à faire défiler ni bouger la souris.
+      navigatorObservers: [_HomeRouteObserver()],
       builder: (context, child) {
         final mq = MediaQuery.of(context);
         if (child == null || mq.size.width <= 700) return child ?? const SizedBox.shrink();
-        const double w = 460;
-        return ColoredBox(
-          color: const Color(0xFF030F40),
-          child: Center(
-            child: SizedBox(
-              width: w,
-              height: mq.size.height,
-              child: MediaQuery(
-                data: mq.copyWith(size: Size(w, mq.size.height)),
-                child: ClipRect(child: child),
+        // Accueil : on profite de la largeur (jeux sur 4 colonnes). Autres écrans : colonne de téléphone.
+        return ValueListenableBuilder<bool>(
+          valueListenable: _homeOnTop,
+          builder: (context, onHome, _) {
+            // Hors accueil : forme de téléphone qui remplit la hauteur de l'écran (ratio ~0,62). Sur un écran
+            // vertical (moniteur tourné), cela donne toute la largeur : plein écran.
+            final double phoneW = mq.size.height * 0.62 < 460 ? 460 : mq.size.height * 0.62;
+            final double w = onHome ? (mq.size.width < 1180 ? mq.size.width : 1180) : mq.size.width;
+            return ColoredBox(
+              color: const Color(0xFF030F40),
+              child: Center(
+                child: SizedBox(
+                  width: w,
+                  height: mq.size.height,
+                  child: MediaQuery(
+                    data: mq.copyWith(size: Size(w, mq.size.height)),
+                    child: ClipRect(child: child),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
       home: const SharedLinkGate(child: CashierGate(child: CityGate(child: HomeScreen()))),
     );
   }
+}
+
+/// Vrai quand l'écran du dessus est l'accueil (mise en page large sur ordinateur).
+final ValueNotifier<bool> _homeOnTop = ValueNotifier<bool>(true);
+
+class _HomeRouteObserver extends NavigatorObserver {
+  void _set(Route<dynamic>? top) {
+    if (top is! PageRoute) return;
+    final v = top.isFirst;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _homeOnTop.value = v);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => _set(newRoute);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(previousRoute);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(previousRoute);
 }
 
 // ----------------------------------------------------------------------
@@ -1589,11 +1622,13 @@ class _GamesGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+    final cols = box.maxWidth >= 900 ? 4 : (box.maxWidth >= 640 ? 3 : 2);
     return GridView.count(
-      crossAxisCount: 2,
+      crossAxisCount: cols,
       mainAxisSpacing: 14,
       crossAxisSpacing: 14,
-      childAspectRatio: 1,
+      childAspectRatio: cols == 4 ? 1.12 : 1,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       children: [
@@ -1676,6 +1711,7 @@ class _GamesGrid extends StatelessWidget {
         ),
       ],
     );
+    });
   }
 }
 
