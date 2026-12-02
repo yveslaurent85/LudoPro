@@ -98,6 +98,26 @@ class LudoProApp extends StatelessWidget {
         fontFamily: 'Roboto',
         scaffoldBackgroundColor: const Color(0xFF061A66),
       ),
+      // Ordinateur / grand écran : l'application garde la forme d'un téléphone, centrée, pour que
+      // tous les jeux soient visibles d'un coup, sans avoir à faire défiler ni bouger la souris.
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        if (child == null || mq.size.width <= 700) return child ?? const SizedBox.shrink();
+        const double w = 460;
+        return ColoredBox(
+          color: const Color(0xFF030F40),
+          child: Center(
+            child: SizedBox(
+              width: w,
+              height: mq.size.height,
+              child: MediaQuery(
+                data: mq.copyWith(size: Size(w, mq.size.height)),
+                child: ClipRect(child: child),
+              ),
+            ),
+          ),
+        );
+      },
       home: const SharedLinkGate(child: CashierGate(child: CityGate(child: HomeScreen()))),
     );
   }
