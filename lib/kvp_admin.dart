@@ -131,7 +131,7 @@ class _AdminKvpScreenState extends State<AdminKvpScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(tr('Total des 5 bots', 'All 5 bots'),
+                            Text(tr('Total des joueurs virtuels', 'All virtual players'),
                                 style: const TextStyle(fontWeight: FontWeight.w900, color: _ink, fontSize: 16)),
                             const SizedBox(height: 8),
                             Text(tr('Parties jouées : $played', 'Games played: $played')),

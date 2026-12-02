@@ -462,6 +462,9 @@ class Wallet {
   }
 
   /// Administrateur : joueurs inscrits par ville, avec leur état connecté / non connecté.
+  /// Joueurs en ligne (pseudos) + joueurs virtuels, toujours en ligne.
+  static Future<Map<String, dynamic>> onlinePlayers() => _call('onlinePlayers', <String, dynamic>{});
+
   static Future<Map<String, dynamic>> adminPlayersMap() =>
       _call('adminPlayersMap', <String, dynamic>{});
 
