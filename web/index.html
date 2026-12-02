@@ -47,6 +47,15 @@
       margin-top: 12px; font: 700 18px Roboto, Arial, sans-serif; font-style: normal;
       letter-spacing: 0.5px; color: #fff;
     }
+    #katika-fs {
+      position: fixed; right: 10px; bottom: 10px; z-index: 2147483000;
+      width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
+      background: rgba(6, 26, 102, 0.62); color: #fff; cursor: pointer; padding: 0;
+      display: none; align-items: center; justify-content: center; opacity: 0.75;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #katika-fs:hover { opacity: 1; }
+    #katika-fs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     @keyframes katika-spin { to { transform: rotate(360deg); } }
   </style>
 </head>
@@ -87,6 +96,31 @@
       });
       mo.observe(document.documentElement, { childList: true, subtree: true });
       setTimeout(finish, 45000);
+    })();
+  </script>
+  <button id="katika-fs" type="button" aria-label="Plein écran" title="Plein écran"></button>
+  <script>
+    // Bouton « Plein écran » (navigateur) : visible seulement si le navigateur le permet.
+    (function () {
+      var b = document.getElementById('katika-fs');
+      var d = document, el = d.documentElement;
+      var can = d.fullscreenEnabled || d.webkitFullscreenEnabled;
+      if (!can || !b) return;
+      var expand = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+      var shrink = '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+      function isFs() { return !!(d.fullscreenElement || d.webkitFullscreenElement); }
+      function paint() { b.innerHTML = isFs() ? shrink : expand; b.title = isFs() ? 'Quitter le plein écran' : 'Plein écran'; }
+      b.addEventListener('click', function () {
+        try {
+          if (isFs()) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); }
+          else { (el.requestFullscreen || el.webkitRequestFullscreen).call(el); }
+        } catch (e) {}
+      });
+      d.addEventListener('fullscreenchange', paint);
+      d.addEventListener('webkitfullscreenchange', paint);
+      // Déjà installée comme application : elle est déjà en plein écran, inutile d'afficher le bouton.
+      var standalone = window.matchMedia && window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+      if (!standalone) { paint(); b.style.display = 'flex'; }
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
