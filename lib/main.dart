@@ -6221,7 +6221,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                     builder: (context, constraints) {
                       // Plateau sur toute la largeur du téléphone.
                       final boardSize =
-                          (constraints.maxWidth - 8).clamp(180.0, 700.0).toDouble();
+                          (constraints.maxWidth - 8).clamp(180.0, 4000.0).toDouble();
 
                       return SingleChildScrollView(
                         child: ConstrainedBox(
