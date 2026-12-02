@@ -440,7 +440,7 @@ class _DiceTableState extends State<_DiceTable>
   final Sfx _sfx = Sfx();
 
   // --- Décompte de 25 s par joueur ------------------------------------
-  static const int _limit = 25;
+  static const int _limit = 10;
   Timer? _timer;
   int _left = _limit;
   int _turnKey = -1;

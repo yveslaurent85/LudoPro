@@ -2885,7 +2885,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   static const int maxAutoPlays = 15;
 
   /// Silence (en secondes) avant de considérer un joueur comme déconnecté.
-  static const int staleSeconds = 20;
+  static const int staleSeconds = 10;
 
   final Map<String, int> autoCounts = {}; // uid -> coups joués à sa place
   final Map<String, Object?> _presenceVal = {};
@@ -3834,7 +3834,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     }
 
     beat();
-    _beat = Timer.periodic(const Duration(seconds: 5), (_) => beat());
+    _beat = Timer.periodic(const Duration(seconds: 3), (_) => beat());
     _kvpTimer = Timer.periodic(const Duration(seconds: 2), (_) => _kvpDrive());
 
     // On note quand la présence de chacun a changé pour la dernière fois
