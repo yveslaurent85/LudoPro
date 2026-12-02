@@ -9293,6 +9293,28 @@ async function adminPlayersMap({ uid, env }) {
 }
 
 
+/** Joueurs en ligne, visibles par tout joueur connecté : pseudos seulement (aucun numéro, solde ni ville).
+ *  Les joueurs virtuels sont toujours en ligne, comptés et affichés à part avec « Bot ». */
+async function onlinePlayers({ uid, env }) {
+  if (!uid) throw new HttpError('unauthenticated', 'Connecte-toi.');
+  const now = Date.now();
+  const docs = await queryDocs(
+    env,
+    'users',
+    { fieldFilter: { field: { fieldPath: 'lastSeenMs' }, op: 'GREATER_THAN', value: toFs(now - ONLINE_WINDOW_MS) } },
+    300,
+  ).catch(() => []);
+  const humans = [];
+  for (const u of docs) {
+    if (u.isBot === true || !u.pseudo) continue;
+    humans.push({ name: String(u.pseudo).slice(0, 24), me: u.id === uid || u.uid === uid });
+  }
+  humans.sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
+  const cfg = await kvpConfig(env);
+  const bots = cfg.enabled ? (await kvpProfiles(env)).filter((p) => p.enabled !== false).map((p) => ({ name: String(p.pseudo || 'Bot').slice(0, 24) })) : [];
+  return { now, humans: humans.slice(0, 200), humansCount: humans.length, bots };
+}
+
 // ======================================================================
 // KATIKA VIRTUAL PLAYERS (KVP) — joueurs virtuels IDENTIFIÉS (badge « Bot ») — Ludo
 // ======================================================================
@@ -9309,6 +9331,21 @@ const KVP_DEFAULT_PROFILES = [
   { id: 'kvp3', pseudo: 'Jackson', style: 'équilibré', aggression: 50, caution: 50 },
   { id: 'kvp4', pseudo: 'Fil barbelés', style: 'défensif', aggression: 25, caution: 90 },
   { id: 'kvp5', pseudo: 'Efficace', style: 'opportuniste', aggression: 70, caution: 50 },
+  { id: 'kvp6', pseudo: 'Tonnerre', style: 'agressif', aggression: 80, caution: 30 },
+  { id: 'kvp7', pseudo: 'Le Patron', style: 'stratège', aggression: 60, caution: 70 },
+  { id: 'kvp8', pseudo: 'Samba', style: 'équilibré', aggression: 50, caution: 55 },
+  { id: 'kvp9', pseudo: 'Capitaine', style: 'défensif', aggression: 30, caution: 85 },
+  { id: 'kvp10', pseudo: 'La Panthère', style: 'opportuniste', aggression: 75, caution: 45 },
+  { id: 'kvp11', pseudo: 'Mister Chance', style: 'équilibré', aggression: 50, caution: 50 },
+  { id: 'kvp12', pseudo: 'Sans Pitié', style: 'agressif', aggression: 90, caution: 20 },
+  { id: 'kvp13', pseudo: 'Le Sage', style: 'stratège', aggression: 45, caution: 80 },
+  { id: 'kvp14', pseudo: 'Vitesse', style: 'opportuniste', aggression: 70, caution: 40 },
+  { id: 'kvp15', pseudo: 'Kamer Boss', style: 'équilibré', aggression: 55, caution: 55 },
+  { id: 'kvp16', pseudo: 'Douala Style', style: 'agressif', aggression: 78, caution: 35 },
+  { id: 'kvp17', pseudo: 'Bamenda King', style: 'stratège', aggression: 58, caution: 68 },
+  { id: 'kvp18', pseudo: 'Fantôme', style: 'défensif', aggression: 28, caution: 88 },
+  { id: 'kvp19', pseudo: 'Nkolo', style: 'équilibré', aggression: 48, caution: 52 },
+  { id: 'kvp20', pseudo: 'Zéro Faute', style: 'stratège', aggression: 52, caution: 78 },
 ];
 const KVP_THINK_MS = 1500; // délai entre deux actions d'un bot
 const isBotUid = (u) => typeof u === 'string' && u.startsWith('bot_');
@@ -9329,15 +9366,18 @@ async function kvpConfig(env) {
 
 /** Profils (créés avec les valeurs par défaut au premier appel). */
 async function kvpProfiles(env) {
-  let list = await queryDocs(env, 'kvpProfiles', undefined, 20).catch(() => []);
-  if (!list.length) {
+  let list = await queryDocs(env, 'kvpProfiles', undefined, 60).catch(() => []);
+  const have = new Set(list.map((p) => String(p.id)));
+  const missing = KVP_DEFAULT_PROFILES.filter((p) => !have.has(p.id));
+  if (missing.length) {
+    // Crée les profils manquants (les 15 nouveaux s'ajoutent aux 5 existants, sans toucher à leurs statistiques).
     await runTx(env, async (tx) => {
-      for (const p of KVP_DEFAULT_PROFILES) {
+      for (const p of missing) {
         tx.write(`kvpProfiles/${p.id}`, { set: { pseudo: p.pseudo, style: p.style, aggression: p.aggression, caution: p.caution, enabled: true, busyGame: '' } });
         tx.write(`users/bot_${p.id}`, { set: { pseudo: p.pseudo, isBot: true, balance: 0 } });
       }
     });
-    list = KVP_DEFAULT_PROFILES.map((p) => ({ ...p, enabled: true, busyGame: '' }));
+    list = list.concat(missing.map((p) => ({ ...p, enabled: true, busyGame: '' })));
   }
   return list.map((p) => ({ ...p, id: String(p.id) }));
 }
@@ -9775,6 +9815,7 @@ const HANDLERS = {
   ludoJoinRunning,
   appPing,
   adminPlayersMap,
+  onlinePlayers,
   kvpFill,
   kvpTick,
   kvpAdminGet,
