@@ -8438,7 +8438,7 @@ const LUDO_START = [0, 13, 26, 39];
 const LUDO_STARS = [8, 21, 34, 47];
 const LUDO_DOORS = [0, 13, 26, 39];
 const LUDO_MAX_FINISH_THROWS = 5;
-const LUDO_STALE_MS = 20000;
+const LUDO_STALE_MS = 10000;
 
 function ludoColors(d) {
   return colorsFor(intOr(d.maxPlayers, 4));
@@ -8842,7 +8842,7 @@ async function ludoAct({ uid, data, env }) {
 // ----------------------------------------------------------------------
 // Deux dés « serveur » : le serveur tire les dés et additionne les scores.
 // ----------------------------------------------------------------------
-const DD_IDLE_MS = 25000;
+const DD_IDLE_MS = 10000;
 
 async function deuxDesAct({ uid, data, env }) {
   const gameId = idOf(data);
@@ -9469,18 +9469,19 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
   const legal = ludoLegal(d, cur, dv);
   const safe = ludoSafeCells(d);
   const old = ludoPawns(d, cur);
-  if (legal.length > 1 && Math.random() * 100 < blunder) return legal[Math.floor(Math.random() * legal.length)];
   let best = legal[0];
   let bestScore = -Infinity;
+  let obvious = false; // le meilleur coup est « évident » : victoire, capture, pion terminé, sortie sur un 6
   for (const i of legal) {
     const c = JSON.parse(JSON.stringify(d));
     const r = ludoApplyMove(c, i);
     const np = ludoPawns(c, cur)[i];
     let s = 0;
-    if (r.won) s += 1000;
-    s += r.victims.length * (40 + aggr * 1.2);
-    if (old[i] === -1) s += 30 + aggr * 0.3; // sortir un pion
-    if (np === 56) s += 50;
+    let ev = false;
+    if (r.won) { s += 1000; ev = true; }
+    if (r.victims.length) { s += r.victims.length * (40 + aggr * 1.2); ev = true; }
+    if (old[i] === -1) { s += 30 + aggr * 0.3; ev = true; } // sortir un pion
+    if (np === 56) { s += 50; ev = true; }
     s += (np - old[i]) * 0.8;
     if (np >= 0 && np < 51) {
       const abs = (LUDO_START[cur] + np) % 52;
@@ -9497,12 +9498,15 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
         if (exposed && !ludoIsBlock(c, cur, np)) s -= caut * 0.5;
       }
     }
-    s += Math.random() * 6; // un peu d'imprévu
+    s += Math.random() * 2; // à égalité seulement
     if (s > bestScore) {
       bestScore = s;
       best = i;
+      obvious = ev;
     }
   }
+  // Les coups évidents sont toujours joués ; les « erreurs volontaires » ne touchent que les coups sans enjeu.
+  if (!obvious && legal.length > 1 && Math.random() * 100 < blunder) return legal[Math.floor(Math.random() * legal.length)];
   return best;
 }
 
