@@ -14,6 +14,12 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
+  <!-- Démarrage plus rapide : on prévient le navigateur des fichiers lourds avant que Flutter ne les demande -->
+  <link rel="preload" href="main.dart.js" as="script">
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="dns-prefetch" href="https://firestore.googleapis.com">
+  <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com">
   <title>Katika</title>
   <style>
     html, body { margin: 0; height: 100%; background: #061A66; }
@@ -47,13 +53,13 @@
 <body>
   <div id="katika-boot"><div>Katika</div><div class="bar"><i id="katika-bar"></i></div><div class="pct" id="katika-pct">Chargement 0 %</div></div>
   <script>
-    // Pourcentage de chargement : vrai si le serveur donne la taille du fichier,
-    // sinon progression estimée qui ralentit vers 95 % ; 100 % dès que l'appli s'affiche.
+    // Pourcentage de chargement : progression estimée (rapide au début, elle ralentit vers 95 %) ;
+    // 100 % dès que l'appli s'affiche.
     (function () {
       var boot = document.getElementById('katika-boot');
       var bar = document.getElementById('katika-bar');
       var txt = document.getElementById('katika-pct');
-      var real = 0, fake = 0, shown = 0, done = false;
+      var fake = 0, shown = 0, done = false;
       function render(p) {
         p = Math.max(shown, Math.min(100, Math.floor(p)));
         shown = p;
@@ -64,32 +70,18 @@
       var timer = setInterval(function () {
         if (done) return;
         var s = (Date.now() - t0) / 1000;
-        fake = 95 * (1 - Math.exp(-s / 6));
-        render(Math.max(fake, real * 0.95));
+        fake = 95 * (1 - Math.exp(-s / 2.2));
+        render(fake);
       }, 120);
       function finish() {
         if (done) return;
         done = true; clearInterval(timer); render(100);
         setTimeout(function () { if (boot && boot.parentNode) boot.parentNode.removeChild(boot); }, 350);
       }
-      // Progression réelle du téléchargement de l'appli (le fichier reste ensuite en cache).
-      try {
-        fetch('main.dart.js').then(function (r) {
-          var total = parseInt(r.headers.get('content-length') || '0', 10);
-          if (!r.body || !total) return;
-          var rd = r.body.getReader(), got = 0;
-          (function pump() {
-            return rd.read().then(function (x) {
-              if (x.done) { real = 100; return; }
-              got += x.value.length; real = Math.min(100, got * 100 / total); return pump();
-            });
-          })();
-        }).catch(function () {});
-      } catch (e) {}
       // Fin : dès que Flutter a affiché son premier écran.
       var mo = new MutationObserver(function () {
         if (document.querySelector('flt-glass-pane, flutter-view')) {
-          setTimeout(finish, 600);
+          setTimeout(finish, 150);
           mo.disconnect();
         }
       });
