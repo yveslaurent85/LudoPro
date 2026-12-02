@@ -3699,7 +3699,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     } catch (_) {
       return;
     }
-    _flight.duration = const Duration(milliseconds: 550);
+    _flight.duration = const Duration(milliseconds: 320);
     await _flight.forward(from: 0);
     if (!mounted || token != _token) return;
     // Le résultat n'est pas encore arrivé : on cache le dé volant.
@@ -3891,7 +3891,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
     beat();
     _beat = Timer.periodic(const Duration(seconds: 3), (_) => beat());
-    _kvpTimer = Timer.periodic(const Duration(seconds: 2), (_) => _kvpDrive());
+    _kvpTimer = Timer.periodic(const Duration(milliseconds: 1000), (_) => _kvpDrive());
 
     // On note quand la présence de chacun a changé pour la dernière fois
     // (horloge locale : pas de décalage entre téléphones).
@@ -4136,7 +4136,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 75; // vitesse des pions (ms par case)
+  int stepMs = 45; // vitesse des pions (ms par case)
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -4392,7 +4392,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         setState(() => pendingDice = srvV!);
       }
     }
-    _flight.duration = const Duration(milliseconds: 550);
+    _flight.duration = const Duration(milliseconds: 320);
     await _flight.forward(from: 0);
     if (srvRoll != null) {
       final v = srvV ?? 0;
@@ -4445,11 +4445,11 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     });
     _pushState();
 
-    await Future.delayed(const Duration(milliseconds: 280));
+    await Future.delayed(const Duration(milliseconds: 120));
     if (!mounted || rollToken != _token) return;
 
     // Le dé s'efface sur place (il ne se déplace plus)
-    _flight.duration = const Duration(milliseconds: 200);
+    _flight.duration = const Duration(milliseconds: 100);
     await _flight.reverse();
     if (!mounted || rollToken != _token) return;
     setState(() {
@@ -4458,7 +4458,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
     if (legal.isEmpty) {
       sfx.deny();
-      await Future.delayed(const Duration(milliseconds: 280));
+      await Future.delayed(const Duration(milliseconds: 120));
       if (!mounted || rollToken != _token || gameOver) return;
       if (_srv && isOnline) _srvAct('pass');
       if (dice == 6) {
@@ -4545,7 +4545,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       setState(() {
         player.pawns[pawnIndex] = 0;
       });
-      await Future.delayed(Duration(milliseconds: stepMs + 40));
+      await Future.delayed(Duration(milliseconds: stepMs + 20));
       if (!mounted || token != _token) return;
     } else {
       // Le pion avance case par case
@@ -5670,7 +5670,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   void showSettings() {
-    const speeds = <String, int>{'Lente': 140, 'Normale': 75, 'Rapide': 40};
+    const speeds = <String, int>{'Lente': 90, 'Normale': 45, 'Rapide': 25};
 
     showModalBottomSheet<void>(
       context: context,
