@@ -1239,6 +1239,65 @@ async function captureFee({ uid, data, env }) {
  *  salle n'est pas pleine (4 places, 1 seul joueur arrivé : il lance à 2).
  *  Tous les joueurs présents doivent avoir validé leur mise. Le nombre de
  *  places devient le nombre de joueurs réellement présents. */
+/** Vies : 5 au départ de chaque partie ; la boutique en ajoute pour toujours. */
+const LIVES_BASE = 5;
+const LIVES_PACKS = { 1: 50, 3: 100, 5: 150 }; // nombre de vies -> prix en FCFA
+
+async function buyLives({ uid, data, env }) {
+  const n = intOr(data.pack, 0);
+  const price = LIVES_PACKS[n];
+  if (!price) throw new HttpError('invalid-argument', 'Offre inconnue.');
+  return runTx(env, async (tx) => {
+    const me = await tx.get(`users/${uid}`);
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    if (balanceOf(me) < price) throw new HttpError('failed-precondition', 'Solde insuffisant : recharge ton compte.');
+    const bonus = Math.max(0, intOr(me.livesBonus, 0)) + n;
+    tx.write(`users/${uid}`, { incr: { balance: -price }, set: { livesBonus: bonus } });
+    tx.write(`lifePurchases/${newId()}`, {
+      create: true,
+      set: { uid, lives: n, price, name: String(me.pseudo || me.promoCode || '') },
+      serverTime: ['createdAt'],
+    });
+    return { bought: n, price, bonus, total: LIVES_BASE + bonus, balance: balanceOf(me) - price };
+  });
+}
+
+/** Dés personnalisés : 50 FCFA le dé, achetés pour toujours. */
+const DICE_PRICE = 50;
+const DICE_SKINS = ['or', 'noir', 'rose', 'violet', 'turquoise', 'orange', 'argent', 'rubis'];
+
+async function buyDice({ uid, data, env }) {
+  const skin = String(data.skin || '');
+  if (!DICE_SKINS.includes(skin)) throw new HttpError('invalid-argument', 'Dé inconnu.');
+  return runTx(env, async (tx) => {
+    const me = await tx.get(`users/${uid}`);
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    const owned = Array.isArray(me.diceOwned) ? me.diceOwned : [];
+    if (owned.includes(skin)) throw new HttpError('failed-precondition', 'Tu possèdes déjà ce dé.');
+    if (balanceOf(me) < DICE_PRICE) throw new HttpError('failed-precondition', 'Solde insuffisant : recharge ton compte.');
+    tx.write(`users/${uid}`, { incr: { balance: -DICE_PRICE }, union: { diceOwned: [skin] }, set: { diceSkin: skin } });
+    tx.write(`lifePurchases/${newId()}`, {
+      create: true,
+      set: { uid, dice: skin, price: DICE_PRICE, name: String(me.pseudo || me.promoCode || '') },
+      serverTime: ['createdAt'],
+    });
+    return { skin, balance: balanceOf(me) - DICE_PRICE };
+  });
+}
+
+/** Choisit le dé utilisé en partie ('' = dé normal, aux couleurs du joueur). */
+async function setDice({ uid, data, env }) {
+  const skin = String(data.skin || '');
+  return runTx(env, async (tx) => {
+    const me = await tx.get(`users/${uid}`);
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    const owned = Array.isArray(me.diceOwned) ? me.diceOwned : [];
+    if (skin !== '' && !owned.includes(skin)) throw new HttpError('permission-denied', "Tu ne possèdes pas ce dé.");
+    tx.write(`users/${uid}`, { set: { diceSkin: skin } });
+    return { skin };
+  });
+}
+
 async function startGame({ uid, data, env }) {
   const gameId = idOf(data);
   return runTx(env, async (tx) => {
@@ -1316,6 +1375,20 @@ async function startGame({ uid, data, env }) {
     if (g.col === 'games' && set.srv === true && set.teamMode !== true && d.teamMode !== true && players.length < cap) {
       set.lateOpen = true;
       set.lateCap = cap;
+    }
+    if (g.col === 'games') {
+      // Vies de chaque joueur pour cette partie : 5 de départ + vies achetées (boutique).
+      const lids = [...new Set(players.map((p) => p.uid))];
+      const lds = await Promise.all(lids.map((u) => (isBotUid(u) ? null : tx.get(`users/${u}`))));
+      const lv = {};
+      const sk = {};
+      lids.forEach((u, i) => {
+        lv[u] = LIVES_BASE + (lds[i] ? Math.max(0, intOr(lds[i].livesBonus, 0)) : 0);
+        const own = lds[i] && Array.isArray(lds[i].diceOwned) ? lds[i].diceOwned : [];
+        sk[u] = lds[i] && own.includes(lds[i].diceSkin) ? lds[i].diceSkin : '';
+      });
+      set.lives = lv;
+      set.skins = sk;
     }
     tx.write(g.path, Object.keys(inc).length ? { set, incr: inc, serverTime: ['startedAt'] } : { set, serverTime: ['startedAt'] });
     return { started: true, players: players.length };
@@ -9779,6 +9852,9 @@ async function kvpAdminSet({ uid, data, env }) {
 }
 
 const HANDLERS = {
+  buyLives,
+  buyDice,
+  setDice,
   adminPlayerInfo,
   adminDebitAccount,
   adminDeleteAccount,
