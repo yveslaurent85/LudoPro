@@ -37,6 +37,7 @@ import 'rejouer.dart';
 import 'promo_screen.dart';
 import 'share_game.dart';
 import 'shop.dart';
+import 'backdrop.dart';
 import 'password_screen.dart';
 import 'player_stats.dart';
 import 'update_check.dart';
@@ -6254,18 +6255,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0xFF1F5BFF),
-                      Color(0xFF0B2FA6),
-                      Color(0xFF061A66),
-                    ],
-                  ),
-                ),
+              child: KatikaBackdrop(
                 child: SafeArea(
                   child: LayoutBuilder(
                     builder: (context, constraints) {

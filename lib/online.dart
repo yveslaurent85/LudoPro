@@ -12,6 +12,7 @@ import 'balance_dialog.dart';
 import 'replay_core.dart';
 import 'game_chat.dart';
 import 'lang.dart';
+import 'backdrop.dart';
 import 'share_menu.dart';
 import 'lobby_widgets.dart';
 import 'main.dart';
@@ -1548,25 +1549,80 @@ class OnlineGameRoom extends StatelessWidget {
         _createdText(d['createdAt']).replaceFirst(' • ', '');
 
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: _bg,
+      body: KatikaBackdrop(
+        vivid: true,
         child: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  "Salle d'attente",
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: const Color(0xFF14267A).withOpacity(0.7),
+                      side: BorderSide.none,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                    ),
+                    onPressed: () => _leave(context, d, uid),
+                    child: Text(
+                      d['hostUid'] == uid ? tr('Annuler', 'Cancel') : tr('Quitter', 'Leave'),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 6),
+                Center(
+                  child: Column(
+                    children: [
+                      Text(
+                        tr('RECHERCHE', 'SEARCHING'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 30,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 3,
+                          shadows: [Shadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
+                        ),
+                      ),
+                      Text(
+                        tr('des joueurs...', 'for players...'),
+                        style: const TextStyle(color: Colors.white70, fontSize: 16),
+                      ),
+                      const SizedBox(height: 14),
+                      SearchRing(
+                        since: d['createdAt'] is Timestamp
+                            ? (d['createdAt'] as Timestamp).toDate()
+                            : null,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        tr('${players.length} / $max joueurs', '${players.length} / $max players'),
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 14,
+                        runSpacing: 10,
+                        children: [
+                          for (int i = 0; i < max; i++)
+                            _SeatAvatar(
+                              name: i < players.length ? _pname(players[i]) : null,
+                              color: _seatPalette[colors[i]],
+                              me: i < players.length && players[i]['uid'] == uid,
+                              bot: i < players.length &&
+                                  '${players[i]['uid']}'.startsWith('bot_'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
                 Text(
                   tr(
                     '${players.length}/$max joueurs • $pawns pion${pawns > 1 ? 's' : ''} chacun'
@@ -1662,71 +1718,21 @@ class OnlineGameRoom extends StatelessWidget {
                 ),
                 if (d['code'] != null) _codeCard(context, d),
                 ShareMenuButton(collection: 'games', gameId: gameId),
+                const SizedBox(height: 12),
+                if (teamOn) _teamSection(context, d, players, uid),
                 const SizedBox(height: 20),
-                for (int i = 0; i < max; i++)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      color: Colors.white.withOpacity(0.12),
-                      border: Border.all(
-                        color: _seatPalette[colors[i]].withOpacity(0.9),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Row(
+                if (stake > 0)
+                  Center(
+                    child: Column(
                       children: [
-                        CircleAvatar(
-                          radius: 12,
-                          backgroundColor: _seatPalette[colors[i]],
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            i < players.length
-                                ? _pname(players[i]) +
-                                    '${paid.contains(players[i]['uid']) ? ' ✅' : ''}'
-                                    '${d['dbl'] == true && i < 2 ? tr('  (2 cases)', '  (2 seats)') : ''}'
-                                    '${teamOn && partners[i] != -1 && partners[i] < players.length ? '  🤝 ${players[partners[i]]['name']}' : ''}'
-                                : "En attente d'un joueur...",
-                            style: TextStyle(
-                              color: i < players.length
-                                  ? Colors.white
-                                  : Colors.white54,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          _seatNames[colors[i]],
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                          ),
+                        const PotChest(size: 170),
+                        Transform.translate(
+                          offset: const Offset(0, -14),
+                          child: PotBadge(amount: Wallet.format(pot)),
                         ),
                       ],
                     ),
                   ),
-                if (teamOn) _teamSection(context, d, players, uid),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white54),
-                    ),
-                    onPressed: () => _leave(context, d, uid),
-                    child: Text(
-                      d['hostUid'] == uid
-                          ? 'Annuler la partie'
-                          : 'Quitter la partie',
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -1967,6 +1973,85 @@ class _InviteBannerState extends State<_InviteBanner> with SingleTickerProviderS
           ]),
         );
       },
+    );
+  }
+}
+
+
+/// Un joueur (ou une place vide en recherche) dans la salle d'attente.
+class _SeatAvatar extends StatefulWidget {
+  final String? name;
+  final Color color;
+  final bool me;
+  final bool bot;
+  const _SeatAvatar({required this.name, required this.color, required this.me, required this.bot});
+  @override
+  State<_SeatAvatar> createState() => _SeatAvatarState();
+}
+
+class _SeatAvatarState extends State<_SeatAvatar> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat(reverse: true);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filled = widget.name != null;
+    final n = (widget.name ?? '').trim();
+    return SizedBox(
+      width: 84,
+      child: Column(
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              AnimatedBuilder(
+                animation: _c,
+                builder: (context, _) => Container(
+                  width: 70,
+                  height: 70,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: filled ? widget.color : Colors.white.withOpacity(0.35 + 0.3 * _c.value),
+                    border: Border.all(color: const Color(0xFFFFC21A), width: 3),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
+                  ),
+                  alignment: Alignment.center,
+                  child: filled
+                      ? Text(n.isEmpty ? '?' : n.substring(0, 1).toUpperCase(),
+                          style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900))
+                      : const Icon(Icons.person_search, color: Colors.white, size: 34),
+                ),
+              ),
+              if (widget.me)
+                Positioned(
+                  bottom: -6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFC21A),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(tr('TOI', 'YOU'),
+                        style: const TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            filled ? n : '...',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
     );
   }
 }
