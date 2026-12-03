@@ -2938,7 +2938,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
   // --- Connexion perdue : pilotage automatique, puis forfait ------------
   /// Coups joués à la place d'un joueur déconnecté avant son forfait.
-  static const int maxAutoPlays = 15;
+  static const int maxAutoPlays = 5; // 5 vies : 20 s sans jouer = 1 vie perdue
 
   /// Silence (en secondes) avant de considérer un joueur comme déconnecté.
   static const int staleSeconds = 10;
@@ -3188,6 +3188,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     final clockBusy = isRolling || isMoving || flightPhase != 0 || diceDragging;
     final csig = '$currentPlayer|$hasRolled|'
         '${players.map((p) => p.pawns.join(',')).join(';')}';
+    if (_lifeTurnCur != -1 && currentPlayer != _lifeTurnCur) _lifeTurnCur = -1;
     if (gameOver || clockBusy || csig != _clockSig) {
       _clockSig = csig;
       _turnElapsed = 0;
@@ -3213,7 +3214,32 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     _idle++;
     if (_idle >= autoSeconds) {
       _idle = 0;
-      _autoPlay();
+      _loseLife();
+      if (!forfeited.contains(currentPlayer)) _autoPlay();
+    }
+  }
+
+  /// Vies : 5 par joueur. Un tour sans jouer pendant [autoSeconds] s coûte
+  /// une vie (une seule par tour). À 0 vie, le joueur est déclaré forfait.
+  int _lifeTurnCur = -1;
+  void _loseLife() {
+    final o = widget.online;
+    if (o == null || o.spectator || gameOver) return;
+    if (_lifeTurnCur == currentPlayer) return;
+    _lifeTurnCur = currentPlayer;
+    final n = (autoCounts[o.uid] ?? 0) + 1;
+    setState(() => autoCounts[o.uid] = n);
+    if (firebaseReady) {
+      FirebaseFirestore.instance
+          .collection('games')
+          .doc(o.gameId)
+          .update({'auto.${o.uid}': n}).catchError((_) {});
+    }
+    if (n >= maxAutoPlays) {
+      _applyForfeit(currentPlayer, reason: 'a perdu ses 5 vies');
+    } else {
+      _snack(tr('⏱ Tu as perdu une vie : ${maxAutoPlays - n} restante(s).',
+          '⏱ You lost a life: ${maxAutoPlays - n} left.'));
     }
   }
 
@@ -3621,7 +3647,6 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     final o = widget.online;
     if (o == null) return null;
     // Je joue moi-même : mon compteur « joué par le bot » repart à zéro.
-    if ((seat ?? currentPlayer) == _myColor) _resetMyAuto();
     try {
       return await Wallet.ludoAct(
         o.gameId,
@@ -4006,14 +4031,13 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       return;
     }
     if (o.spectator || !firebaseReady) return;
-    autoCounts[o.uid] = 0; // je suis là : mon compteur repart à zéro
     if (_srv) {
       // Partie serveur : je n'écris que le message et les compteurs d'absence.
       try {
         await FirebaseFirestore.instance
             .collection('games')
             .doc(o.gameId)
-            .update({'msg': message, 'auto.${o.uid}': 0});
+            .update({'msg': message});
       } catch (_) {}
       if (gameOver) _settle();
       return;
@@ -4029,7 +4053,6 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         'over': gameOver,
         'forfeited': forfeited.toList(),
         'finishOrder': finishOrder.toList(),
-        'auto.${o.uid}': 0,
         'winner': winnerOverride ?? -1,
         'writer': o.uid,
         'rev': FieldValue.increment(1),
@@ -4125,7 +4148,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   bool autoPilot = true; // pilotage automatique si le joueur tarde
   late final int autoSeconds = (widget.autoSecs == 5 || widget.autoSecs == 15)
       ? widget.autoSecs
-      : 10; // délai avant le pilotage automatique
+      : 20; // délai avant le pilotage automatique (et perte d'une vie)
   int _turnElapsed = 0; // secondes écoulées dans le tour en cours (tous joueurs)
   String _clockSig = '';
   int get _turnLeft => max(0, autoSeconds - _turnElapsed);
@@ -5472,8 +5495,9 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     // devant chaque joueur en ligne : 🤖 n/15 (rouge quand le forfait approche).
     Widget? buildBotCount() {
       if (widget.online == null || gameOver) return null;
+      if (_uidOfColor(index).startsWith('bot_')) return null;
       final n = autoCounts[_uidOfColor(index)] ?? 0;
-      final hot = n >= maxAutoPlays - 3;
+      final hot = n >= maxAutoPlays - 2;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
@@ -5484,7 +5508,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           border: Border.all(color: Colors.white54, width: 1),
         ),
         child: Text(
-          '🤖 $n/$maxAutoPlays',
+          '❤️ ${max(0, maxAutoPlays - n)}/$maxAutoPlays',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,
