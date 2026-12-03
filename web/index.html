@@ -56,6 +56,15 @@
     }
     #katika-fs:hover { opacity: 1; }
     #katika-fs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    #katika-mu {
+      position: fixed; right: 10px; bottom: 58px; z-index: 2147483000;
+      width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
+      background: rgba(6, 26, 102, 0.62); color: #fff; cursor: pointer; padding: 0;
+      display: flex; align-items: center; justify-content: center; opacity: 0.75;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #katika-mu:hover { opacity: 1; }
+    #katika-mu svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     @keyframes katika-spin { to { transform: rotate(360deg); } }
   </style>
 </head>
@@ -121,6 +130,52 @@
       // Déjà installée comme application : elle est déjà en plein écran, inutile d'afficher le bouton.
       var standalone = window.matchMedia && window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
       if (!standalone) { paint(); b.style.display = 'flex'; }
+    })();
+  </script>
+  <button id="katika-mu" type="button" aria-label="Musique" title="Musique"></button>
+  <script>
+    // Musique de Katika : démarre au premier toucher (exigence des navigateurs), bouton pour l'arrêter / la relancer.
+    (function () {
+      var b = document.getElementById('katika-mu');
+      var on = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
+      var off = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path d="M3 3l18 18"/></svg>';
+      var a = null, wanted = true, started = false;
+      try { wanted = localStorage.getItem('katika-music') !== 'off'; } catch (e) {}
+      function paint() { b.innerHTML = (wanted && a && !a.paused) || (wanted && !started) ? on : off; b.title = wanted ? 'Arrêter la musique' : 'Lancer la musique'; }
+      function ensure() {
+        if (a) return a;
+        a = new Audio('katika-music.mp3'); a.loop = true; a.volume = 0.35; a.preload = 'auto';
+        return a;
+      }
+      function play() { try { var p = ensure().play(); started = true; if (p && p.catch) p.catch(function () { started = false; }); } catch (e) {} paint(); }
+      function stop() { if (a) a.pause(); paint(); }
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        wanted = !wanted;
+        try { localStorage.setItem('katika-music', wanted ? 'on' : 'off'); } catch (e) {}
+        if (wanted) play(); else stop();
+      });
+      function first() {
+        if (started) return;
+        if (wanted) play();
+      }
+      ['pointerdown', 'keydown', 'touchstart'].forEach(function (n) {
+        window.addEventListener(n, function once(e) {
+          if (e.target === b || (b.contains && b.contains(e.target))) return;
+          first();
+          if (started) window.removeEventListener(n, once, true);
+        }, true);
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (!a || !wanted) return;
+        if (document.hidden) a.pause(); else if (started) { try { a.play(); } catch (e) {} }
+      });
+      // Décale le bouton si le bouton plein écran n'est pas affiché.
+      setTimeout(function () {
+        var f = document.getElementById('katika-fs');
+        if (!f || f.style.display !== 'flex') b.style.bottom = '10px';
+      }, 300);
+      paint();
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
