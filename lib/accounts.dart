@@ -408,6 +408,22 @@ class Wallet {
       _call('deuxDesAct',
           <String, dynamic>{'gameId': gameId, 'act': act, 'seat': seat});
 
+  // --- Boutique : vies et dés personnalisés ---------------------------------
+  static Future<Map<String, dynamic>> buyLives(int pack) =>
+      _call('buyLives', <String, dynamic>{'pack': pack});
+  static Future<Map<String, dynamic>> buyDice(String skin) =>
+      _call('buyDice', <String, dynamic>{'skin': skin});
+  static Future<Map<String, dynamic>> setDice(String skin) =>
+      _call('setDice', <String, dynamic>{'skin': skin});
+
+  /// Mon compte en direct (solde, vies achetées, dés possédés, dé choisi).
+  static Stream<Map<String, dynamic>> watchShop(String uid) =>
+      FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .snapshots()
+          .map((s) => s.data() ?? <String, dynamic>{});
+
   /// Ludo « serveur » : act = roll | move | pass | forfeit.
   static Future<Map<String, dynamic>> ludoAct(String gameId, String act,
           {int? pawn, int? seat, bool proxy = false}) =>

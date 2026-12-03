@@ -48,7 +48,21 @@ const String kLudoRules =
     'Équipes : en mode 2 contre 2, les binômes ne se capturent pas et '
     'l\'équipe gagne quand les deux joueurs ont fini.\n\n'
     'Mises : la cagnotte (mises de tous les joueurs) est versée au gagnant, '
-    'moins la commission de Katika.';
+    'moins la commission de Katika.\n\n'
+    'Vies (parties en ligne) : chaque joueur commence chaque partie avec 5 '
+    'vies. Si tu ne joues pas pendant 20 secondes quand c\'est ton tour, le '
+    'jeu joue à ta place et tu perds 1 vie (une seule vie par tour manqué). '
+    'Un joueur déconnecté perd aussi une vie à chaque tour joué à sa place.\n\n'
+    'Forfait : quand tu n\'as plus aucune vie, tu es déclaré forfait : tes '
+    'pions sortent du jeu, tu perds ta mise et la partie continue sans toi. '
+    'Il est impossible de regagner des vies pendant une partie.\n\n'
+    'Boutique : tu peux acheter des vies supplémentaires : 1 vie pour 50 FCFA, '
+    '3 vies pour 100 FCFA, 5 vies pour 150 FCFA. Les vies achetées sont à toi '
+    'pour toujours : elles s\'ajoutent à tes 5 vies de départ dans toutes tes '
+    'parties (par exemple, 5 vies achetées = 10 vies par partie).\n\n'
+    'Dés personnalisés : la boutique propose aussi des dés de couleur à '
+    '50 FCFA le dé, à toi pour toujours. Le dé que tu choisis est celui que '
+    'tes adversaires voient quand tu lances.';
 
 const String kDeuxDesRules =
     'But : faire le plus grand total avec tes dés.\n\n'
@@ -111,7 +125,7 @@ String _rFapFap() => tr(
           'quatre cartes du même numéro (le plus petit numéro gagne) > total de 21 ou moins. Égalité : le 1er après le distributeur.\n'
           '• Sinon, le gagnant du dernier pli gagne ; avec un 3 : COURAT, gain doublé.\n'
           '• Après un 10 de la famille demandée (le 9 de pique remplace le 10 de pique), tu peux déjà jouer ta prochaine carte de cette famille.\n'
-          '• Sans carte de la famille demandée, ta carte part toute seule, de la plus grande à la plus petite (le 3 reste pour la fin). Dernière carte : jouée seule.\n'
+          '• Sans carte de la famille demandée, tu choisis la carte que tu veux jouer. Dernière carte : jouée seule.\n'
           '• 10 secondes par carte. 2 × la mise est bloquée : victoire normale = tu récupères ta mise et le gagnant prend les mises adverses.\n'
           '• À 3 ou 4 joueurs : localisation obligatoire et 150 m minimum entre les joueurs ; capture d\'écran bloquée sur Android.',
       'FAP-FAP (2-4 players, online only)\n'
@@ -120,7 +134,7 @@ String _rFapFap() => tr(
           '• Deal combinations win at once: four 7s > total 16 (four 3s and a 4) > three 7s > four of a kind (lowest number wins) > total of 21 or less. Tie: first after the dealer.\n'
           '• Otherwise the last trick winner wins; with a 3: COURAT, double win.\n'
           '• After a 10 of the led suit (the 9 of spades replaces the missing 10 of spades) you may already play your next card of that suit.\n'
-          '• With no card of the led suit, your card is played automatically, highest to lowest (the 3 stays for last). Last card: played automatically.\n'
+          '• With no card of the led suit, you choose which card to play. Last card: played automatically.\n'
           '• 10 seconds per card. 2 x stake is locked: normal win = you get your stake back and the winner takes the others.\n'
           '• With 3-4 players: location required and 150 m minimum between players; screenshots blocked on Android.',
     );

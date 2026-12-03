@@ -36,6 +36,7 @@ import 'painters.dart';
 import 'rejouer.dart';
 import 'promo_screen.dart';
 import 'share_game.dart';
+import 'shop.dart';
 import 'password_screen.dart';
 import 'player_stats.dart';
 import 'update_check.dart';
@@ -629,6 +630,8 @@ class HomeScreen extends StatelessWidget {
                     );
                   } catch (_) {}
                 }),
+                item(Icons.storefront, tr('Boutique', 'Shop'), const Color(0xFFFFB300),
+                    () => go((_) => const ShopScreen())),
                 item(Icons.add_card, 'Recharge', const Color(0xFF22B14C),
                     () => go((_) => const DepositScreen())),
                 item(Icons.swap_horiz, 'Transférer de l\'argent',
@@ -1312,6 +1315,8 @@ class _HomeShellState extends State<_HomeShell> {
             (_) => const WithdrawScreen()),
         _walletRow(Icons.swap_horiz, tr('Transférer', 'Transfer'), tr('Envoyer à un joueur', 'Send to a player'),
             (_) => const TransferScreen()),
+        _walletRow(Icons.storefront, tr('Boutique', 'Shop'), tr('Vies et dés personnalisés', 'Lives and custom dice'),
+            (_) => const ShopScreen()),
         _walletRow(Icons.receipt_long, tr('Historique', 'History'), tr('Dépôts, retraits, gains', 'Deposits, withdrawals, wins'),
             (_) => const TxHistoryScreen()),
         _walletRow(Icons.card_giftcard, tr('Bonus et parrainage', 'Bonus and referral'), tr('Code promo, lien de parrainage', 'Promo code, referral link'),
@@ -2938,7 +2943,14 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
   // --- Connexion perdue : pilotage automatique, puis forfait ------------
   /// Coups joués à la place d'un joueur déconnecté avant son forfait.
-  static const int maxAutoPlays = 5; // 5 vies : 20 s sans jouer = 1 vie perdue
+  static const int maxAutoPlays = 5; // vies de départ : 20 s sans jouer = 1 vie perdue
+  final Map<String, int> livesMax = {}; // uid -> vies totales (5 + achetées)
+  final Map<String, String> diceSkins = {}; // uid -> dé choisi ('' = normal)
+  int _maxLivesOf(String uid) => livesMax[uid] ?? maxAutoPlays;
+  Color _dieColorOf(int colorIdx, Color def) {
+    final u = _uidOfColor(colorIdx);
+    return diceSkinColor(diceSkins[u]) ?? def;
+  }
 
   /// Silence (en secondes) avant de considérer un joueur comme déconnecté.
   static const int staleSeconds = 10;
@@ -3235,11 +3247,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           .doc(o.gameId)
           .update({'auto.${o.uid}': n}).catchError((_) {});
     }
-    if (n >= maxAutoPlays) {
-      _applyForfeit(currentPlayer, reason: 'a perdu ses 5 vies');
+    final cap = _maxLivesOf(o.uid);
+    if (n >= cap) {
+      _applyForfeit(currentPlayer, reason: 'a perdu toutes ses vies');
     } else {
-      _snack(tr('⏱ Tu as perdu une vie : ${maxAutoPlays - n} restante(s).',
-          '⏱ You lost a life: ${maxAutoPlays - n} left.'));
+      _snack(tr('⏱ Tu as perdu une vie : ${cap - n} restante(s).',
+          '⏱ You lost a life: ${cap - n} left.'));
     }
   }
 
@@ -3834,6 +3847,18 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           ..clear()
           ..addAll(f.map((e) => (e as num).toInt()));
       }
+      final lm = d['lives'];
+      if (lm is Map) {
+        livesMax
+          ..clear()
+          ..addAll(lm.map((k, v) => MapEntry('$k', (v as num).toInt())));
+      }
+      final sk = d['skins'];
+      if (sk is Map) {
+        diceSkins
+          ..clear()
+          ..addAll(sk.map((k, v) => MapEntry('$k', '$v')));
+      }
       final au = d['auto'];
       if (au is Map) {
         autoCounts
@@ -3967,7 +3992,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     if (arbiter == null || !_myColors.contains(arbiter)) return;
 
     final count = autoCounts[targetUid] ?? 0;
-    if (count >= maxAutoPlays) {
+    if (count >= _maxLivesOf(targetUid)) {
       _applyForfeit(cur, reason: 'est déclaré forfait (connexion perdue)');
       return;
     }
@@ -5497,7 +5522,8 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       if (widget.online == null || gameOver) return null;
       if (_uidOfColor(index).startsWith('bot_')) return null;
       final n = autoCounts[_uidOfColor(index)] ?? 0;
-      final hot = n >= maxAutoPlays - 2;
+      final cap = _maxLivesOf(_uidOfColor(index));
+      final hot = n >= cap - 2;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
@@ -5508,7 +5534,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           border: Border.all(color: Colors.white54, width: 1),
         ),
         child: Text(
-          '❤️ ${max(0, maxAutoPlays - n)}/$maxAutoPlays',
+          '❤️ ${max(0, cap - n)}/$cap',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 12,
@@ -5616,7 +5642,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           ),
           child: Opacity(
             opacity: lifted ? 0.25 : (isActive ? 1.0 : 0.5),
-            child: diceBox(lastRoll[p], player.color, glow: canRoll),
+            child: diceBox(lastRoll[p], _dieColorOf(p, player.color), glow: canRoll),
           ),
         ),
       ),
@@ -5635,7 +5661,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         width: 82,
         height: 82,
         child: IgnorePointer(
-          child: diceBox(lastRoll[currentPlayer], color, glow: true),
+          child: diceBox(lastRoll[currentPlayer], _dieColorOf(currentPlayer, color), glow: true),
         ),
       );
     }
@@ -5667,7 +5693,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                 value: pendingDice,
                 t: rolling ? t : 1.0,
                 spin: dieSpin,
-                color: color,
+                color: _dieColorOf(currentPlayer, color),
                 glow: true,
               ),
             ),
