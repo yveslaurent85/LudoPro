@@ -1368,7 +1368,7 @@ async function startGame({ uid, data, env }) {
         else throw new HttpError('failed-precondition', 'Forme les binômes avant de lancer la partie.');
       }
     }
-    if ((g.col === 'games' || g.col === 'deuxdes') && (String(env.SERVER_AUTH || '') === '1' || players.some((p) => p && p.bot === true))) set.srv = true; // les parties avec joueurs virtuels sont toujours gérées par le serveur
+    if (g.col === 'games' || ((g.col === 'deuxdes') && (String(env.SERVER_AUTH || '') === '1' || players.some((p) => p && p.bot === true)))) set.srv = true; // Ludo en ligne : toujours géré par le serveur (2 lancers à la base, double 1, rejeu) // les parties avec joueurs virtuels sont toujours gérées par le serveur
     // Ludo lancé à moins de joueurs que de places : les autres peuvent encore
     // entrer tant que personne n'a joué de 6 (voir ludoJoinRunning).
     const cap = intOr(d.maxPlayers, 2);
@@ -8653,6 +8653,8 @@ function ludoAdvance(d) {
   }
   d.cur = next;
   d.hasRolled = false;
+  d.bt = 0; // lancers faits à la base ce tour-ci
+  d.btv = 0;
 }
 
 /** Applique un déplacement (le coup a déjà été reconnu légal). */
@@ -8800,6 +8802,126 @@ async function ludoJoinRunning({ uid, data, env }) {
   });
 }
 
+/** Après une partie Ludo terminée et réglée : enchaîne la suite si besoin.
+ *  - victoire par double 1  -> nouvelle partie en position 54 (mise débitée à nouveau)
+ *  - partie en position 54 gagnée par le même joueur -> encore une partie en position 54
+ *  - partie en position 54 gagnée par un autre joueur -> partie normale (réglages d'origine)
+ *  Idempotent : tous les joueurs appellent, la partie suivante n'est créée qu'une fois. */
+async function ludoChainNext({ uid, data, env }) {
+  const gameId = idOf(data);
+  return runTx(env, async (tx) => {
+    const path = `games/${gameId}`;
+    const d = await tx.get(path);
+    if (!d) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    const uids = Array.isArray(d.uids) ? d.uids : [];
+    if (!uids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+    if (typeof d.nextId === 'string' && d.nextId) return { nextId: d.nextId };
+    if (typeof d.chainStopped === 'string') return { none: true, reason: d.chainStopped };
+    if (d.variant !== 'africain') return { none: true };
+    if (d.over !== true) return { none: true };
+    if (d.settled !== true) return { wait: true };
+    const hasDbl = d.double1 !== undefined && d.double1 !== null && intOr(d.double1, -1) >= 0;
+    const ch = d.chain && typeof d.chain === 'object' ? d.chain : null;
+    const winners = ludoWinners(d, uids);
+    const wuid = winners[0] || '';
+    let mode = '';
+    let dblUid = '';
+    if (hasDbl) {
+      mode = '54';
+      dblUid = wuid;
+    } else if (ch && typeof ch.dbl === 'string' && ch.dbl) {
+      dblUid = ch.dbl;
+      mode = wuid && wuid === ch.dbl ? '54' : 'normal';
+    } else {
+      return { none: true };
+    }
+    if (!dblUid) return { none: true };
+    const players = playersOf(d);
+    const ids = [...new Set(players.map((p) => p.uid))];
+    const capNeed = capFeeOf(d);
+    const docs = await Promise.all(ids.map((u) => (isBotUid(u) ? null : tx.get(`users/${u}`))));
+    const short = [];
+    let pot = 0;
+    ids.forEach((u, i) => {
+      const st = stakeTotal(d, u);
+      pot += st;
+      if (isBotUid(u)) return;
+      if ((st > 0 || capNeed > 0) && balanceOf(docs[i]) < st + capNeed) {
+        const pl = players.find((p) => p.uid === u);
+        short.push((pl && pl.name) || 'Un joueur');
+      }
+    });
+    if (short.length > 0) {
+      const reason = `Suite annulée : ${short.join(', ')} n'a pas assez de solde pour la mise.`;
+      tx.write(path, { set: { chainStopped: reason } });
+      return { none: true, reason };
+    }
+    ids.forEach((u) => {
+      const st = stakeTotal(d, u);
+      if (isBotUid(u)) { if (st > 0) tx.write(`users/${u}`, { incr: { kvpFunded: st } }); return; }
+      if (st > 0) tx.write(`users/${u}`, { incr: { balance: -st } });
+    });
+    const orig = ch && ch.orig && typeof ch.orig === 'object'
+      ? ch.orig
+      : { pawnCount: Math.max(1, intOr(d.pawnCount, 4)), startOut: d.startOut === true, startDoor: d.startDoor === true };
+    const startOut = mode === '54' ? true : orig.startOut === true;
+    const startDoor = mode === '54' ? false : orig.startDoor === true;
+    const pc = mode === '54' ? 2 : Math.max(1, intOr(orig.pawnCount, 4));
+    const initPawns = () => Array.from({ length: pc }, (_, i) => (startOut ? 43 + (i % 2) : startDoor ? 0 : -1));
+    const colors = ludoColors(d);
+    const wc = intOr(d.winner, -1);
+    const nid = newGameId();
+    const set = {
+      hostUid: d.hostUid || uids[0],
+      hostName: d.hostName || '',
+      maxPlayers: intOr(d.maxPlayers, players.length),
+      pawnCount: pc,
+      doorSafe: d.doorSafe !== false,
+      starSafe: d.starSafe !== false,
+      startOut,
+      startDoor,
+      autoSecs: intOr(d.autoSecs, 10),
+      private: true,
+      teamMode: d.teamMode === true,
+      capturePay: intOr(d.capturePay, 0),
+      stake: Math.max(0, intOr(d.stake, 0)),
+      paid: ids,
+      pot,
+      partners: Array.isArray(d.partners) ? d.partners : [-1, -1, -1, -1],
+      dbl: d.dbl === true,
+      invites: [],
+      code: typeof d.code === 'string' ? d.code : '',
+      status: 'playing',
+      deferred: true,
+      charged: true,
+      srv: true,
+      hasBots: d.hasBots === true,
+      variant: 'africain',
+      players: Array.isArray(d.players) ? d.players : players,
+      uids,
+      p0: initPawns(), p1: initPawns(), p2: initPawns(), p3: initPawns(),
+      cur: colors.includes(wc) ? wc : colors[0],
+      hasRolled: false,
+      dice: 1,
+      lastRoll: [1, 1, 1, 1],
+      ft: [0, 0, 0, 0],
+      bt: 0,
+      btv: 0,
+      over: false,
+      writer: '',
+      rev: 0,
+      msg: mode === '54' ? 'Rejeu en position 54 !' : 'Partie normale : bonne chance !',
+      chain: { dbl: dblUid, mode, orig, n: intOr(ch && ch.n, 0) + 1 },
+      prev: gameId,
+    };
+    if (d.lives && typeof d.lives === 'object') set.lives = d.lives;
+    if (d.skins && typeof d.skins === 'object') set.skins = d.skins;
+    tx.write(`games/${nid}`, { create: true, set, serverTime: ['createdAt', 'startedAt'] });
+    tx.write(path, { set: { nextId: nid } });
+    return { nextId: nid, mode };
+  });
+}
+
 async function ludoAct({ uid, data, env }) {
   const gameId = idOf(data);
   const act = String(data.act || '');
@@ -8852,6 +8974,25 @@ async function ludoAct({ uid, data, env }) {
         d.hasRolled = true;
         d.lastRoll = lr;
         d.ft = ft;
+        // Tous les pions à la base : 2 lancers pour sortir. 1 puis 1 = victoire directe.
+        const pw = ludoPawns(d, cur);
+        const allBase = d.variant === 'africain' && pw.length > 0 && pw.every((x) => x === -1);
+        if (allBase && dv !== 6) {
+          const bt = intOr(d.bt, 0) + 1;
+          if (bt === 2 && dv === 1 && intOr(d.btv, 0) === 1) {
+            d.over = true;
+            d.winner = cur;
+            d.double1 = cur;
+            d.finishOrder = [cur];
+            d.hasRolled = true;
+            set.msg = 'Double 1 ! Victoire directe.';
+          }
+          d.bt = bt;
+          d.btv = dv;
+        } else {
+          d.bt = 0;
+          d.btv = 0;
+        }
         if (dv === 6 && d.lateOpen === true) set.lateOpen = false;
         set.roll = { by: uid, n: Date.now() };
         info.dice = dv;
@@ -8859,7 +9000,10 @@ async function ludoAct({ uid, data, env }) {
         if (d.hasRolled !== true) throw new HttpError('failed-precondition', "Lance d'abord le dé.");
         const dv = intOr(d.dice, 1);
         if (ludoLegal(d, cur, dv).length > 0) throw new HttpError('failed-precondition', 'Un coup est possible.');
+        const pw2 = ludoPawns(d, cur);
+        const allBase2 = d.variant === 'africain' && pw2.length > 0 && pw2.every((x) => x === -1);
         if (dv === 6) d.hasRolled = false;
+        else if (allBase2 && intOr(d.bt, 0) < 2) d.hasRolled = false; // 2e lancer à la base
         else ludoAdvance(d);
       } else {
         if (d.hasRolled !== true) throw new HttpError('failed-precondition', "Lance d'abord le dé.");
@@ -8874,7 +9018,7 @@ async function ludoAct({ uid, data, env }) {
     }
 
     for (const k of ['p0', 'p1', 'p2', 'p3', 'cur', 'hasRolled', 'dice', 'lastRoll', 'over',
-      'forfeited', 'finishOrder', 'winner', 'ft']) {
+      'forfeited', 'finishOrder', 'winner', 'ft', 'bt', 'btv', 'double1']) {
       if (d[k] !== undefined) set[k] = d[k];
     }
     set.writer = uid;
@@ -9836,6 +9980,7 @@ async function kvpAdminSet({ uid, data, env }) {
 }
 
 const HANDLERS = {
+  ludoChainNext,
   buyLives,
   buyDice,
   setDice,
