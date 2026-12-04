@@ -9043,7 +9043,7 @@ async function ludoAct({ uid, data, env }) {
 // ----------------------------------------------------------------------
 // Deux dés « serveur » : le serveur tire les dés et additionne les scores.
 // ----------------------------------------------------------------------
-const DD_IDLE_MS = 10000;
+const DD_IDLE_MS = 30000;
 
 async function deuxDesAct({ uid, data, env }) {
   const gameId = idOf(data);
