@@ -2135,6 +2135,523 @@ async function sideBetSync({ uid, data, env }) {
 }
 
 // ======================================================================
+// Paris entre joueurs au Ludo (en ligne) : victoire finale / premier pion au couloir final
+// ======================================================================
+//   games/{id}/bets/{betId}        le pari
+//   games/{id}/betMeta/index       { ids: [...] } liste tenue par le serveur
+// Types :
+//   'win'      victoire finale : celui des deux qui gagne la partie empoche les 2 mises
+//              (si un troisième joueur gagne, les deux sont remboursés).
+//   'corridor' premier pion dans le couloir final (cases 51 à 56) : celui des deux joueurs
+//              dont un pion y entre le premier. Possible tant que l'un des deux n'y est pas entré.
+// Un pari vise un joueur précis (targetUid : il est notifié et accepte ou refuse) ou tout le monde.
+// Mises débitées à la proposition / à l'acceptation, rendues ou versées par ludoBetSync.
+
+const lbetPath = (gid, id) => `games/${gid}/bets/${id}`;
+const lbetIndexPath = (gid) => `games/${gid}/betMeta/index`;
+const LBET_LABEL = { win: 'Victoire finale', corridor: 'Premier au couloir final' };
+
+function ludoSeatColor(d, uid) {
+  const uids = Array.isArray(d.uids) ? d.uids : [];
+  const colors = ludoColors(d);
+  const i = uids.indexOf(uid);
+  return i < 0 ? -1 : colors[i];
+}
+function ludoCorridorOrder(d) {
+  return Array.isArray(d.corridorOrder) ? d.corridorOrder : [];
+}
+function ludoNameOf(d, uid) {
+  const p = playersOf(d).find((x) => x.uid === uid);
+  return (p && p.name) || 'Joueur';
+}
+async function loadLudoBets(tx, gid) {
+  const idx = await tx.get(lbetIndexPath(gid));
+  const ids = idx && Array.isArray(idx.ids) ? idx.ids.slice(0, BET_MAX_PER_ROOM) : [];
+  const out = [];
+  for (const id of ids) {
+    const b = await tx.get(lbetPath(gid, id));
+    if (b) out.push({ id, path: lbetPath(gid, id), b });
+  }
+  return out;
+}
+function ludoBetStillOpen(d, b) {
+  if (d.over === true || d.status !== 'playing') return false;
+  if (b.type === 'corridor') {
+    const order = ludoCorridorOrder(d);
+    const pc = ludoSeatColor(d, b.proposerUid);
+    if (order.includes(pc)) return false;
+    if (b.targetUid && order.includes(ludoSeatColor(d, b.targetUid))) return false;
+  }
+  return true;
+}
+
+async function ludoBetPropose({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const type = data.type;
+  const amount = intOr(data.amount, -1);
+  const targetUid = typeof data.targetUid === 'string' && data.targetUid ? data.targetUid : null;
+  let inviter = '';
+  let targetName = '';
+  if (!gid || (type !== 'win' && type !== 'corridor')) throw new HttpError('invalid-argument', 'Pari invalide.');
+  if (amount < BET_MIN || amount > BET_MAX) throw new HttpError('invalid-argument', 'Mise invalide.');
+
+  await runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    if (!d) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    if (d.status !== 'playing' || d.over === true) throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
+    const me = ludoSeatColor(d, uid);
+    const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
+    if (me < 0 || forf.includes(me)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    if (isBotUid(uid)) throw new HttpError('permission-denied', 'Pari impossible.');
+    if (targetUid) {
+      const tc = ludoSeatColor(d, targetUid);
+      if (tc < 0 || targetUid === uid || forf.includes(tc)) throw new HttpError('invalid-argument', 'Adversaire invalide.');
+      if (isBotUid(targetUid)) throw new HttpError('invalid-argument', 'Tu ne peux pas défier un joueur virtuel.');
+      if (ludoMateOf(d, me) === tc) throw new HttpError('invalid-argument', 'Tu ne peux pas défier ton binôme.');
+      targetName = ludoNameOf(d, targetUid);
+    }
+    if (type === 'corridor') {
+      const order = ludoCorridorOrder(d);
+      if (order.includes(me)) throw new HttpError('failed-precondition', 'Ton pion est déjà au couloir final.');
+      if (targetUid && order.includes(ludoSeatColor(d, targetUid))) {
+        throw new HttpError('failed-precondition', 'Ce joueur est déjà au couloir final.');
+      }
+    }
+    const bets = await loadLudoBets(tx, gid);
+    if (bets.length >= BET_MAX_PER_ROOM) throw new HttpError('failed-precondition', 'Trop de paris dans cette partie.');
+    if (bets.filter((x) => x.b.status === 'open' && x.b.proposerUid === uid).length >= BET_MAX_OPEN_PER_PLAYER) {
+      throw new HttpError('failed-precondition', 'Trop de paris en attente.');
+    }
+    const u = await tx.get(`users/${uid}`);
+    if (balanceOf(u) < amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    inviter = ludoNameOf(d, uid);
+    const id = newId();
+    tx.write(`users/${uid}`, { incr: { balance: -amount } });
+    tx.write(lbetPath(gid, id), {
+      create: true,
+      set: {
+        type,
+        label: LBET_LABEL[type],
+        amount,
+        prize: prizeOf(amount * 2),
+        proposerUid: uid,
+        proposerName: inviter,
+        targetUid,
+        targetName: targetName || null,
+        opponentUid: null,
+        opponentName: null,
+        status: 'open',
+      },
+      serverTime: ['createdAt'],
+    });
+    tx.write(lbetIndexPath(gid), { set: { n: bets.length + 1 }, union: { ids: [id] } });
+  });
+  const what = type === 'win' ? 'ta victoire finale' : 'le premier pion au couloir final';
+  if (targetUid) {
+    later(env, pushToUser(env, targetUid, '⚔️ Pari reçu', `${inviter} te défie de ${amount} FCFA au Ludo sur ${what}. Ouvre la partie pour accepter ou refuser.`));
+  }
+  return { ok: true };
+}
+
+async function ludoBetAccept({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const id = idStr(data.betId);
+  if (!gid || !id) throw new HttpError('invalid-argument', 'Pari invalide.');
+  await runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    const b = await tx.get(lbetPath(gid, id));
+    if (!d || !b) throw new HttpError('not-found', 'Pari introuvable.');
+    if (b.status !== 'open') throw new HttpError('failed-precondition', "Ce pari n'est plus disponible.");
+    if (b.proposerUid === uid) throw new HttpError('failed-precondition', 'Tu ne peux pas relever ton propre pari.');
+    if (b.targetUid && b.targetUid !== uid) throw new HttpError('permission-denied', "Ce pari ne t'est pas destiné.");
+    const me = ludoSeatColor(d, uid);
+    const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
+    if (me < 0 || forf.includes(me)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    if (ludoMateOf(d, me) === ludoSeatColor(d, b.proposerUid)) throw new HttpError('failed-precondition', 'Tu ne peux pas parier contre ton binôme.');
+    if (!ludoBetStillOpen(d, b)) throw new HttpError('failed-precondition', "Ce pari n'est plus possible.");
+    if (b.type === 'corridor' && ludoCorridorOrder(d).includes(me)) {
+      throw new HttpError('failed-precondition', 'Ton pion est déjà au couloir final.');
+    }
+    const u = await tx.get(`users/${uid}`);
+    if (balanceOf(u) < b.amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    tx.write(`users/${uid}`, { incr: { balance: -b.amount } });
+    tx.write(lbetPath(gid, id), {
+      set: { status: 'accepted', opponentUid: uid, opponentName: ludoNameOf(d, uid) },
+      serverTime: ['acceptedAt'],
+    });
+  });
+  return { ok: true };
+}
+
+async function ludoBetCancel({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const id = idStr(data.betId);
+  if (!gid || !id) throw new HttpError('invalid-argument', 'Pari invalide.');
+  await runTx(env, async (tx) => {
+    const b = await tx.get(lbetPath(gid, id));
+    if (!b) throw new HttpError('not-found', 'Pari introuvable.');
+    if (b.status !== 'open') throw new HttpError('failed-precondition', "Ce pari n'est plus en attente.");
+    const isProposer = b.proposerUid === uid;
+    if (!isProposer && b.targetUid !== uid) throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
+    tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+    tx.write(lbetPath(gid, id), { set: { status: isProposer ? 'cancelled' : 'declined' }, serverTime: ['closedAt'] });
+  });
+  return { ok: true };
+}
+
+/** Règle les paris prêts (appelée par les appareils ; sans danger si répétée). */
+async function ludoBetSync({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
+  await runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    if (!d) return;
+    if (!(Array.isArray(d.uids) ? d.uids : []).includes(uid)) {
+      throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    }
+    const bets = await loadLudoBets(tx, gid);
+    const order = ludoCorridorOrder(d);
+    const winners = d.over === true ? ludoWinners(d, Array.isArray(d.uids) ? d.uids : []) : [];
+    let house = 0;
+    for (const { path, b } of bets) {
+      if (b.status === 'open') {
+        if (!ludoBetStillOpen(d, b)) {
+          tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+          tx.write(path, { set: { status: 'expired' }, serverTime: ['closedAt'] });
+        }
+        continue;
+      }
+      if (b.status !== 'accepted') continue;
+      const pc = ludoSeatColor(d, b.proposerUid);
+      const oc = ludoSeatColor(d, b.opponentUid);
+      let winner;
+      let decided = false;
+      if (b.type === 'corridor') {
+        const ip = order.indexOf(pc);
+        const io = order.indexOf(oc);
+        if (ip >= 0 || io >= 0) {
+          decided = true;
+          winner = io < 0 || (ip >= 0 && ip < io) ? b.proposerUid : b.opponentUid;
+        } else if (d.over === true) {
+          decided = true;
+          winner = null;
+        }
+      } else if (d.over === true) {
+        decided = true;
+        const pw = winners.includes(b.proposerUid);
+        const ow = winners.includes(b.opponentUid);
+        winner = pw && !ow ? b.proposerUid : ow && !pw ? b.opponentUid : null;
+      }
+      if (!decided) continue;
+      if (winner === null) {
+        tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+        tx.write(`users/${b.opponentUid}`, { incr: { balance: b.amount } });
+        tx.write(path, { set: { status: 'settled', result: 'refund' }, serverTime: ['closedAt'] });
+      } else {
+        tx.write(`users/${winner}`, { incr: { balance: b.prize } });
+        betNoteWinLose(tx, b, winner, LBET_LABEL[b.type] || 'Pari Ludo');
+        tx.write(`users/${b.proposerUid}`, { incr: { wagered: b.amount } });
+        tx.write(`users/${b.opponentUid}`, { incr: { wagered: b.amount } });
+        house += 2 * b.amount - b.prize;
+        tx.write(path, { set: { status: 'settled', result: 'win', winnerUid: winner }, serverTime: ['closedAt'] });
+      }
+    }
+    await houseAdd(tx, house);
+  });
+  return { ok: true };
+}
+
+
+/** Liste les paris d'une partie de Ludo (réservé aux joueurs). */
+async function ludoBetList({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    if (!d) return { bets: [] };
+    if (!(Array.isArray(d.uids) ? d.uids : []).includes(uid)) {
+      throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    }
+    const bets = await loadLudoBets(tx, gid);
+    return {
+      bets: bets.map(({ id, b }) => ({
+        id, type: b.type, label: b.label || LBET_LABEL[b.type] || '', amount: b.amount, prize: b.prize,
+        proposerUid: b.proposerUid, proposerName: b.proposerName,
+        targetUid: b.targetUid || null, targetName: b.targetName || null,
+        opponentUid: b.opponentUid || null, opponentName: b.opponentName || null,
+        status: b.status, result: b.result || null, winnerUid: b.winnerUid || null,
+      })),
+    };
+  });
+}
+
+// ======================================================================
+// « TAPE RÉPOND » : pari continu pendant une partie de Ludo en ligne
+// ======================================================================
+//   games/{id}/tapBets/{betId}    le pari   games/{id}/tapMeta/index   { ids }
+// Un joueur lance Tape Répond avec une mise ; tous les autres sont prévenus ; le premier
+// qui accepte devient son challenger. À chaque tour de chacun, on retient le PREMIER lancer
+// du tour. Quand les deux ont joué, le plus grand chiffre gagne la manche (égalité : rien ne bouge).
+// Les manches s'enchaînent automatiquement (les deux mises sont re-bloquées) tant que personne
+// n'appuie sur STOP. STOP : effet immédiat s'il n'y a pas de manche en cours, sinon à la fin
+// de la manche en cours (on ne peut pas fuir une manche après avoir vu le chiffre de l'autre).
+// La mise de chaque manche est bloquée au départ ; le gagnant reçoit les 2 mises moins 5 %.
+
+const tapPath = (gid, id) => `games/${gid}/tapBets/${id}`;
+const tapIdxPath = (gid) => `games/${gid}/tapMeta/index`;
+const TAP_MAX_PER_GAME = 30;
+
+async function loadTapBets(tx, gid) {
+  const idx = await tx.get(tapIdxPath(gid));
+  const ids = idx && Array.isArray(idx.ids) ? idx.ids.slice(0, TAP_MAX_PER_GAME) : [];
+  const out = [];
+  for (const id of ids) {
+    const b = await tx.get(tapPath(gid, id));
+    if (b) out.push({ id, path: tapPath(gid, id), b });
+  }
+  return out;
+}
+
+/** Fin d'un pari Tape Répond : la mise bloquée (si elle l'est) est rendue aux deux. */
+function tapEnd(tx, path, b, reason) {
+  if (b.held === true) {
+    tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+    if (b.opponentUid) tx.write(`users/${b.opponentUid}`, { incr: { balance: b.amount } });
+  }
+  tx.write(path, { set: { status: 'ended', held: false, endReason: reason }, serverTime: ['closedAt'] });
+}
+
+/** Appelée par ludoAct après chaque action : enregistre le 1er lancer du tour, règle les manches,
+ *  ferme les paris si la partie est finie ou si un des deux joueurs a abandonné. */
+async function ludoTapHook(tx, gid, d, uids, act, cur, dv, first) {
+  if (d.tapActive !== true) return;
+  const colors = ludoColors(d);
+  const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
+  const colorOf = (u) => {
+    const i = uids.indexOf(u);
+    return i < 0 ? -1 : colors[i];
+  };
+  const curUid = uids[colors.indexOf(cur)];
+  const all = (await loadTapBets(tx, gid)).filter((x) => x.b.status === 'active');
+  if (all.length === 0) {
+    d.tapActive = false;
+    return;
+  }
+  // 1) toutes les lectures d'abord
+  const bal = {};
+  for (const { b } of all) {
+    for (const u of [b.proposerUid, b.opponentUid]) {
+      if (u && bal[u] === undefined) bal[u] = balanceOf(await tx.get(`users/${u}`));
+    }
+  }
+  // 2) puis les écritures
+  let house = 0;
+  for (const { path, b } of all) {
+    const pc = colorOf(b.proposerUid);
+    const oc = colorOf(b.opponentUid);
+    if (d.over === true || forf.includes(pc) || forf.includes(oc)) {
+      tapEnd(tx, path, b, d.over === true ? 'partie terminée' : 'abandon');
+      continue;
+    }
+    if (!(act === 'roll' && first && (curUid === b.proposerUid || curUid === b.opponentUid))) continue;
+    const pa = (Array.isArray(b.pa) ? b.pa : []).slice();
+    const pb = (Array.isArray(b.pb) ? b.pb : []).slice();
+    (curUid === b.proposerUid ? pa : pb).push(dv);
+    const n = intOr(b.settledN, 0);
+    const set = { pa, pb };
+    if (pa.length > n && pb.length > n) {
+      const a = pa[n];
+      const c = pb[n];
+      const hist = (Array.isArray(b.hist) ? b.hist : []).slice(-7);
+      const stopped = Array.isArray(b.stopReq) && b.stopReq.length > 0;
+      set.settledN = n + 1;
+      if (a === c) {
+        hist.push({ n: n + 1, a, b: c, w: null });
+        set.hist = hist;
+        tx.write(path, { set });
+        if (stopped) tapEnd(tx, path, { ...b, ...set }, 'stop');
+      } else {
+        const w = a > c ? b.proposerUid : b.opponentUid;
+        const l = w === b.proposerUid ? b.opponentUid : b.proposerUid;
+        hist.push({ n: n + 1, a, b: c, w });
+        set.hist = hist;
+        set.held = false;
+        tx.write(`users/${w}`, { incr: { balance: b.prize, wagered: b.amount } });
+        tx.write(`users/${l}`, { incr: { wagered: b.amount } });
+        bal[w] += b.prize;
+        house += 2 * b.amount - b.prize;
+        const nets = { ...(b.net || {}) };
+        nets[w] = intOr(nets[w], 0) + b.prize - b.amount;
+        nets[l] = intOr(nets[l], 0) - b.amount;
+        set.net = nets;
+        set.wins = { ...(b.wins || {}), [w]: intOr((b.wins || {})[w], 0) + 1 };
+        tx.write(path, { set });
+        if (stopped) {
+          tx.write(path, { set: { status: 'ended', endReason: 'stop' }, serverTime: ['closedAt'] });
+        } else if (bal[b.proposerUid] >= b.amount && bal[b.opponentUid] >= b.amount) {
+          tx.write(`users/${b.proposerUid}`, { incr: { balance: -b.amount } });
+          tx.write(`users/${b.opponentUid}`, { incr: { balance: -b.amount } });
+          bal[b.proposerUid] -= b.amount;
+          bal[b.opponentUid] -= b.amount;
+          tx.write(path, { set: { held: true } });
+        } else {
+          tx.write(path, { set: { status: 'ended', endReason: 'solde insuffisant' }, serverTime: ['closedAt'] });
+        }
+      }
+    } else {
+      tx.write(path, { set });
+    }
+  }
+  await houseAdd(tx, house);
+}
+
+async function tapPropose({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const amount = intOr(data.amount, -1);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
+  if (amount < BET_MIN || amount > BET_MAX) throw new HttpError('invalid-argument', 'Mise invalide.');
+  let inviter = '';
+  let others = [];
+  await runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    if (!d) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    if (d.status !== 'playing' || d.over === true) throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
+    const me = ludoSeatColor(d, uid);
+    const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
+    if (me < 0 || forf.includes(me) || isBotUid(uid)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    const uids = Array.isArray(d.uids) ? d.uids : [];
+    others = [...new Set(uids)].filter((u) => u && u !== uid && !isBotUid(u));
+    if (others.length === 0) throw new HttpError('failed-precondition', 'Aucun adversaire humain.');
+    const bets = await loadTapBets(tx, gid);
+    if (bets.length >= TAP_MAX_PER_GAME) throw new HttpError('failed-precondition', 'Trop de paris dans cette partie.');
+    if (bets.some((x) => (x.b.status === 'open' || x.b.status === 'active') && (x.b.proposerUid === uid || x.b.opponentUid === uid))) {
+      throw new HttpError('failed-precondition', 'Tu as déjà un Tape Répond en cours.');
+    }
+    const u = await tx.get(`users/${uid}`);
+    if (balanceOf(u) < amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    inviter = ludoNameOf(d, uid);
+    const id = newId();
+    tx.write(`users/${uid}`, { incr: { balance: -amount } });
+    tx.write(tapPath(gid, id), {
+      create: true,
+      set: {
+        amount, prize: prizeOf(amount * 2), held: true,
+        proposerUid: uid, proposerName: inviter,
+        opponentUid: null, opponentName: null,
+        status: 'open', pa: [], pb: [], settledN: 0, hist: [], wins: {}, net: {}, stopReq: [],
+      },
+      serverTime: ['createdAt'],
+    });
+    tx.write(tapIdxPath(gid), { set: { n: bets.length + 1 }, union: { ids: [id] } });
+  });
+  for (const u of others) {
+    later(env, pushToUser(env, u, '🎯 Tape Répond', `${inviter} lance Tape Répond (${amount} FCFA par manche) au Ludo. Ouvre la partie pour relever le défi.`));
+  }
+  return { ok: true };
+}
+
+async function tapAccept({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const id = idStr(data.betId);
+  if (!gid || !id) throw new HttpError('invalid-argument', 'Pari invalide.');
+  await runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    const b = await tx.get(tapPath(gid, id));
+    if (!d || !b) throw new HttpError('not-found', 'Pari introuvable.');
+    if (b.status !== 'open') throw new HttpError('failed-precondition', 'Un autre joueur a déjà relevé ce défi.');
+    if (b.proposerUid === uid) throw new HttpError('failed-precondition', 'Tu ne peux pas relever ton propre défi.');
+    if (d.status !== 'playing' || d.over === true) throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
+    const me = ludoSeatColor(d, uid);
+    const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
+    if (me < 0 || forf.includes(me) || isBotUid(uid)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    if (ludoMateOf(d, me) === ludoSeatColor(d, b.proposerUid)) throw new HttpError('failed-precondition', 'Tu ne peux pas parier contre ton binôme.');
+    const bets = await loadTapBets(tx, gid);
+    if (bets.some((x) => x.b.status === 'active' && (x.b.proposerUid === uid || x.b.opponentUid === uid))) {
+      throw new HttpError('failed-precondition', 'Tu as déjà un Tape Répond en cours.');
+    }
+    const u = await tx.get(`users/${uid}`);
+    if (balanceOf(u) < b.amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    tx.write(`users/${uid}`, { incr: { balance: -b.amount } });
+    tx.write(tapPath(gid, id), {
+      set: { status: 'active', opponentUid: uid, opponentName: ludoNameOf(d, uid), pa: [], pb: [], settledN: 0 },
+      serverTime: ['acceptedAt'],
+    });
+    tx.write(`games/${gid}`, { set: { tapActive: true } });
+  });
+  return { ok: true };
+}
+
+/** STOP (ou annulation tant que personne n'a relevé). */
+async function tapStop({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const id = idStr(data.betId);
+  if (!gid || !id) throw new HttpError('invalid-argument', 'Pari invalide.');
+  let res = { ended: false };
+  await runTx(env, async (tx) => {
+    const b = await tx.get(tapPath(gid, id));
+    if (!b) throw new HttpError('not-found', 'Pari introuvable.');
+    if (b.proposerUid !== uid && b.opponentUid !== uid) throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
+    if (b.status === 'open') {
+      if (b.proposerUid !== uid) throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
+      tx.write(`users/${uid}`, { incr: { balance: b.amount } });
+      tx.write(tapPath(gid, id), { set: { status: 'cancelled', held: false }, serverTime: ['closedAt'] });
+      res = { ended: true };
+      return;
+    }
+    if (b.status !== 'active') throw new HttpError('failed-precondition', "Ce pari est terminé.");
+    const pa = Array.isArray(b.pa) ? b.pa.length : 0;
+    const pb = Array.isArray(b.pb) ? b.pb.length : 0;
+    if (pa === pb) {
+      tapEnd(tx, tapPath(gid, id), b, 'stop');
+      res = { ended: true };
+    } else {
+      tx.write(tapPath(gid, id), { set: { stopReq: [...new Set([...(b.stopReq || []), uid])] } });
+      res = { ended: false, pending: true };
+    }
+  });
+  return { ok: true, ...res };
+}
+
+async function tapList({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    if (!d) return { bets: [] };
+    if (!(Array.isArray(d.uids) ? d.uids : []).includes(uid)) {
+      throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    }
+    const bets = await loadTapBets(tx, gid);
+    const over = d.over === true || d.status === 'finished';
+    const out = [];
+    for (const { id, path, b } of bets) {
+      let st = b.status;
+      if (over && (st === 'active' || st === 'open')) {
+        // Filet de sécurité : partie finie, mises rendues.
+        if (st === 'open') {
+          tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+          tx.write(path, { set: { status: 'cancelled', held: false }, serverTime: ['closedAt'] });
+          st = 'cancelled';
+        } else {
+          tapEnd(tx, path, b, 'partie terminée');
+          st = 'ended';
+        }
+      }
+      out.push({
+        id, status: st, amount: b.amount, prize: b.prize,
+        proposerUid: b.proposerUid, proposerName: b.proposerName,
+        opponentUid: b.opponentUid || null, opponentName: b.opponentName || null,
+        settledN: intOr(b.settledN, 0), hist: Array.isArray(b.hist) ? b.hist : [],
+        wins: b.wins || {}, net: b.net || {},
+        stopReq: Array.isArray(b.stopReq) ? b.stopReq : [], endReason: b.endReason || null,
+        pa: Array.isArray(b.pa) ? b.pa.length : 0, pb: Array.isArray(b.pb) ? b.pb.length : 0,
+      });
+    }
+    return { bets: out };
+  });
+}
+
+// ======================================================================
 // Paris en présentiel (Deux dés, un seul téléphone) — commission 5 %
 // ======================================================================
 // localGames/{id}/bets/{betId}      le pari
@@ -3470,7 +3987,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'localBetCreate', 'transfer',
+  'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -8685,6 +9202,13 @@ function ludoApplyMove(d, i) {
       }
     }
   }
+  if (pos >= 51) {
+    const co = Array.isArray(d.corridorOrder) ? d.corridorOrder.slice() : [];
+    if (!co.includes(c)) {
+      co.push(c);
+      d.corridorOrder = co;
+    }
+  }
   const fo = Array.isArray(d.finishOrder) ? d.finishOrder.slice() : [];
   const selfDone = pawns.every((x) => x === 56);
   if (selfDone && !fo.includes(c)) fo.push(c);
@@ -9017,8 +9541,14 @@ async function ludoAct({ uid, data, env }) {
       }
     }
 
+    // Tape Répond : 1er lancer de chaque tour, règlement des manches, fin de pari.
+    if (d.tapActive === true) {
+      const firstRoll = act === 'roll' && intOr(d.lastRoller, -1) !== cur;
+      await ludoTapHook(tx, gameId, d, uids, act, cur, info.dice, firstRoll);
+    }
+    if (act === 'roll') d.lastRoller = cur;
     for (const k of ['p0', 'p1', 'p2', 'p3', 'cur', 'hasRolled', 'dice', 'lastRoll', 'over',
-      'forfeited', 'finishOrder', 'winner', 'ft', 'bt', 'btv', 'double1']) {
+      'forfeited', 'finishOrder', 'winner', 'ft', 'bt', 'btv', 'double1', 'corridorOrder', 'tapActive', 'lastRoller']) {
       if (d[k] !== undefined) set[k] = d[k];
     }
     set.writer = uid;
@@ -10039,6 +10569,15 @@ const HANDLERS = {
   sideBetAccept,
   sideBetCancel,
   sideBetSync,
+  ludoBetPropose,
+  ludoBetAccept,
+  ludoBetCancel,
+  ludoBetSync,
+  ludoBetList,
+  tapPropose,
+  tapAccept,
+  tapStop,
+  tapList,
   localBetCreate,
   adminStats,
   adminFindGame,
