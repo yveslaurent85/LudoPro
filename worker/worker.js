@@ -8631,28 +8631,12 @@ function ludoBalancedFace(d, c, rnd) {
 const LUDO_CAPTURE_BOOST = 70; // était 100 (10 %) : captures un peu moins fréquentes
 
 function ludoRandomFace(d, c, rnd) {
-  const capFaces = [];
-  for (let f = 1; f <= 6; f++) if (ludoFaceCaptures(d, c, f)) capFaces.push(f);
-  if (capFaces.length > 0 && Math.floor(rnd() * 1000) < LUDO_CAPTURE_BOOST) {
-    return capFaces[Math.floor(rnd() * capFaces.length)];
-  }
-  return ludoBalancedFace(d, c, rnd);
+  // Dé 100 % équitable : ni bonus de capture, ni ralentissement du meneur, ni aide à l'arrivée.
+  return Math.floor(rnd() * 6) + 1;
 }
 
-/** Valeur du prochain lancer ; `ft` = compteur de lancers de finition. */
+/** Valeur du prochain lancer ; `ft` = compteur de lancers de finition (inutilisé : dé équitable). */
 function ludoRollValue(d, c, ft, rnd) {
-  const left = ludoPawns(d, c).filter((x) => x !== 56);
-  if (left.length === 1 && left[0] >= 0) {
-    const remaining = 56 - left[0];
-    if (remaining >= 1 && remaining <= 6) {
-      if (ft[c] >= LUDO_MAX_FINISH_THROWS - 1) {
-        ft[c] = 0;
-        return remaining;
-      }
-      ft[c] += 1;
-      return ludoRandomFace(d, c, rnd);
-    }
-  }
   ft[c] = 0;
   return ludoRandomFace(d, c, rnd);
 }
