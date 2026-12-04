@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/scheduler.dart';
 
 import 'lang.dart';
 
@@ -207,20 +208,13 @@ _M _finalRot(int v) {
 }
 
 class _CubePainter extends CustomPainter {
-  final int value;
-  final double t;
-  final List<int> spin;
+  final _M m;
+  final double fade; // 0..1 : fin de roulade (ombre)
   final Color? tint;
-  _CubePainter(this.value, this.t, this.spin, this.tint);
+  _CubePainter(this.m, this.fade, this.tint);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final e = Curves.easeOutCubic.transform(t.clamp(0.0, 1.0));
-    final k = (1 - e) * 2 * pi;
-    final s0 = spin.isEmpty ? 2 : spin[0];
-    final s1 = spin.length > 1 ? spin[1] : 3;
-    final s2 = spin.length > 2 ? spin[2] : 1;
-    final m = _mul(_finalRot(value), _mul(_rx(k * s0), _mul(_ry(k * s1), _rz(k * s2))));
     final unit = size.width / 2 / 1.75; // demi-arête en pixels
     final cx = size.width / 2, cy = size.height / 2;
     final base = _tintBase(tint);
@@ -232,22 +226,18 @@ class _CubePainter extends CustomPainter {
     }
     vis.sort((a, b) => a.key.compareTo(b.key));
 
-    // ombre portée
     canvas.drawOval(
         Rect.fromCenter(center: Offset(cx, cy + unit * 1.55), width: unit * 2.4, height: unit * 0.5),
-        Paint()..color = Colors.black.withOpacity(0.18 * (1 - 0.5 * e)));
+        Paint()..color = Colors.black.withOpacity(0.18 * (1 - 0.5 * fade)));
 
     for (final en in vis) {
       final f = en.value;
       final n = _app(m, f.n);
       final u = _app(m, f.u);
       final w = _app(m, f.w);
-      // perspective douce
-      double p(double z) => 1 / (1 - z * 0.12);
-      final c3 = _V3(n.x, n.y, n.z);
-      final pc = p(c3.z);
-      final ox = cx + c3.x * unit * pc;
-      final oy = cy + c3.y * unit * pc;
+      final pc = 1 / (1 - n.z * 0.12);
+      final ox = cx + n.x * unit * pc;
+      final oy = cy + n.y * unit * pc;
       final light = (0.62 + 0.38 * (-n.x * 0.35 - n.y * 0.55 + n.z * 0.75)).clamp(0.5, 1.0);
       final top = Color.lerp(const Color(0xFF8E8E8E), Color.lerp(base, Colors.white, 0.5)!, light)!;
       final bot = Color.lerp(const Color(0xFF6E6E6E), base, light * 0.95)!;
@@ -264,18 +254,125 @@ class _CubePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CubePainter o) => o.t != t || o.value != value || o.tint != tint;
+  bool shouldRepaint(covariant _CubePainter o) => true;
 }
 
-/// Cube 3D blanc qui roule sur place et s'arrête sur la face [value].
-class RollCube extends StatelessWidget {
-  final int value;
-  final double t; // 0 = début du lancer, 1 = posé
-  final List<int> spin;
+_M _rodrigues(_V3 a, double ang) {
+  final c = cos(ang), s = sin(ang), t = 1 - c;
+  return [
+    t * a.x * a.x + c, t * a.x * a.y - s * a.z, t * a.x * a.z + s * a.y,
+    t * a.x * a.y + s * a.z, t * a.y * a.y + c, t * a.y * a.z - s * a.x,
+    t * a.x * a.z - s * a.y, t * a.y * a.z + s * a.x, t * a.z * a.z + c,
+  ];
+}
+
+_M _transpose(_M a) => [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]];
+
+/// Cube 3D blanc qui roule sur place dès le toucher (rotation libre), puis
+/// ralentit en douceur et s'arrête sur la face [value] dès qu'elle est connue.
+class RollCube extends StatefulWidget {
+  final int? value; // null = résultat pas encore connu : le cube continue de tourner
   final double size;
   final Color? tint;
-  const RollCube({super.key, required this.value, required this.t, required this.spin, required this.size, this.tint});
+  final VoidCallback? onSettled;
+  const RollCube({super.key, required this.value, required this.size, this.tint, this.onSettled});
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size(size, size), painter: _CubePainter(value, t, spin, tint));
+  State<RollCube> createState() => _RollCubeState();
+}
+
+class _RollCubeState extends State<RollCube> with SingleTickerProviderStateMixin {
+  static const double _omega = 15.0; // rad/s en rotation libre
+  static const double _settleSec = 0.62;
+  late final Ticker _tick;
+  final Random _rnd = Random();
+  late final _M _m0;
+  late final _V3 _axis;
+  double _now = 0; // secondes écoulées
+  double? _settleAt;
+  _M _ms = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  _V3 _sAxis = const _V3(0, 1, 0);
+  double _sTotal = 0;
+  bool _done = false;
+  _M _cur = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+  @override
+  void initState() {
+    super.initState();
+    _m0 = _mul(_rx(_rnd.nextDouble() * 6.28), _ry(_rnd.nextDouble() * 6.28));
+    var x = _rnd.nextDouble() - 0.5, y = _rnd.nextDouble() + 0.3, z = _rnd.nextDouble() - 0.5;
+    final l = sqrt(x * x + y * y + z * z);
+    _axis = _V3(x / l, y / l, z / l);
+    _cur = _m0;
+    _tick = createTicker((el) {
+      _now = el.inMicroseconds / 1e6;
+      _update();
+    })..start();
+    if (widget.value != null) _beginSettle(widget.value!);
+  }
+
+  @override
+  void didUpdateWidget(covariant RollCube old) {
+    super.didUpdateWidget(old);
+    if (_settleAt == null && widget.value != null) _beginSettle(widget.value!);
+  }
+
+  _M _free(double t) => _mul(_rodrigues(_axis, _omega * t), _m0);
+
+  void _beginSettle(int v) {
+    _settleAt = _now;
+    _ms = _free(_now);
+    final mf = _finalRot(v);
+    final dm = _mul(mf, _transpose(_ms));
+    final tr = dm[0] + dm[4] + dm[8];
+    final th = acos(((tr - 1) / 2).clamp(-1.0, 1.0));
+    _V3 ax;
+    if (th < 1e-4) {
+      ax = const _V3(0, 1, 0);
+    } else if (pi - th < 1e-3) {
+      final dx = (dm[0] + 1) / 2, dy = (dm[4] + 1) / 2, dz = (dm[8] + 1) / 2;
+      if (dx >= dy && dx >= dz) {
+        final s = sqrt(max(dx, 1e-9));
+        ax = _V3(s, (dm[1] + dm[3]) / (4 * s), (dm[2] + dm[6]) / (4 * s));
+      } else if (dy >= dz) {
+        final s = sqrt(max(dy, 1e-9));
+        ax = _V3((dm[1] + dm[3]) / (4 * s), s, (dm[5] + dm[7]) / (4 * s));
+      } else {
+        final s = sqrt(max(dz, 1e-9));
+        ax = _V3((dm[2] + dm[6]) / (4 * s), (dm[5] + dm[7]) / (4 * s), s);
+      }
+    } else {
+      final sn = 2 * sin(th);
+      ax = _V3((dm[7] - dm[5]) / sn, (dm[2] - dm[6]) / sn, (dm[3] - dm[1]) / sn);
+    }
+    final len = sqrt(ax.x * ax.x + ax.y * ax.y + ax.z * ax.z);
+    _sAxis = len < 1e-9 ? const _V3(0, 1, 0) : _V3(ax.x / len, ax.y / len, ax.z / len);
+    _sTotal = th + 2 * pi * 1.0; // un tour de plus pour un arrêt vivant
+  }
+
+  void _update() {
+    if (_settleAt == null) {
+      _cur = _free(_now);
+    } else {
+      final u = ((_now - _settleAt!) / _settleSec).clamp(0.0, 1.0);
+      final e = Curves.easeOutCubic.transform(u);
+      _cur = _mul(_rodrigues(_sAxis, _sTotal * e), _ms);
+      if (u >= 1.0 && !_done) {
+        _done = true;
+        widget.onSettled?.call();
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _tick.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        size: Size(widget.size, widget.size),
+        painter: _CubePainter(_cur, _done ? 1 : 0, widget.tint),
+      );
 }
