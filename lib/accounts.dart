@@ -200,6 +200,60 @@ class Wallet {
     await _call('ludoJoinRunning', <String, dynamic>{'gameId': gameId, 'name': name});
   }
 
+  // --- Paris entre joueurs au Ludo (victoire finale / premier au couloir final) ---
+
+  static Future<void> ludoBetPropose({
+    required String gameId,
+    required String type,
+    required int amount,
+    String? targetUid,
+  }) async {
+    await _call('ludoBetPropose', <String, dynamic>{
+      'gameId': gameId,
+      'type': type,
+      'amount': amount,
+      if (targetUid != null) 'targetUid': targetUid,
+    });
+  }
+
+  static Future<void> ludoBetAccept(String gameId, String betId) async {
+    await _call('ludoBetAccept', <String, dynamic>{'gameId': gameId, 'betId': betId});
+  }
+
+  static Future<void> ludoBetCancel(String gameId, String betId) async {
+    await _call('ludoBetCancel', <String, dynamic>{'gameId': gameId, 'betId': betId});
+  }
+
+  static Future<void> ludoBetSync(String gameId) async {
+    await _call('ludoBetSync', <String, dynamic>{'gameId': gameId});
+  }
+
+  static Future<List<Map<String, dynamic>>> ludoBetList(String gameId) async {
+    final r = await _call('ludoBetList', <String, dynamic>{'gameId': gameId});
+    return [for (final b in (r['bets'] as List? ?? const [])) Map<String, dynamic>.from(b as Map)];
+  }
+
+
+  // --- Tape Répond : pari continu pendant la partie de Ludo ---
+
+  static Future<void> tapPropose(String gameId, int amount) async {
+    await _call('tapPropose', <String, dynamic>{'gameId': gameId, 'amount': amount});
+  }
+
+  static Future<void> tapAccept(String gameId, String betId) async {
+    await _call('tapAccept', <String, dynamic>{'gameId': gameId, 'betId': betId});
+  }
+
+  /// STOP (ou annulation avant qu'un challenger ait relevé). Renvoie `pending: true`
+  /// si le pari s'arrêtera à la fin de la manche en cours.
+  static Future<Map<String, dynamic>> tapStop(String gameId, String betId) =>
+      _call('tapStop', <String, dynamic>{'gameId': gameId, 'betId': betId});
+
+  static Future<List<Map<String, dynamic>>> tapList(String gameId) async {
+    final r = await _call('tapList', <String, dynamic>{'gameId': gameId});
+    return [for (final b in (r['bets'] as List? ?? const [])) Map<String, dynamic>.from(b as Map)];
+  }
+
   /// Le créateur lance la partie (dès 2 joueurs, salle pleine ou non).
   static Future<void> startGame(String gameId) async {
     await _call('startGame', <String, dynamic>{'gameId': gameId});

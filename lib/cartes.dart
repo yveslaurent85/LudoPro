@@ -7013,7 +7013,20 @@ class _DuelPanelState extends State<_DuelPanel> {
                     '${b['proposerName']} ⚔ ${'${b['targetName']}'.isEmpty ? tr('tous ses adversaires', 'all rivals') : b['targetName']} · ${_fcfa((b['amount'] as num).toInt())}',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
                   ),
+                  Text(
+                    '${tr('Gain du vainqueur', 'Winner prize')} ${_fcfa(((b['prize'] ?? (b['amount'] as num) * 2) as num).toInt())}'
+                    ' · ${tr('mise de chacun', 'stake each')} ${_fcfa((b['amount'] as num).toInt())}',
+                    style: const TextStyle(color: Color(0xFFFFE082), fontSize: 11),
+                  ),
                   Text(status(b), style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                  if ('${b['status']}' == 'open' && '${b['targetUid']}' == widget.me)
+                    Container(
+                      margin: const EdgeInsets.only(top: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                      decoration: BoxDecoration(color: const Color(0xFFFFC21A), borderRadius: BorderRadius.circular(8)),
+                      child: Text(tr('DÉFI POUR TOI', 'CHALLENGE FOR YOU'),
+                          style: const TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900)),
+                    ),
                 ]),
               ),
               if ('${b['status']}' == 'open' && waiting) ...[

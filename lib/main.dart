@@ -39,6 +39,7 @@ import 'share_game.dart';
 import 'shop.dart';
 import 'backdrop.dart';
 import 'dice_ui.dart';
+import 'ludo_bets.dart';
 import 'password_screen.dart';
 import 'player_stats.dart';
 import 'update_check.dart';
@@ -5367,6 +5368,27 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
               collection: 'games',
               gameId: widget.online!.gameId,
               myName: nameOf(_myColor),
+            ),
+            const SizedBox(width: 4),
+          ],
+          // Paris entre joueurs (victoire finale / premier au couloir final)
+          if (isOnline && !isSpectator && widget.online!.uids.length >= 2) ...[
+            LudoBetsButton(
+              gameId: widget.online!.gameId,
+              myUid: widget.online!.uid,
+              players: [
+                for (int s = 0; s < widget.online!.uids.length && s < baseIdx.length; s++)
+                  LudoBetPlayer(widget.online!.uids[s], nameOf(baseIdx[s])),
+              ],
+            ),
+            const SizedBox(width: 4),
+            TapRepondButton(
+              gameId: widget.online!.gameId,
+              myUid: widget.online!.uid,
+              players: [
+                for (int s = 0; s < widget.online!.uids.length && s < baseIdx.length; s++)
+                  LudoBetPlayer(widget.online!.uids[s], nameOf(baseIdx[s])),
+              ],
             ),
             const SizedBox(width: 4),
           ],
