@@ -2946,6 +2946,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   // --- Connexion perdue : pilotage automatique, puis forfait ------------
   /// Coups joués à la place d'un joueur déconnecté avant son forfait.
   static const int maxAutoPlays = 5; // vies de départ : 20 s sans jouer = 1 vie perdue
+  String ludoVariant = 'king'; // 'king' ou 'africain' (lu dans la partie en ligne)
   final Map<String, int> livesMax = {}; // uid -> vies totales (5 + achetées)
   final Map<String, String> diceSkins = {}; // uid -> dé choisi ('' = normal)
   int _maxLivesOf(String uid) => livesMax[uid] ?? maxAutoPlays;
@@ -3660,6 +3661,8 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         isRolling = true;
         flightPhase = 1;
         pendingDice = result ?? (random.nextInt(6) + 1);
+        dieKnown = true;
+        _dieSettled = Completer<void>();
         dieSpin = [
           (random.nextBool() ? 1 : -1) * (1 + random.nextInt(2)),
           (random.nextBool() ? 1 : -1) * (2 + random.nextInt(2)),
@@ -3674,7 +3677,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     } catch (_) {
       return;
     }
-    _flight.duration = const Duration(milliseconds: 850);
+    _flight.duration = const Duration(milliseconds: 700);
     await _flight.forward(from: 0);
     if (!mounted || token != _token) return;
     // Le résultat n'est pas encore arrivé : on cache le dé volant.
@@ -3786,6 +3789,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           ..clear()
           ..addAll(f.map((e) => (e as num).toInt()));
       }
+      ludoVariant = d['variant'] == 'africain' ? 'africain' : 'king';
       final lm = d['lives'];
       if (lm is Map) {
         livesMax
@@ -3953,6 +3957,42 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   bool _settled = false;
+  bool _chainBusy = false;
+
+  /// Ludo Africain : après double 1 (ou série en position 54), rejoint la partie suivante.
+  Future<void> _followChain(String gameId) async {
+    if (_chainBusy) return;
+    _chainBusy = true;
+    try {
+      for (int k = 0; k < 10; k++) {
+        Map<String, dynamic> r;
+        try {
+          r = await Wallet.ludoChainNext(gameId);
+        } catch (_) {
+          return;
+        }
+        final next = r['nextId'];
+        if (next is String && next.isNotEmpty) {
+          if (!mounted) return;
+          setState(() => message = tr('Nouvelle partie dans 5 secondes...', 'New game in 5 seconds...'));
+          await Future.delayed(const Duration(seconds: 5));
+          if (!mounted) return;
+          Navigator.of(context).pushReplacement(
+              MaterialPageRoute<void>(builder: (_) => OnlineGameRoom(gameId: next)));
+          return;
+        }
+        if (r['wait'] == true) {
+          await Future.delayed(const Duration(milliseconds: 1200));
+          continue;
+        }
+        final why = r['reason'];
+        if (why is String && mounted) _snack(why);
+        return;
+      }
+    } finally {
+      _chainBusy = false;
+    }
+  }
   /// Jackpot gagné à la fin de cette partie (0 = pas de jackpot).
   int jackpotWon = 0;
 
@@ -3966,6 +4006,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     try {
       if (o != null) {
         await Wallet.settleOnline(o.gameId);
+      if (ludoVariant == 'africain') _followChain(o.gameId);
       } else {
         final w = winnerColor;
         if (w == null) {
@@ -4098,6 +4139,8 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   int dice = 1; // valeur du dernier lancer validé
   int pendingDice = 1; // valeur en cours de lancer
   final List<int> lastRoll = [1, 1, 1, 1]; // face affichée sur le dé de chaque joueur
+  bool dieKnown = true; // le résultat du lancer est-il connu ? (sinon le cube tourne librement)
+  Completer<void> _dieSettled = Completer<void>();
   final List<List<int>> rollHist = [[], [], [], []]; // derniers lancers de chaque joueur
   void _hist(int p, int v) {
     final h = rollHist[p];
@@ -4129,7 +4172,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 45; // vitesse des pions (ms par case)
+  int stepMs = 58; // vitesse des pions (ms par case)
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -4361,11 +4404,13 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       gameStarted = true;
       isRolling = true;
       pendingDice = newDice;
+      dieKnown = srvRoll == null; // partie serveur : le cube tourne déjà, la face arrive ensuite
       dieSpin = [
         (random.nextBool() ? 1 : -1) * (1 + random.nextInt(2)),
         (random.nextBool() ? 1 : -1) * (2 + random.nextInt(2)),
         (random.nextBool() ? 1 : -1) * (1 + random.nextInt(2)),
       ];
+      _dieSettled = Completer<void>();
       _localRoll = true;
       flightPhase = 1;
       flightFrom = from;
@@ -4378,15 +4423,24 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     // Partie serveur : on attend d'abord la vraie valeur, pour que le dé roule directement vers
     // la face tirée (plus de chiffre au hasard suivi d'un autre chiffre).
     int? srvV;
+    bool srvOver = false;
     if (srvRoll != null) {
       final res0 = await srvRoll;
       srvV = (res0?['dice'] as num?)?.toInt();
+      final st0 = res0 == null ? null : res0['state'];
+      srvOver = st0 is Map && st0['over'] == true;
       if (srvV != null && srvV >= 1 && srvV <= 6 && mounted && rollToken == _token) {
-        setState(() => pendingDice = srvV!);
+        setState(() {
+          pendingDice = srvV!;
+          dieKnown = true;
+        });
       }
     }
-    _flight.duration = const Duration(milliseconds: 850);
-    await _flight.forward(from: 0);
+    final rollOk = srvRoll == null || (srvV != null && srvV >= 1 && srvV <= 6);
+    if (rollOk) {
+      await _dieSettled.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+    }
+    _flight.value = 1;
     if (srvRoll != null) {
       final v = srvV ?? 0;
       if (v < 1 || v > 6) {
@@ -4414,6 +4468,15 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     });
     sfx.land();
     if (dice == 6) sfx.six();
+
+    if (srvOver) {
+      // Double 1 (Ludo Africain) : victoire directe, le serveur a clos la partie.
+      setState(() => message = tr('🎲 Double 1 ! Victoire directe.', '🎲 Double 1! Instant win.'));
+      await Future.delayed(const Duration(milliseconds: 700));
+      if (mounted) setState(() => flightPhase = 0);
+      await _resync();
+      return;
+    }
 
     final legal = legalMoves();
     final distinct = distinctMoves(legal);
@@ -4454,7 +4517,23 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       sfx.deny();
       await Future.delayed(const Duration(milliseconds: 120));
       if (!mounted || rollToken != _token || gameOver) return;
-      if (_srv && isOnline) _srvAct('pass');
+      if (_srv && isOnline) {
+        final pr = await _srvAct('pass');
+        final st = pr == null ? null : pr['state'];
+        final keep = st is Map &&
+            st['hasRolled'] == false &&
+            (st['cur'] as num?)?.toInt() == currentPlayer;
+        if (keep && dice != 6) {
+          // Ludo Africain : tous les pions à la base = 2 lancers.
+          if (!mounted || rollToken != _token) return;
+          setState(() {
+            hasRolled = false;
+            message = tr('Tous tes pions sont à la base : encore un lancer !',
+                'All your pawns are in base: one more throw!');
+          });
+          return;
+        }
+      }
       if (dice == 6) {
         // Un 6 donne toujours un nouveau lancer, même pendant la finition.
         setState(() {
@@ -5159,7 +5238,10 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             padding: const EdgeInsets.all(6),
             constraints: const BoxConstraints(),
             onPressed: () =>
-                showRulesDialog(context, 'Règles du Ludo', kLudoRules),
+                showRulesDialog(
+                    context,
+                    ludoVariant == 'africain' ? 'Règles du Ludo Africain' : 'Règles du Ludo King',
+                    ludoRulesFor(ludoVariant)),
             icon: const Icon(Icons.help_outline, color: Colors.white),
           ),
           const SizedBox(width: 4),
@@ -5620,11 +5702,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             child: Opacity(
               opacity: rolling ? 1.0 : t.clamp(0.0, 1.0).toDouble(),
               child: RollCube(
-                value: pendingDice,
-                t: rolling ? t : 1.0,
-                spin: dieSpin,
+                value: dieKnown ? pendingDice : null,
                 size: size,
                 tint: diceSkinColor(diceSkins[_uidOfColor(currentPlayer)]),
+                onSettled: () {
+                  if (!_dieSettled.isCompleted) _dieSettled.complete();
+                },
               ),
             ),
           ),
@@ -5650,7 +5733,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   void showSettings() {
-    const speeds = <String, int>{'Lente': 90, 'Normale': 45, 'Rapide': 25};
+    const speeds = <String, int>{'Lente': 110, 'Normale': 58, 'Rapide': 32};
 
     showModalBottomSheet<void>(
       context: context,

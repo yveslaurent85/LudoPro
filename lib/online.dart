@@ -367,6 +367,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
   bool doorSafe = true;
   bool starSafe = true;
   bool startOut = false; // pions déjà dehors au départ (pas besoin de 6)
+  String variant = 'king'; // 'king' = Ludo King, 'africain' = Ludo Africain
   bool startDoor = false; // pions sur la case de départ (pas besoin de 6)
   int autoSecs = 10; // délai du pilotage automatique (5, 10 ou 15 s)
   bool privateRoom = false;
@@ -474,6 +475,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
         'starSafe': starSafe,
         'startOut': startOut,
         'startDoor': startDoor,
+        'variant': variant,
         'autoSecs': autoSecs,
         'private': privateRoom,
         'teamMode': team,
@@ -1055,6 +1057,31 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
               ),
               if (!optionsStep && !creating) const OnlineNowStrip(game: 'ludo'),
               if (optionsStep) ...[
+              _sectionTitle(tr('Version du Ludo', 'Ludo version')),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final v in const [
+                    ['king', 'Ludo King'],
+                    ['africain', 'Ludo Africain'],
+                  ])
+                    ChoiceChip(
+                      label: Text(v[1]),
+                      selected: variant == v[0],
+                      onSelected: (_) => setState(() => variant = v[0]),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 10),
+                child: Text(
+                  variant == 'africain'
+                      ? tr('Ludo Africain : tous les pions à la base = 2 lancers pour sortir. Un double 1 gagne la partie directement, puis rejeu en position 54. Voir le règlement.',
+                          'African Ludo: with all pawns in base you get 2 throws to get out. Two 1s in a row win the game outright, then a replay from position 54. See the rules.')
+                      : tr('Ludo King : le règlement classique de Katika.', 'Ludo King: the classic Katika rules.'),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ),
               _sectionTitle('Options de jeu'),
               _switchRow(
                 'Protection des portes',
@@ -1628,7 +1655,8 @@ class OnlineGameRoom extends StatelessWidget {
                     '${players.length}/$max joueurs • $pawns pion${pawns > 1 ? 's' : ''} chacun'
                     '${teamOn ? ' • 2 contre 2' : ''}'
                     '${d['startOut'] == true ? ' • position 54' : ''}'
-                    '${d['startDoor'] == true ? ' • départ case départ' : ''}',
+                    '${d['startDoor'] == true ? ' • départ case départ' : ''}'
+                    '${d['variant'] == 'africain' ? ' • Ludo Africain' : ' • Ludo King'}',
                     '${players.length}/$max players • $pawns pawn${pawns > 1 ? 's' : ''} each'
                     '${teamOn ? ' • 2 vs 2' : ''}'
                     '${d['startOut'] == true ? ' • position 54' : ''}'

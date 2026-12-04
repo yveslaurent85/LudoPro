@@ -64,6 +64,37 @@ const String kLudoRules =
     '50 FCFA le dé, à toi pour toujours. Le dé que tu choisis est celui que '
     'tes adversaires voient quand tu lances.';
 
+/// Règles propres au LUDO AFRICAIN (en plus du règlement du Ludo).
+const String kLudoAfricainExtra =
+    'LUDO AFRICAIN — règles particulières\n\n'
+    '1. Sortie de la base : comme au Ludo King, il faut un 6 pour sortir un pion.\n\n'
+    '2. Deux lancers à la base : quand TOUS tes pions sont à la base, tu as 2 '
+    'lancers à ton tour (au lieu d\'un seul) pour essayer de sortir un pion. '
+    'Si le 1er lancer n\'est pas un 6, tu lances une 2e fois. Si aucun des deux '
+    'n\'est un 6, le tour passe au joueur suivant. Un 6 te fait sortir un pion '
+    'et te donne un nouveau lancer, comme d\'habitude.\n\n'
+    '3. Double 1 : si, avec tous tes pions à la base, tu fais 1 au 1er lancer '
+    'puis 1 au 2e lancer, tu gagnes la partie directement. La partie s\'arrête '
+    'tout de suite et tu reçois la cagnotte (moins la commission de Katika), '
+    'comme un vainqueur normal.\n\n'
+    '4. Rejeu en position 54 : après une victoire par double 1, une nouvelle '
+    'partie démarre automatiquement avec les mêmes joueurs, en position 54 '
+    '(2 pions chacun, déjà sur le plateau près du centre). Chaque joueur '
+    'repaie la même mise : une nouvelle cagnotte est créée. Si un joueur n\'a '
+    'pas assez de solde, le rejeu est annulé.\n\n'
+    '5. Fin de la série : si le joueur du double 1 gagne encore la partie en '
+    'position 54, on rejoue en position 54 (mise débitée à nouveau). Dès '
+    'qu\'un AUTRE joueur gagne une partie en position 54, la partie suivante '
+    'est une partie normale avec les réglages de départ de la salle. Dans une '
+    'partie normale, un nouveau double 1 relance la série.\n\n'
+    'Les vies, la boutique et le forfait (voir plus haut) s\'appliquent aussi '
+    'au Ludo Africain. Le Ludo King garde le règlement classique, sans les '
+    'règles 2 à 5.';
+
+/// Règlement du Ludo selon la version choisie.
+String ludoRulesFor(String variant) =>
+    variant == 'africain' ? '$kLudoRules\n\n$kLudoAfricainExtra' : kLudoRules;
+
 const String kDeuxDesRules =
     'But : faire le plus grand total avec tes dés.\n\n'
     'Déroulement : chacun son tour, chaque joueur lance ses deux dés une '
@@ -218,7 +249,7 @@ String rulesTitle(String key) {
 String rulesBody(String key) {
   switch (key) {
     case 'ludo':
-      return kLudoRules;
+      return 'LUDO KING\n\n$kLudoRules\n\n————————\n\n$kLudoAfricainExtra';
     case 'deuxdes':
       return kDeuxDesRules;
     case 'tiah':

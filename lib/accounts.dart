@@ -408,6 +408,10 @@ class Wallet {
       _call('deuxDesAct',
           <String, dynamic>{'gameId': gameId, 'act': act, 'seat': seat});
 
+  /// Ludo Africain : crée la partie suivante (rejeu en position 54 / partie normale).
+  static Future<Map<String, dynamic>> ludoChainNext(String gameId) =>
+      _call('ludoChainNext', <String, dynamic>{'gameId': gameId});
+
   // --- Boutique : vies et dés personnalisés ---------------------------------
   static Future<Map<String, dynamic>> buyLives(int pack) =>
       _call('buyLives', <String, dynamic>{'pack': pack});
