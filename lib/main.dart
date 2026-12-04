@@ -3428,57 +3428,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
   /// Face aléatoire : chaque chiffre de 1 à 6 a la même chance de sortir
   /// (le 6 n'est plus favorisé).
-  int _randomFace() {
-    // Les captures sont un peu plus fréquentes : quand une face permet de
-    // capturer, elle a 12 % de chances de plus de sortir (120 pour mille).
-    const captureBoost = 100;
-    final capFaces = <int>[
-      for (int f = 1; f <= 6; f++)
-        if (_faceCaptures(f)) f,
-    ];
-    if (capFaces.isNotEmpty && random.nextInt(1000) < captureBoost) {
-      return capFaces[random.nextInt(capFaces.length)];
-    }
-    return _balancedFace();
-  }
-
-  /// Équilibrage : le vainqueur peut devancer ses adversaires jusqu'à 30 %
-  /// du parcours. Au-delà de 20 % d'avance sur le meilleur adversaire, le
-  /// joueur tire de plus en plus de petits chiffres (blocage net à 30 %) ;
-  /// le joueur trop en retard (> 20 %) tire plutôt de grands chiffres.
-  int _balancedFace() {
-    final cp = currentPlayer;
-    final mine = progressOf(players[cp]);
-    double bestOther = 0, worstOther = 1;
-    bool any = false;
-    for (int i = 0; i < players.length; i++) {
-      if (i == cp) continue;
-      if (players[i].pawns.every((x) => x == 56)) continue;
-      final pr = progressOf(players[i]);
-      any = true;
-      if (pr > bestOther) bestOther = pr;
-      if (pr < worstOther) worstOther = pr;
-    }
-    int face = random.nextInt(6) + 1;
-    if (!any) return face;
-    final ahead = mine - bestOther;
-    final behind = bestOther - mine;
-    if (ahead > 0.20) {
-      final tries = ahead > 0.30 ? 3 : (ahead > 0.25 ? 2 : 1);
-      for (int k = 0; k < tries; k++) {
-        final f = random.nextInt(6) + 1;
-        if (f < face) face = f;
-      }
-      if (ahead > 0.30 && face > 3) face = 1 + random.nextInt(3);
-    } else if (behind > 0.20) {
-      final tries = behind > 0.30 ? 3 : (behind > 0.25 ? 2 : 1);
-      for (int k = 0; k < tries; k++) {
-        final f = random.nextInt(6) + 1;
-        if (f > face) face = f;
-      }
-    }
-    return face;
-  }
+  int _randomFace() => random.nextInt(6) + 1; // dé 100 % équitable : ni bonus, ni ralentissement
 
   /// Un des pions du joueur courant capturerait-il avec la face [f] ?
   bool _faceCaptures(int f) {
@@ -3492,23 +3442,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   /// Valeur du prochain lancer. À l'arrivée, quand il ne reste qu'un pion
   /// à finir et qu'un seul lancer suffit, le joueur gagne en 5 lancers
   /// maximum : le 5e lancer donne exactement le nombre qu'il faut.
-  int _rollValue() {
-    final cp = currentPlayer;
-    final left = players[cp].pawns.where((x) => x != 56).toList();
-    if (left.length == 1 && left.first >= 0) {
-      final remaining = 56 - left.first;
-      if (remaining >= 1 && remaining <= 6) {
-        if (finishThrows[cp] >= maxFinishThrows - 1) {
-          finishThrows[cp] = 0;
-          return remaining;
-        }
-        finishThrows[cp]++;
-        return _randomFace();
-      }
-    }
-    finishThrows[cp] = 0;
-    return _randomFace();
-  }
+  int _rollValue() => _randomFace();
 
   void _autoPlay() {
     if (!_isMyTurn || gameOver) return;
@@ -3740,7 +3674,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     } catch (_) {
       return;
     }
-    _flight.duration = const Duration(milliseconds: 700);
+    _flight.duration = const Duration(milliseconds: 850);
     await _flight.forward(from: 0);
     if (!mounted || token != _token) return;
     // Le résultat n'est pas encore arrivé : on cache le dé volant.
@@ -4451,7 +4385,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         setState(() => pendingDice = srvV!);
       }
     }
-    _flight.duration = const Duration(milliseconds: 700);
+    _flight.duration = const Duration(milliseconds: 850);
     await _flight.forward(from: 0);
     if (srvRoll != null) {
       final v = srvV ?? 0;
