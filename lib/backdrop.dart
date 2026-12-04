@@ -342,3 +342,144 @@ class _RingPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RingPainter old) => true;
 }
+
+/// Un joueur (ou une place vide en recherche) dans la salle d'attente.
+class SeatAvatar extends StatefulWidget {
+  final String? name;
+  final Color color;
+  final bool me;
+  final bool bot;
+  const SeatAvatar({required this.name, required this.color, required this.me, required this.bot});
+  @override
+  State<SeatAvatar> createState() => SeatAvatarState();
+}
+
+class SeatAvatarState extends State<SeatAvatar> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat(reverse: true);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filled = widget.name != null;
+    final n = (widget.name ?? '').trim();
+    return SizedBox(
+      width: 84,
+      child: Column(
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              AnimatedBuilder(
+                animation: _c,
+                builder: (context, _) => Container(
+                  width: 70,
+                  height: 70,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: filled ? widget.color : Colors.white.withOpacity(0.35 + 0.3 * _c.value),
+                    border: Border.all(color: const Color(0xFFFFC21A), width: 3),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
+                  ),
+                  alignment: Alignment.center,
+                  child: filled
+                      ? Text(n.isEmpty ? '?' : n.substring(0, 1).toUpperCase(),
+                          style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900))
+                      : const Icon(Icons.person_search, color: Colors.white, size: 34),
+                ),
+              ),
+              if (widget.me)
+                Positioned(
+                  bottom: -6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFC21A),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(tr('TOI', 'YOU'),
+                        style: const TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            filled ? n : '...',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// En-tête commun de toutes les salles d'attente : « RECHERCHE des joueurs... »,
+/// anneau animé, compteur et pastilles des joueurs (même design que le Ludo).
+class WaitingHero extends StatelessWidget {
+  final DateTime? since;
+  final int count;
+  final int max;
+  final List<String> names; // noms des joueurs présents, dans l'ordre des places
+  final List<Color> colors; // couleur de chaque place
+  final String? meName;
+  const WaitingHero({
+    super.key,
+    required this.since,
+    required this.count,
+    required this.max,
+    required this.names,
+    required this.colors,
+    this.meName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        children: [
+          Text(
+            tr('RECHERCHE', 'SEARCHING'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 30,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 3,
+              shadows: [Shadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
+            ),
+          ),
+          Text(tr('des joueurs...', 'for players...'),
+              style: const TextStyle(color: Colors.white70, fontSize: 16)),
+          const SizedBox(height: 14),
+          SearchRing(since: since),
+          const SizedBox(height: 10),
+          Text(tr('$count / $max joueurs', '$count / $max players'),
+              style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 14,
+            runSpacing: 10,
+            children: [
+              for (int i = 0; i < max; i++)
+                SeatAvatar(
+                  name: i < names.length ? names[i] : null,
+                  color: colors[i % colors.length],
+                  me: i < names.length && meName != null && names[i] == meName,
+                  bot: false,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

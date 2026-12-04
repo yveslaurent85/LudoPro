@@ -348,7 +348,10 @@ Widget _tile(
 // ----------------------------------------------------------------------
 
 class OnlineLobbyScreen extends StatefulWidget {
-  const OnlineLobbyScreen({super.key, this.joinId, this.startMode});
+  const OnlineLobbyScreen({super.key, this.joinId, this.startMode, this.quickPawns});
+
+  /// Partie rapide : position 54 avec 1 ou 2 pions (ouvre directement les options).
+  final int? quickPawns;
 
   /// « create » : options de création ouvertes ; « live » : parties en cours dépliées.
   final String? startMode;
@@ -399,6 +402,14 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
   void initState() {
     super.initState();
     if (widget.startMode == 'create') creating = true;
+    final qp = widget.quickPawns;
+    if (qp != null) {
+      creating = true;
+      optionsStep = true;
+      startOut = true;
+      startDoor = false;
+      pawnCount = qp == 1 ? 1 : 2;
+    }
     if (widget.startMode == 'live') showLive = true;
     final j = widget.joinId;
     if (j != null) {
@@ -464,7 +475,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       final team = teamMode && numPlayers == 4;
       final dbl2 = team && doubleSeat; // je joue 2 places (je paie 2 mises)
       // Position 54 : toujours 2 pions chacun.
-      final pawns = startOut ? 2 : pawnCount;
+      final pawns = startOut ? (pawnCount == 1 ? 1 : 2) : pawnCount;
       final ref = _games.doc(newGameId());
       await ref.set({
         'hostUid': user.uid,
@@ -1196,7 +1207,14 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                 enabled: !startOut,
               ),
               if (startOut)
-                _hint('Position 54 : la partie se joue avec 2 pions chacun.'),
+                _hint('Position 54 : la partie se joue avec 1 ou 2 pions chacun.'),
+              if (startOut)
+                _pickerRow(
+                  'Position 54 : pions par joueur',
+                  const [1, 2],
+                  pawnCount == 1 ? 1 : 2,
+                  (v) => setState(() => pawnCount = v),
+                ),
               _stakeSection(),
               const SizedBox(height: 6),
               _switchRow(
@@ -1637,7 +1655,7 @@ class OnlineGameRoom extends StatelessWidget {
                         runSpacing: 10,
                         children: [
                           for (int i = 0; i < max; i++)
-                            _SeatAvatar(
+                            SeatAvatar(
                               name: i < players.length ? _pname(players[i]) : null,
                               color: _seatPalette[colors[i]],
                               me: i < players.length && players[i]['uid'] == uid,
@@ -2001,85 +2019,6 @@ class _InviteBannerState extends State<_InviteBanner> with SingleTickerProviderS
           ]),
         );
       },
-    );
-  }
-}
-
-
-/// Un joueur (ou une place vide en recherche) dans la salle d'attente.
-class _SeatAvatar extends StatefulWidget {
-  final String? name;
-  final Color color;
-  final bool me;
-  final bool bot;
-  const _SeatAvatar({required this.name, required this.color, required this.me, required this.bot});
-  @override
-  State<_SeatAvatar> createState() => _SeatAvatarState();
-}
-
-class _SeatAvatarState extends State<_SeatAvatar> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat(reverse: true);
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final filled = widget.name != null;
-    final n = (widget.name ?? '').trim();
-    return SizedBox(
-      width: 84,
-      child: Column(
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              AnimatedBuilder(
-                animation: _c,
-                builder: (context, _) => Container(
-                  width: 70,
-                  height: 70,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: filled ? widget.color : Colors.white.withOpacity(0.35 + 0.3 * _c.value),
-                    border: Border.all(color: const Color(0xFFFFC21A), width: 3),
-                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
-                  ),
-                  alignment: Alignment.center,
-                  child: filled
-                      ? Text(n.isEmpty ? '?' : n.substring(0, 1).toUpperCase(),
-                          style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900))
-                      : const Icon(Icons.person_search, color: Colors.white, size: 34),
-                ),
-              ),
-              if (widget.me)
-                Positioned(
-                  bottom: -6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFC21A),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(tr('TOI', 'YOU'),
-                        style: const TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900)),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            filled ? n : '...',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-        ],
-      ),
     );
   }
 }

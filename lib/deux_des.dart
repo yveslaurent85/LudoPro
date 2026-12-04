@@ -11,6 +11,8 @@ import 'balance_dialog.dart';
 import 'replay_core.dart';
 import 'game_chat.dart';
 import 'dice3d.dart';
+import 'backdrop.dart';
+import 'dice_ui.dart';
 import 'game_hub.dart';
 import 'lang.dart';
 import 'share_menu.dart';
@@ -440,8 +442,8 @@ class _DiceTableState extends State<_DiceTable>
   /// Sons : roulement des dés, « toc » à l'arrêt, fanfare de fin.
   final Sfx _sfx = Sfx();
 
-  // --- Décompte de 25 s par joueur ------------------------------------
-  static const int _limit = 10;
+  // --- Décompte de 30 s par joueur ------------------------------------
+  static const int _limit = 30;
   Timer? _timer;
   int _left = _limit;
   int _turnKey = -1;
@@ -510,26 +512,18 @@ class _DiceTableState extends State<_DiceTable>
 
   Widget _die(int value, List<int> spin) {
     final color = _palette[widget.cur % _palette.length];
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) {
-        final t = _c.value;
-        final bounce = sin(t * pi * 4).abs() * (1 - t) * 30;
-        return Transform.translate(
-          offset: Offset(0, -bounce),
-          child: SizedBox(
-            width: 110,
-            height: 110,
-            child: Die3D(
+    // Même dé que le Ludo : cube 3D qui roule sur place puis se fige sur la face.
+    return SizedBox(
+      width: 110,
+      height: 110,
+      child: widget.rollN == 0
+          ? DiceTile(value: value, color: color, active: false, history: const <int>[], size: 96)
+          : RollCube(
+              key: ValueKey('dd-${widget.rollN}-$value'),
               value: value,
-              t: t,
-              spin: spin,
-              color: color,
-              glow: _c.isAnimating,
+              size: 96,
+              tint: color,
             ),
-          ),
-        );
-      },
     );
   }
 
@@ -2222,16 +2216,39 @@ class _OnlineRoomState extends State<_OnlineRoom> {
     final createdLabel =
         _createdText(d['createdAt']).replaceFirst(' • ', '');
 
-    return _Shell(
-      title: "Salle d'attente",
+    return Scaffold(
+      body: KatikaBackdrop(
+        vivid: true,
+        child: SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text(
-            tr('${players.length}/$max joueurs',
-                '${players.length}/$max players'),
-            style: const TextStyle(color: Colors.white70, fontSize: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: const Color(0xFF14267A).withOpacity(0.7),
+                side: BorderSide.none,
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+              ),
+              onPressed: _leave,
+              child: Text(isHost ? tr('Annuler', 'Cancel') : tr('Quitter', 'Leave'),
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
           ),
+          WaitingHero(
+            since: d['createdAt'] is Timestamp ? (d['createdAt'] as Timestamp).toDate() : null,
+            count: players.length,
+            max: max,
+            names: [for (final p in players) kvpName(p)],
+            colors: _palette,
+            meName: [for (final p in players) if (p['uid'] == uid) kvpName(p)].isEmpty
+                ? null
+                : [for (final p in players) if (p['uid'] == uid) kvpName(p)].first,
+          ),
+          const SizedBox(height: 12),
           if (createdLabel.isNotEmpty)
             Text(
               tr('Créée le $createdLabel', 'Created on $createdLabel'),
@@ -2331,49 +2348,9 @@ class _OnlineRoomState extends State<_OnlineRoom> {
           if (isHost && players.length < max)
             KvpFiller(col: 'deuxdes', gameId: widget.roomId, createdAt: d['createdAt']),
           ShareMenuButton(collection: 'deuxdes', gameId: widget.roomId),
-          const SizedBox(height: 14),
-          for (int i = 0; i < max; i++)
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                color: Colors.white.withOpacity(0.12),
-                border: Border.all(color: _palette[i % _palette.length], width: 1.5),
-              ),
-              child: Row(
-                children: [
-                  CircleAvatar(radius: 12, backgroundColor: _palette[i % _palette.length]),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      i < players.length
-                          ? kvpName(players[i]) +
-                              (paid.contains(players[i]['uid']) ? ' ✅' : '')
-                          : "En attente d'un joueur...",
-                      style: TextStyle(
-                        color:
-                            i < players.length ? Colors.white : Colors.white54,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          SizedBox(
-            height: 48,
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                side: const BorderSide(color: Colors.white54),
-              ),
-              onPressed: _leave,
-              child: Text(isHost ? 'Annuler la partie' : 'Quitter la partie'),
-            ),
-          ),
         ],
+      ),
+        ),
       ),
     );
   }

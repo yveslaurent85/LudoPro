@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:screen_protector/screen_protector.dart';
 
 import 'accounts.dart';
+import 'backdrop.dart';
 import 'online_players.dart';
 import 'balance_dialog.dart';
 import 'geo_guard.dart';
@@ -3551,7 +3552,10 @@ class _CardsOnlineRoomState extends State<CardsOnlineRoom> {
 
   // ---------------------------------------------------------------- salle d'attente
 
-  Widget _lobby(Map<String, dynamic> v) {
+  Widget _lobby(Map<String, dynamic> v) =>
+      KatikaBackdrop(vivid: true, child: _lobbyBody(v));
+
+  Widget _lobbyBody(Map<String, dynamic> v) {
     final players = [for (final p in v['players'] as List) Map<String, dynamic>.from(p as Map)];
     final stake = (v['stake'] as num?)?.toInt() ?? 0;
     final max = (v['maxPlayers'] as num?)?.toInt() ?? 6;
@@ -3564,6 +3568,17 @@ class _CardsOnlineRoomState extends State<CardsOnlineRoom> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           children: [
+            WaitingHero(
+              since: null,
+              count: players.length,
+              max: max,
+              names: [for (final p in players) '${p['name']}'],
+              colors: _seatColors,
+              meName: [for (final p in players) if (p['uid'] == _me) '${p['name']}'].isEmpty
+                  ? null
+                  : [for (final p in players) if (p['uid'] == _me) '${p['name']}'].first,
+            ),
+            const SizedBox(height: 12),
             _betsPanel(v, [for (final p in v['players'] as List) Map<String, dynamic>.from(p as Map)], v['game'] == 'tiah'),
             if (v['game'] == 'tiah') _ChatPanel(gameId: widget.gameId, view: v, me: _me, onChanged: _poll),
             Container(
@@ -3590,25 +3605,6 @@ class _CardsOnlineRoomState extends State<CardsOnlineRoom> {
               ]),
             ),
             ShareMenuButton(collection: 'cards', gameId: widget.gameId),
-            const SizedBox(height: 12),
-            Text('${tr('Joueurs', 'Players')} ${players.length}/$max',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 6),
-            for (var i = 0; i < players.length; i++)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), borderRadius: BorderRadius.circular(14)),
-                child: Row(children: [
-                  CircleAvatar(radius: 12, backgroundColor: _seatColors[i % 6]),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text('${players[i]['name']}${players[i]['uid'] == _me ? ' (${tr('toi', 'you')})' : ''}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                  ),
-                  if (players[i]['uid'] == dealer) const Text('🃏', style: TextStyle(fontSize: 18)),
-                ]),
-              ),
             const SizedBox(height: 8),
             if (players.length < 2)
               Text(tr('En attente d\'autres joueurs…', 'Waiting for more players…'),
@@ -4786,7 +4782,10 @@ class _AntiCoteOnlineRoomState extends State<AntiCoteOnlineRoom> with WidgetsBin
 
   // ------------------------------------------------------------ salle d'attente
 
-  Widget _lobby(Map<String, dynamic> v) {
+  Widget _lobby(Map<String, dynamic> v) =>
+      KatikaBackdrop(vivid: true, child: _lobbyBody(v));
+
+  Widget _lobbyBody(Map<String, dynamic> v) {
     final players = [for (final p in v['players'] as List) Map<String, dynamic>.from(p as Map)];
     final stake = (v['stake'] as num?)?.toInt() ?? 0;
     final max = (v['maxPlayers'] as num?)?.toInt() ?? 4;
@@ -4800,6 +4799,17 @@ class _AntiCoteOnlineRoomState extends State<AntiCoteOnlineRoom> with WidgetsBin
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           children: [
+            WaitingHero(
+              since: null,
+              count: players.length,
+              max: max,
+              names: [for (final p in players) '${p['name']}'],
+              colors: _seatColors,
+              meName: [for (final p in players) if (p['uid'] == _me) '${p['name']}'].isEmpty
+                  ? null
+                  : [for (final p in players) if (p['uid'] == _me) '${p['name']}'].first,
+            ),
+            const SizedBox(height: 12),
             _DuelPanel(gameId: widget.gameId, view: v, me: _me, tchek: false, onChanged: _fetch),
             _ChatPanel(gameId: widget.gameId, view: v, me: _me, onChanged: _fetch),
             const SizedBox(height: 10),
@@ -4845,25 +4855,6 @@ class _AntiCoteOnlineRoomState extends State<AntiCoteOnlineRoom> with WidgetsBin
               ]),
             ),
             ShareMenuButton(collection: 'cards', gameId: widget.gameId),
-            const SizedBox(height: 12),
-            Text('${tr('Joueurs', 'Players')} ${players.length}/$max',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 6),
-            for (var i = 0; i < players.length; i++)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), borderRadius: BorderRadius.circular(14)),
-                child: Row(children: [
-                  CircleAvatar(radius: 12, backgroundColor: _seatColors[i % 6]),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text('${players[i]['name']}${players[i]['uid'] == _me ? ' (${tr('toi', 'you')})' : ''}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                  ),
-                  if (players[i]['uid'] == dealer) const Text('🃏', style: TextStyle(fontSize: 18)),
-                ]),
-              ),
             const SizedBox(height: 8),
             if (players.length < 2)
               Text(tr('En attente d\'autres joueurs…', 'Waiting for more players…'),
@@ -5531,7 +5522,10 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
 
   // ------------------------------------------------------------ salle d'attente
 
-  Widget _lobby(Map<String, dynamic> v) {
+  Widget _lobby(Map<String, dynamic> v) =>
+      KatikaBackdrop(vivid: true, child: _lobbyBody(v));
+
+  Widget _lobbyBody(Map<String, dynamic> v) {
     final players = [for (final p in v['players'] as List) Map<String, dynamic>.from(p as Map)];
     final stake = (v['stake'] as num?)?.toInt() ?? 0;
     final max = (v['maxPlayers'] as num?)?.toInt() ?? 4;
@@ -5545,6 +5539,17 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           children: [
+            WaitingHero(
+              since: null,
+              count: players.length,
+              max: max,
+              names: [for (final p in players) '${p['name']}'],
+              colors: _seatColors,
+              meName: [for (final p in players) if (p['uid'] == _me) '${p['name']}'].isEmpty
+                  ? null
+                  : [for (final p in players) if (p['uid'] == _me) '${p['name']}'].first,
+            ),
+            const SizedBox(height: 12),
             _DuelPanel(gameId: widget.gameId, view: v, me: _me, tchek: true, onChanged: _fetch),
             const SizedBox(height: 10),
             Container(
@@ -5589,25 +5594,6 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
               ]),
             ),
             ShareMenuButton(collection: 'cards', gameId: widget.gameId),
-            const SizedBox(height: 12),
-            Text('${tr('Joueurs', 'Players')} ${players.length}/$max',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 6),
-            for (var i = 0; i < players.length; i++)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), borderRadius: BorderRadius.circular(14)),
-                child: Row(children: [
-                  CircleAvatar(radius: 12, backgroundColor: _seatColors[i % 6]),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text('${players[i]['name']}${players[i]['uid'] == _me ? ' (${tr('toi', 'you')})' : ''}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                  ),
-                  if (players[i]['uid'] == dealer) const Text('🃏', style: TextStyle(fontSize: 18)),
-                ]),
-              ),
             const SizedBox(height: 8),
             if (players.length < 2)
               Text(tr('En attente d\'autres joueurs…', 'Waiting for more players…'),
@@ -6402,7 +6388,10 @@ class _FapFapOnlineRoomState extends State<FapFapOnlineRoom> with WidgetsBinding
 
   // ------------------------------------------------------------ salle d'attente
 
-  Widget _lobby(Map<String, dynamic> v) {
+  Widget _lobby(Map<String, dynamic> v) =>
+      KatikaBackdrop(vivid: true, child: _lobbyBody(v));
+
+  Widget _lobbyBody(Map<String, dynamic> v) {
     final players = [for (final p in v['players'] as List) Map<String, dynamic>.from(p as Map)];
     final stake = (v['stake'] as num?)?.toInt() ?? 0;
     final max = (v['maxPlayers'] as num?)?.toInt() ?? 4;
@@ -6416,6 +6405,17 @@ class _FapFapOnlineRoomState extends State<FapFapOnlineRoom> with WidgetsBinding
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           children: [
+            WaitingHero(
+              since: null,
+              count: players.length,
+              max: max,
+              names: [for (final p in players) '${p['name']}'],
+              colors: _seatColors,
+              meName: [for (final p in players) if (p['uid'] == _me) '${p['name']}'].isEmpty
+                  ? null
+                  : [for (final p in players) if (p['uid'] == _me) '${p['name']}'].first,
+            ),
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(18)),
@@ -6458,25 +6458,6 @@ class _FapFapOnlineRoomState extends State<FapFapOnlineRoom> with WidgetsBinding
               ]),
             ),
             ShareMenuButton(collection: 'cards', gameId: widget.gameId),
-            const SizedBox(height: 12),
-            Text('${tr('Joueurs', 'Players')} ${players.length}/$max',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 6),
-            for (var i = 0; i < players.length; i++)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), borderRadius: BorderRadius.circular(14)),
-                child: Row(children: [
-                  CircleAvatar(radius: 12, backgroundColor: _seatColors[i % 6]),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text('${players[i]['name']}${players[i]['uid'] == _me ? ' (${tr('toi', 'you')})' : ''}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                  ),
-                  if (players[i]['uid'] == dealer) const Text('🃏', style: TextStyle(fontSize: 18)),
-                ]),
-              ),
             const SizedBox(height: 8),
             if (players.length < 2)
               Text(tr('En attente d\'autres joueurs…', 'Waiting for more players…'),

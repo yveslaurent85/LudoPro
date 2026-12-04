@@ -1618,7 +1618,10 @@ class _GameTile extends StatelessWidget {
 
 /// Grille des jeux : 2 colonnes de tuiles carrées.
 class _GamesGrid extends StatelessWidget {
-  const _GamesGrid({required this.onLocal, required this.requireLogin});
+  const _GamesGrid({required this.onLocal, required this.requireLogin, this.section = 'home'});
+
+  /// 'home' : Ludo et Dés, Cartes, Paris ; 'ludodes' : Ludo + Deux dés ; 'cartes' : jeux de cartes.
+  final String section;
 
   final VoidCallback onLocal;
   final void Function(BuildContext, Widget Function(BuildContext)) requireLogin;
@@ -1627,18 +1630,11 @@ class _GamesGrid extends StatelessWidget {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-    final cols = box.maxWidth >= 900 ? 4 : (box.maxWidth >= 640 ? 3 : 2);
-    return GridView.count(
-      crossAxisCount: cols,
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
-      childAspectRatio: cols == 4 ? 1.12 : 1,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      children: [
+
+  List<Widget> _tiles(BuildContext context) {
+    switch (section) {
+      case 'ludodes':
+        return [
         _GameTile(
           color: const Color(0xFF22B14C),
           icon: Icons.grid_view_rounded,
@@ -1657,6 +1653,9 @@ class _GamesGrid extends StatelessWidget {
           subtitle: tr('Lance deux dés, défie les autres', 'Roll two dice, challenge others'),
           onTap: () => requireLogin(context, (_) => const DeuxDesPage()),
         ),
+        ];
+      case 'cartes':
+        return [
         _GameTile(
           color: const Color(0xFFE5262B),
           icon: Icons.style,
@@ -1707,6 +1706,25 @@ class _GamesGrid extends StatelessWidget {
           badge: tr('NOUVEAU', 'NEW'),
           onTap: () => requireLogin(context, (_) => const CardGamePage(game: 'tchek')),
         ),
+        ];
+      default:
+        return [
+        _GameTile(
+          color: const Color(0xFF22B14C),
+          icon: Icons.grid_view_rounded,
+          image: 'assets/game_ludo.png',
+          title: tr('Ludo et Dés', 'Ludo & Dice'),
+          subtitle: tr('Ludo · Deux dés', 'Ludo · Two dice'),
+          onTap: () => _push(context, _GamesPage(title: tr('Ludo et Dés', 'Ludo & Dice'), section: 'ludodes', onLocal: onLocal, requireLogin: requireLogin)),
+        ),
+        _GameTile(
+          color: const Color(0xFFE5262B),
+          icon: Icons.style,
+          leading: const _CardFan([[['A', '♠'], ['K', '♥'], ['Q', '♦']]]),
+          title: tr('Cartes', 'Cards'),
+          subtitle: 'Tiah · Boubayah · Fap-Fap · Anti-Cote · Tchek',
+          onTap: () => _push(context, _GamesPage(title: tr('Cartes', 'Cards'), section: 'cartes', onLocal: onLocal, requireLogin: requireLogin)),
+        ),
         _GameTile(
           color: const Color(0xFF14295C),
           icon: Icons.sports_soccer,
@@ -1716,7 +1734,22 @@ class _GamesGrid extends StatelessWidget {
           badge: tr('NOUVEAU', 'NEW'),
           onTap: () => requireLogin(context, (_) => const ParisParDerrierePage()),
         ),
-      ],
+        ];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+    final cols = box.maxWidth >= 900 ? 4 : (box.maxWidth >= 640 ? 3 : 2);
+    return GridView.count(
+      crossAxisCount: cols,
+      mainAxisSpacing: 14,
+      crossAxisSpacing: 14,
+      childAspectRatio: cols == 4 ? 1.12 : 1,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      children: _tiles(context),
     );
     });
   }
@@ -1724,7 +1757,10 @@ class _GamesGrid extends StatelessWidget {
 
 /// Page « Jeux » (ouverte depuis le menu).
 class _GamesPage extends StatelessWidget {
-  const _GamesPage({required this.onLocal, required this.requireLogin});
+  const _GamesPage({required this.onLocal, required this.requireLogin, this.title, this.section = 'home'});
+
+  final String? title;
+  final String section;
 
   final VoidCallback onLocal;
   final void Function(BuildContext, Widget Function(BuildContext)) requireLogin;
@@ -1748,7 +1784,7 @@ class _GamesPage extends StatelessWidget {
                       icon: const Icon(Icons.arrow_back, color: Colors.white),
                     ),
                     Text(
-                      tr('Jeux', 'Games'),
+                      title ?? tr('Jeux', 'Games'),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 24,
@@ -1761,7 +1797,7 @@ class _GamesPage extends StatelessWidget {
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                  child: _GamesGrid(onLocal: onLocal, requireLogin: requireLogin),
+                  child: _GamesGrid(onLocal: onLocal, requireLogin: requireLogin, section: section),
                 ),
               ),
             ],
@@ -1783,6 +1819,78 @@ class _LudoModePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF061A66),
+      body: Column(
+        children: [
+          Expanded(child: _ludoHub(context)),
+          SafeArea(
+            top: false,
+            child: Container(
+              color: const Color(0xFF0A1B66),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFFC21A)),
+                  onPressed: () => _quick(context),
+                  icon: const Icon(Icons.bolt, color: Colors.black),
+                  label: Text(
+                    tr('Partie rapide', 'Quick game'),
+                    style: const TextStyle(color: Colors.black, fontSize: 17, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Partie rapide : position 54, avec 2 pions ou 1 seul pion par joueur.
+  void _quick(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14267A),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 14),
+            Text(tr('⚡ Partie rapide', '⚡ Quick game'),
+                style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 4),
+            Text(tr('Position 54 : les pions démarrent près du centre, pas besoin de 6.',
+                    'Position 54: pawns start near the centre, no 6 needed.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 13)),
+            const SizedBox(height: 8),
+            for (final n in const [2, 1])
+              ListTile(
+                leading: const Icon(Icons.bolt, color: Color(0xFFFFC21A)),
+                title: Text(
+                  n == 2 ? tr('Position 54 · 2 pions', 'Position 54 · 2 pawns') : tr('Position 54 · 1 pion', 'Position 54 · 1 pawn'),
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(
+                  n == 2 ? tr('Chaque joueur a 2 pions', 'Each player has 2 pawns') : tr('Chaque joueur n\'a qu\'un pion : la course la plus courte', 'Each player has a single pawn: the shortest race'),
+                  style: const TextStyle(color: Colors.white60),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _push(context, OnlineLobbyScreen(quickPawns: n));
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ludoHub(BuildContext context) {
     return GameHubPage(
       title: 'Ludo',
       subtitle: tr('Présentiel ou en ligne', 'Face to face or online'),
