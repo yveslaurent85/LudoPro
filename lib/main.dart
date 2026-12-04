@@ -38,6 +38,7 @@ import 'promo_screen.dart';
 import 'share_game.dart';
 import 'shop.dart';
 import 'backdrop.dart';
+import 'dice_ui.dart';
 import 'password_screen.dart';
 import 'player_stats.dart';
 import 'update_check.dart';
@@ -3267,6 +3268,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         dice = v;
         pendingDice = v;
         lastRoll[currentPlayer] = v;
+        _hist(currentPlayer, v);
         hasRolled = true;
         gameStarted = true;
         message = 'Pilotage automatique : $v.';
@@ -3738,7 +3740,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     } catch (_) {
       return;
     }
-    _flight.duration = const Duration(milliseconds: 320);
+    _flight.duration = const Duration(milliseconds: 700);
     await _flight.forward(from: 0);
     if (!mounted || token != _token) return;
     // Le résultat n'est pas encore arrivé : on cache le dé volant.
@@ -3839,7 +3841,9 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       final lr = d['lastRoll'];
       if (lr is List && lr.length == 4) {
         for (int i = 0; i < 4; i++) {
-          lastRoll[i] = (lr[i] as num).toInt();
+          final nv = (lr[i] as num).toInt();
+          if (nv != lastRoll[i] && !(_localRoll && i == currentPlayer)) _hist(i, nv);
+          lastRoll[i] = nv;
         }
       }
       final f = d['forfeited'];
@@ -4160,6 +4164,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   int dice = 1; // valeur du dernier lancer validé
   int pendingDice = 1; // valeur en cours de lancer
   final List<int> lastRoll = [1, 1, 1, 1]; // face affichée sur le dé de chaque joueur
+  final List<List<int>> rollHist = [[], [], [], []]; // derniers lancers de chaque joueur
+  void _hist(int p, int v) {
+    final h = rollHist[p];
+    h.add(v);
+    if (h.length > 4) h.removeAt(0);
+  }
   bool hasRolled = false;
   bool isRolling = false;
   bool isMoving = false;
@@ -4201,7 +4211,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   List<int> faceSeq = [1, 2, 3, 4, 5, 6];
 
   int _token = 0; // sert à annuler les animations en attente
-  String message = 'Touche ton dé ou glisse-le pour le lancer !';
+  String message = 'Touche ton dé pour le lancer !';
 
   final List<List<int>> track = const [
     [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
@@ -4441,7 +4451,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         setState(() => pendingDice = srvV!);
       }
     }
-    _flight.duration = const Duration(milliseconds: 320);
+    _flight.duration = const Duration(milliseconds: 700);
     await _flight.forward(from: 0);
     if (srvRoll != null) {
       final v = srvV ?? 0;
@@ -4463,6 +4473,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     setState(() {
       dice = newDice;
       lastRoll[currentPlayer] = newDice;
+      _hist(currentPlayer, newDice);
       isRolling = false;
       hasRolled = true;
       flightPhase = 2;
@@ -4539,7 +4550,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     }
     currentPlayer = next;
     hasRolled = false;
-    message = 'Touche ton dé ou glisse-le pour le lancer !';
+    message = 'Touche ton dé pour le lancer !';
   }
 
   void nextTurn() {
@@ -4719,6 +4730,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       }
       for (int i = 0; i < 4; i++) {
         lastRoll[i] = 1;
+        rollHist[i].clear();
         finishThrows[i] = 0;
       }
       forfeited.clear();
@@ -4736,7 +4748,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       gameOver = false;
       diceDragging = false;
       flightPhase = 0;
-      message = 'Touche ton dé ou glisse-le pour le lancer !';
+      message = 'Touche ton dé pour le lancer !';
     });
   }
 
@@ -5619,18 +5631,6 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
               if (canRollNow) throwDice(_toRoot(diceKeys[p]));
             }
           : null,
-      onPanStart: isActive ? (details) => onDicePanStart(p) : null,
-      onPanUpdate: isActive ? onDicePanUpdate : null,
-      onPanEnd: isActive ? (details) => onDicePanEnd() : null,
-      onPanCancel: isActive
-          ? () {
-              if (diceDragging) {
-                setState(() {
-                  diceDragging = false;
-                });
-              }
-            }
-          : null,
       child: SizedBox(
         key: diceKeys[p],
         width: 74,
@@ -5642,8 +5642,15 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             child: child,
           ),
           child: Opacity(
-            opacity: lifted ? 0.25 : (isActive ? 1.0 : 0.5),
-            child: diceBox(lastRoll[p], _dieColorOf(p, player.color), glow: canRoll),
+            opacity: lifted ? 0.35 : 1.0,
+            child: DiceTile(
+              value: lastRoll[p],
+              color: player.color,
+              tint: diceSkinColor(diceSkins[_uidOfColor(p)]),
+              active: isActive,
+              pop: isActive && flightPhase == 2,
+              history: rollHist[p],
+            ),
           ),
         ),
       ),
@@ -5654,18 +5661,6 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   /// (visible aussi chez les adversaires en ligne).
   Widget buildFlyingDie() {
     final color = players[currentPlayer].color;
-
-    if (diceDragging) {
-      return Positioned(
-        left: dragPos.dx,
-        top: dragPos.dy,
-        width: 82,
-        height: 82,
-        child: IgnorePointer(
-          child: diceBox(lastRoll[currentPlayer], _dieColorOf(currentPlayer, color), glow: true),
-        ),
-      );
-    }
 
     if (flightPhase == 0) return const SizedBox.shrink();
 
@@ -5678,7 +5673,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         final rolling = flightPhase == 1;
         // Le dé tourne sur place, sans se déplacer ni changer de taille.
         const bounce = 0.0;
-        const size = 100.0;
+        const size = 132.0;
         const grow = (size - 74.0) / 2;
 
         return Positioned(
@@ -5690,12 +5685,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             // Une fois posé, le dé s'efface doucement sur place.
             child: Opacity(
               opacity: rolling ? 1.0 : t.clamp(0.0, 1.0).toDouble(),
-              child: Die3D(
+              child: RollCube(
                 value: pendingDice,
                 t: rolling ? t : 1.0,
                 spin: dieSpin,
-                color: _dieColorOf(currentPlayer, color),
-                glow: true,
+                size: size,
+                tint: diceSkinColor(diceSkins[_uidOfColor(currentPlayer)]),
               ),
             ),
           ),
