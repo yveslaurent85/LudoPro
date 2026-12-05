@@ -972,6 +972,24 @@ class Wallet {
     });
   }
 
+  /// Présentiel — Tape Répond : un tour joué, le perdant paie au gagnant.
+  /// Renvoie { ok, insufficient?, gain? } ; `insufficient` = uid du joueur sans assez de solde.
+  static Future<Map<String, dynamic>> localTapRound({
+    required String id,
+    required int amount,
+    required String winnerToken,
+    required String loserToken,
+    required String eventId,
+  }) {
+    return _call('localTapRound', <String, dynamic>{
+      'id': id,
+      'amount': amount,
+      'winnerToken': winnerToken,
+      'loserToken': loserToken,
+      'eventId': eventId,
+    });
+  }
+
   /// Montant actuel du jackpot (le seuil de déclenchement reste secret).
   static Stream<int> watchJackpot() {
     return FirebaseFirestore.instance

@@ -40,6 +40,7 @@ import 'shop.dart';
 import 'backdrop.dart';
 import 'dice_ui.dart';
 import 'ludo_bets.dart';
+import 'local_alerts.dart';
 import 'password_screen.dart';
 import 'player_stats.dart';
 import 'update_check.dart';
@@ -2480,6 +2481,7 @@ class _SetupScreenState extends State<SetupScreen> {
     if (starting || stake < 0) return;
     String? localId;
     final uids = <String?>[null, null, null, null];
+    final tokByColor = <String?>[null, null, null, null];
 
     if (firebaseReady) {
       setState(() => starting = true);
@@ -2494,6 +2496,7 @@ class _SetupScreenState extends State<SetupScreen> {
           } else {
             tokens.add(a.idToken ?? '');
           }
+          tokByColor[s] = tokens.last;
         }
         localId = await Wallet.startLocalGame(
           stake: stake,
@@ -2529,6 +2532,7 @@ class _SetupScreenState extends State<SetupScreen> {
           partners: teamMode ? List<int>.from(partners) : null,
           localGameId: localId,
           accountUids: uids,
+          accountTokens: tokByColor,
           stake: firebaseReady ? stake : 0,
           capturePayLocal: (firebaseReady && capturePay) ? captureAmount : 0,
           firstPlayer: _firstColor,
@@ -3148,6 +3152,7 @@ class LudoGame extends StatefulWidget {
     this.partners,
     this.localGameId,
     this.accountUids,
+    this.accountTokens,
     this.stake = 0,
     this.capturePayLocal = 0,
     this.firstPlayer = 0,
@@ -3188,6 +3193,9 @@ class LudoGame extends StatefulWidget {
 
   /// uid du compte de chaque couleur (pour verser les gains en présentiel).
   final List<String?>? accountUids;
+
+  /// Jetons de connexion (présentiel) par couleur : prouvent les comptes pour les paris.
+  final List<String?>? accountTokens;
 
   /// Mise de chaque joueur (0 = pas de mise).
   final int stake;
@@ -3426,6 +3434,311 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
         ),
       ),
     );
+  }
+
+  // ---- Présentiel : paris avec alerte devant chaque joueur (Duel, Tape Répond) ----------------
+  int? _tapA, _tapB; // couleurs des deux joueurs du Tape Répond en cours
+  int _tapAmt = 0, _tapN = 0, _tapNet = 0; // mise, manches, bilan de A
+  int _localDuels = 0;
+  final Map<int, int> _tapRolls = {};
+  bool get _tapOn => _tapA != null;
+
+  bool get _canLocalBets {
+    if (widget.localGameId == null || widget.online != null || gameOver) return false;
+    final u = widget.accountUids;
+    return u != null && u.where((x) => x != null).length >= 2;
+  }
+
+  void _lbToast(String s) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
+  }
+
+  List<int> _betColors() => [
+        for (int c = 0; c < 4; c++)
+          if (_uidOfColor(c).isNotEmpty && !forfeited.contains(c)) c,
+      ];
+
+  Future<String> _tokenOfColor(int c) async {
+    final uid = _uidOfColor(c);
+    if (uid == FirebaseAuth.instance.currentUser?.uid) {
+      return (await FirebaseAuth.instance.currentUser?.getIdToken(true)) ?? '';
+    }
+    final t = widget.accountTokens;
+    return (t != null && c < t.length) ? (t[c] ?? '') : '';
+  }
+
+  Future<void> _localBetMenu() async {
+    final colors = _betColors();
+    if (colors.length < 2) return;
+    int proposer = colors.contains(currentPlayer) ? currentPlayer : colors.first;
+    String type = _tapOn ? 'stop' : 'tap';
+    final ctrl = TextEditingController(text: '${widget.stake > 0 ? widget.stake : Wallet.minStake}');
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF102A5C),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+        return Padding(
+          padding: EdgeInsets.fromLTRB(18, 16, 18, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr('Paris entre joueurs', 'Bets between players'),
+                  style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 4),
+              Text(
+                tr('Le joueur choisi propose : tous les autres reçoivent une alerte devant eux et acceptent ou refusent.',
+                    'The chosen player offers: everyone else gets an alert in front of them to accept or decline.'),
+                style: const TextStyle(color: Colors.white60, fontSize: 12),
+              ),
+              if (_tapOn) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '${tr('Tape Répond en cours', 'Tap & Answer running')} : ${nameOf(_tapA!)} ⚔ ${nameOf(_tapB!)} · ${Wallet.format(_tapAmt)}',
+                  style: const TextStyle(color: Color(0xFFFFE082), fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828)),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _tapStop(tr('arrêté', 'stopped'));
+                  },
+                  child: Text(tr('STOP Tape Répond', 'STOP Tap & Answer')),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(tr('Qui propose ?', 'Who offers?'),
+                  style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
+              Wrap(spacing: 8, children: [
+                for (final c in colors)
+                  ChoiceChip(
+                    label: Text(nameOf(c)),
+                    selected: proposer == c,
+                    selectedColor: players[c].color,
+                    onSelected: (_) => setS(() => proposer = c),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                if (!_tapOn)
+                  ChoiceChip(
+                    label: Text('Tape Répond'),
+                    selected: type == 'tap',
+                    selectedColor: const Color(0xFFFFC21A),
+                    onSelected: (_) => setS(() => type = 'tap'),
+                  ),
+                if (widget.stake > 0)
+                  ChoiceChip(
+                    label: Text(tr('Duel : victoire finale', 'Duel: final victory')),
+                    selected: type == 'duel',
+                    selectedColor: const Color(0xFFFFC21A),
+                    onSelected: (_) => setS(() => type = 'duel'),
+                  ),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                type == 'duel'
+                    ? tr('Celui des deux dont l\'équipe gagne la partie empoche le pari. Aucun des deux ne gagne : mises rendues. Mises débitées tout de suite.',
+                        'Whoever\'s team wins the game takes the bet. Neither wins: stakes refunded. Stakes charged right away.')
+                    : tr('À chaque tour, le plus grand premier lancer gagne la mise. Égalité : rien. Les manches s\'enchaînent jusqu\'à STOP.',
+                        'Each turn, the highest first roll wins the stake. Tie: nothing. Rounds chain until STOP.'),
+                style: const TextStyle(color: Colors.white60, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                decoration: InputDecoration(
+                  labelText: tr('Mise (FCFA)', 'Stake (FCFA)'),
+                  labelStyle: const TextStyle(color: Colors.white60),
+                  filled: true,
+                  fillColor: Colors.white.withOpacity(0.1),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFFA000), foregroundColor: Colors.black),
+                  onPressed: type == 'stop'
+                      ? null
+                      : () {
+                          final amount = int.tryParse(ctrl.text.trim()) ?? 0;
+                          if (amount < Wallet.minStake) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(content: Text('${tr('Mise minimum', 'Minimum')} : ${Wallet.format(Wallet.minStake)}')));
+                            return;
+                          }
+                          Navigator.of(ctx).pop();
+                          _localBetAlert(proposer, type, amount);
+                        },
+                  child: Text(tr('Envoyer l\'alerte aux autres joueurs', 'Send the alert to the other players'),
+                      style: const TextStyle(fontWeight: FontWeight.w900)),
+                ),
+              ),
+            ]),
+          ),
+        );
+      }),
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _localBetAlert(int proposer, String type, int amount) async {
+    final colors = _betColors();
+    final seats = [
+      for (final c in colors) AlertSeat(nameOf(c), players[c].color, top: c == 2 || c == 3),
+    ];
+    final pi = colors.indexOf(proposer);
+    if (pi < 0) return;
+    final mate = widget.partners != null ? _mateOf(proposer) : -1;
+    final audience = [
+      for (int i = 0; i < colors.length; i++)
+        if (i != pi && colors[i] != mate) i,
+    ];
+    if (audience.isEmpty) return;
+    final prize = Wallet.prize(amount * 2, local: true);
+    final lines = type == 'duel'
+        ? [
+            tr('Duel · victoire finale', 'Duel · final victory'),
+            '${tr('Gain', 'Win')} : ${Wallet.format(prize)} (${tr('commission', 'fee')} ${Wallet.format(amount * 2 - prize)})',
+            tr('Mises débitées maintenant', 'Stakes charged now'),
+          ]
+        : [
+            tr('Plus grand 1er lancer de chaque tour', 'Highest first roll each turn'),
+            '${tr('Gain par manche', 'Win per round')} : ${Wallet.format(prize - amount)} (${tr('commission', 'fee')} ${Wallet.format(amount * 2 - prize)})',
+            tr('Continu · bouton STOP', 'Continuous · STOP button'),
+          ];
+    final acc = await askLocalBet(
+      context,
+      seats: seats,
+      proposer: pi,
+      audience: audience,
+      title: type == 'duel' ? tr('Duel', 'Duel') : 'Tape Répond',
+      lines: lines,
+      amount: amount,
+    );
+    if (acc == null || !mounted) return;
+    final opp = colors[acc];
+    try {
+      if (type == 'duel') {
+        await Wallet.localBet(
+          id: widget.localGameId!,
+          type: 'duel',
+          amount: amount,
+          proposerToken: await _tokenOfColor(proposer),
+          opponentToken: await _tokenOfColor(opp),
+        );
+        _localDuels++;
+        _lbToast('${nameOf(proposer)} ⚔ ${nameOf(opp)} · ${Wallet.format(amount)} · ${tr('duel accepté', 'duel accepted')}');
+      } else {
+        setState(() {
+          _tapA = proposer;
+          _tapB = opp;
+          _tapAmt = amount;
+          _tapN = 0;
+          _tapNet = 0;
+          _tapRolls.clear();
+        });
+        _lbToast('Tape Répond : ${nameOf(proposer)} ⚔ ${nameOf(opp)} · ${Wallet.format(amount)}');
+      }
+    } catch (e) {
+      _lbToast(Wallet.errorText(e));
+    }
+  }
+
+  void _tapStop(String why) {
+    if (!_tapOn) return;
+    final n = _tapN;
+    final net = _tapNet;
+    final a = nameOf(_tapA!);
+    setState(() {
+      _tapA = null;
+      _tapB = null;
+      _tapRolls.clear();
+    });
+    _lbToast('Tape Répond $why · $n ${tr('manches', 'rounds')} · $a ${net >= 0 ? '+' : ''}$net FCFA');
+  }
+
+  /// Premier lancer de chaque tour des deux joueurs du Tape Répond.
+  void _tapRecord(int color, int v) {
+    if (!_tapOn || (color != _tapA && color != _tapB)) return;
+    if (_tapRolls.containsKey(color)) return;
+    _tapRolls[color] = v;
+    if (_tapRolls.length < 2) return;
+    final a = _tapRolls[_tapA!]!;
+    final b = _tapRolls[_tapB!]!;
+    _tapRolls.clear();
+    _tapN++;
+    if (a == b) {
+      _lbToast('Tape Répond · ${tr('manche', 'round')} $_tapN : $a – $b, ${tr('égalité', 'tie')}');
+      return;
+    }
+    final win = a > b ? _tapA! : _tapB!;
+    final lose = a > b ? _tapB! : _tapA!;
+    _tapPay(win, lose, a, b);
+  }
+
+  Future<void> _tapPay(int win, int lose, int a, int b) async {
+    final id = widget.localGameId;
+    if (id == null) return;
+    final n = _tapN;
+    try {
+      final r = await Wallet.localTapRound(
+        id: id,
+        amount: _tapAmt,
+        winnerToken: await _tokenOfColor(win),
+        loserToken: await _tokenOfColor(lose),
+        eventId: 't${DateTime.now().microsecondsSinceEpoch}x$n',
+      );
+      if (!mounted) return;
+      if (r['ok'] != true) {
+        _tapStop('${tr('arrêté : solde insuffisant de', 'stopped: insufficient balance for')} ${nameOf(lose)}');
+        return;
+      }
+      final gain = (r['gain'] as num?)?.toInt() ?? 0;
+      setState(() => _tapNet += win == _tapA ? gain : -_tapAmt);
+      _lbToast('Tape Répond · ${tr('manche', 'round')} $n : $a – $b, ${nameOf(win)} ${tr('gagne', 'wins')} ${Wallet.format(gain)}');
+    } catch (e) {
+      _lbToast(Wallet.errorText(e));
+    }
+  }
+
+  /// Un bouton STOP devant chacun des deux joueurs du Tape Répond.
+  List<Widget> _tapStopButtons() {
+    Widget btn(int c) {
+      final top = c == 2 || c == 3;
+      final left = c == 1 || c == 2;
+      final chip = Material(
+        color: const Color(0xFFC62828),
+        shape: const StadiumBorder(side: BorderSide(color: Colors.white, width: 1.5)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => _tapStop('${tr('arrêté par', 'stopped by')} ${nameOf(c)}'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Text('✋ STOP · ${nameOf(c)}',
+                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900)),
+          ),
+        ),
+      );
+      return Positioned(
+        top: top ? 120 : null,
+        bottom: top ? null : 150,
+        left: left ? 8 : null,
+        right: left ? null : 8,
+        child: top ? RotatedBox(quarterTurns: 2, child: chip) : chip,
+      );
+    }
+
+    return [btn(_tapA!), btn(_tapB!)];
   }
 
   /// Captures payantes : le serveur prend [capturePay] sur le solde de chaque
@@ -4020,7 +4333,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     } catch (_) {
       return;
     }
-    _flight.duration = const Duration(milliseconds: 700);
+    _flight.duration = const Duration(milliseconds: 380);
     await _flight.forward(from: 0);
     if (!mounted || token != _token) return;
     // Le résultat n'est pas encore arrivé : on cache le dé volant.
@@ -4227,7 +4540,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
     beat();
     _beat = Timer.periodic(const Duration(seconds: 3), (_) => beat());
-    _kvpTimer = Timer.periodic(const Duration(milliseconds: 1000), (_) => _kvpDrive());
+    _kvpTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _kvpDrive());
 
     // On note quand la présence de chacun a changé pour la dernière fois
     // (horloge locale : pas de décalage entre téléphones).
@@ -4325,7 +4638,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           return;
         }
         if (r['wait'] == true) {
-          await Future.delayed(const Duration(milliseconds: 1200));
+          await Future.delayed(const Duration(milliseconds: 450));
           continue;
         }
         final why = r['reason'];
@@ -4363,7 +4676,19 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             winners.add(uids[c]!);
           }
         }
-        final jp = await Wallet.settleLocal(localId!, winners.toList());
+        int jp;
+        if (_localDuels > 0) {
+          // Duels : 2 points pour l'équipe gagnante, 0 pour les autres (égalité = mises rendues).
+          final scores = <int>[
+            for (int c = 0; c < uids.length; c++)
+              if (uids[c] != null) ((c == w || c == _mateOf(w)) ? 2 : 0),
+          ];
+          final r = await Wallet.settleLocalFull(localId!, winners.toList(), scores);
+          final j = r['jackpot'];
+          jp = j is num ? j.toInt() : 0;
+        } else {
+          jp = await Wallet.settleLocal(localId!, winners.toList());
+        }
         if (mounted && jp > 0) setState(() => jackpotWon = jp);
       }
     } catch (_) {
@@ -4515,7 +4840,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 58; // vitesse des pions (ms par case)
+  int stepMs = 40; // vitesse des pions (ms par case)
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -4811,6 +5136,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     });
     sfx.land();
     if (dice == 6) sfx.six();
+    if (widget.localGameId != null) _tapRecord(currentPlayer, newDice);
 
     if (srvOver) {
       // Double 1 (Ludo Africain) : victoire directe, le serveur a clos la partie.
@@ -4845,11 +5171,11 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     });
     _pushState();
 
-    await Future.delayed(const Duration(milliseconds: 120));
+    await Future.delayed(const Duration(milliseconds: 30));
     if (!mounted || rollToken != _token) return;
 
     // Le dé s'efface sur place (il ne se déplace plus)
-    _flight.duration = const Duration(milliseconds: 100);
+    _flight.duration = const Duration(milliseconds: 60);
     await _flight.reverse();
     if (!mounted || rollToken != _token) return;
     setState(() {
@@ -4858,7 +5184,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
     if (legal.isEmpty) {
       sfx.deny();
-      await Future.delayed(const Duration(milliseconds: 120));
+      await Future.delayed(const Duration(milliseconds: 40));
       if (!mounted || rollToken != _token || gameOver) return;
       if (_srv && isOnline) {
         final pr = await _srvAct('pass');
@@ -5576,6 +5902,21 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             ),
           ),
           const Spacer(), // plus de titre « Katika by CKY » dans la partie
+          if (_canLocalBets) ...[
+            GestureDetector(
+              onTap: _localBetMenu,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFC21A),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(_tapOn ? 'Tape Répond ●' : tr('Paris', 'Bets'),
+                    style: const TextStyle(color: Colors.black, fontSize: 12, fontWeight: FontWeight.w900)),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
           IconButton(
             tooltip: tr('Règles', 'Rules'),
             padding: const EdgeInsets.all(6),
@@ -6675,6 +7016,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
               ),
             ),
             buildFlyingDie(),
+            if (_tapOn && !gameOver) ..._tapStopButtons(),
             // Fin de match : confettis + panneau de résultat
             if (gameOver)
               const Positioned.fill(

@@ -12,6 +12,7 @@ import 'backdrop.dart';
 import 'online_players.dart';
 import 'balance_dialog.dart';
 import 'geo_guard.dart';
+import 'local_alerts.dart';
 import 'lang.dart';
 import 'share_menu.dart';
 import 'lobby_widgets.dart';
@@ -1387,6 +1388,31 @@ Future<void> _showLocalBets(
               SnackBar(content: Text(tr('Mise minimum : ${_fcfa(Wallet.minStake)}', 'Minimum: ${_fcfa(Wallet.minStake)}'))));
           return;
         }
+        if (type == 'duel') {
+          // Le parieur propose : chaque autre joueur reçoit une alerte devant lui.
+          const pal = [Color(0xFFE53935), Color(0xFF22B14C), Color(0xFFFFC21A), Color(0xFF1F5BFF), Color(0xFFAB47BC), Color(0xFF00ACC1)];
+          final prize = Wallet.prize(amount * 2, local: true);
+          final acc = await askLocalBet(
+            ctx,
+            seats: [
+              for (var s = 0; s < table.n; s++)
+                AlertSeat(table.names[s], pal[s % pal.length], top: s < table.n ~/ 2),
+            ],
+            proposer: pSeat!,
+            audience: [for (final s in seats) if (s != pSeat) s],
+            title: 'Duel',
+            lines: [
+              boubayah
+                  ? tr('Le plus gros score gagne', 'Highest score wins')
+                  : tr('Le meilleur total gagne', 'Best total wins'),
+              '${tr('Gain', 'Win')} : ${_fcfa(prize)} (${tr('commission', 'fee')} ${_fcfa(amount * 2 - prize)})',
+              tr('Égalité : mises rendues', 'Tie: stakes refunded'),
+            ],
+            amount: amount,
+          );
+          if (acc == null || !ctx.mounted) return;
+          oSeat = acc;
+        }
         setS(() => busy = true);
         try {
           await Wallet.localBet(
@@ -1485,7 +1511,8 @@ Future<void> _showLocalBets(
                 pSeat = v;
                 if (oSeat == pSeat) oSeat = seats.firstWhere((s) => s != pSeat, orElse: () => seats.first);
               }),
-              seatPicker(tr('Adversaire', 'Opponent'), oSeat, (v) => oSeat = v, exclude: pSeat),
+              if (type != 'duel')
+                seatPicker(tr('Adversaire', 'Opponent'), oSeat, (v) => oSeat = v, exclude: pSeat),
               if (type == 'fetiche')
                 Row(children: [
                   SizedBox(width: 100, child: Text(tr('Le parieur dit', 'Bettor says'), style: const TextStyle(color: Colors.white70))),
