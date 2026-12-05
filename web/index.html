@@ -57,12 +57,14 @@
     #katika-fs:hover { opacity: 1; }
     #katika-fs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     #katika-mu {
-      position: fixed; right: 10px; bottom: 58px; z-index: 2147483000;
-      width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
-      background: rgba(6, 26, 102, 0.62); color: #fff; cursor: pointer; padding: 0;
-      display: flex; align-items: center; justify-content: center; opacity: 0.75;
+      position: fixed; top: 6px; left: 50%; margin-left: -19px; z-index: 2147483000;
+      width: 38px; height: 38px; border-radius: 50%; border: 2px solid #FFC21A;
+      background: rgba(6, 26, 102, 0.9); color: #FFC21A; cursor: pointer; padding: 0;
+      display: flex; align-items: center; justify-content: center; opacity: 1;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.45);
       -webkit-tap-highlight-color: transparent;
     }
+    #katika-mu.off { color: #FF8A80; border-color: #FF8A80; }
     #katika-mu:hover { opacity: 1; }
     #katika-mu svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     @keyframes katika-spin { to { transform: rotate(360deg); } }
@@ -141,10 +143,10 @@
       var off = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path d="M3 3l18 18"/></svg>';
       var a = null, wanted = true, started = false;
       try { wanted = localStorage.getItem('katika-music') !== 'off'; } catch (e) {}
-      function paint() { b.innerHTML = (wanted && a && !a.paused) || (wanted && !started) ? on : off; b.title = wanted ? 'Arrêter la musique' : 'Lancer la musique'; }
+      function paint() { var isOn = (wanted && a && !a.paused) || (wanted && !started); b.innerHTML = isOn ? on : off; b.className = isOn ? '' : 'off'; b.title = wanted ? 'Arrêter la musique' : 'Lancer la musique'; }
       function ensure() {
         if (a) return a;
-        a = new Audio('katika-music.mp3'); a.loop = true; a.volume = 0.35; a.preload = 'auto';
+        a = new Audio('katika-music.mp3?v=2'); a.loop = true; a.volume = 0.35; a.preload = 'auto';
         return a;
       }
       function play() { try { var p = ensure().play(); started = true; if (p && p.catch) p.catch(function () { started = false; }); } catch (e) {} paint(); }
@@ -170,11 +172,6 @@
         if (!a || !wanted) return;
         if (document.hidden) a.pause(); else if (started) { try { a.play(); } catch (e) {} }
       });
-      // Décale le bouton si le bouton plein écran n'est pas affiché.
-      setTimeout(function () {
-        var f = document.getElementById('katika-fs');
-        if (!f || f.style.display !== 'flex') b.style.bottom = '10px';
-      }, 300);
       paint();
     })();
   </script>
