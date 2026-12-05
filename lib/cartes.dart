@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:screen_protector/screen_protector.dart';
 
 import 'accounts.dart';
-import 'table_seats.dart';
 import 'backdrop.dart';
 import 'online_players.dart';
 import 'balance_dialog.dart';
@@ -1632,35 +1631,6 @@ class _CardsSetupState extends State<_CardsSetup> {
     return _broke == null;
   }
 
-  Future<void> _signUp(int seat) async {
-    final acc = await showPlayerSignUp(
-      context,
-      colorName: tr('Joueur ${seat + 1}', 'Player ${seat + 1}'),
-      color: _seatColors[seat],
-    );
-    if (acc == null || !mounted) return;
-    setState(() => _acc[seat] = acc);
-  }
-
-  Widget _tableSeats() {
-    return PresentielTable(
-      seats: [
-        for (var i = 0; i < _n; i++)
-          TableSeat(
-            key: i,
-            label: '${i + 1}',
-            color: _seatColors[i],
-            account: _acc[i],
-            host: i == 0,
-          ),
-      ],
-      center: Text('🂡  🂱', style: TextStyle(fontSize: 44, color: Colors.white)),
-      onSignIn: (s) => _connect(s.key),
-      onSignUp: (s) => _signUp(s.key),
-      onLeave: (s) => setState(() => _acc.remove(s.key)),
-    );
-  }
-
   Widget _row(int seat) {
     final acc = _acc[seat];
     final color = _seatColors[seat];
@@ -1799,10 +1769,7 @@ class _CardsSetupState extends State<_CardsSetup> {
           style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
-        if (_paid)
-          _tableSeats()
-        else
-          for (var i = 0; i < _n; i++) _row(i),
+        for (var i = 0; i < _n; i++) _row(i),
         if (broke != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),

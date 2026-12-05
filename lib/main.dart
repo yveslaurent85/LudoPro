@@ -40,7 +40,6 @@ import 'shop.dart';
 import 'backdrop.dart';
 import 'dice_ui.dart';
 import 'ludo_bets.dart';
-import 'table_seats.dart';
 import 'password_screen.dart';
 import 'player_stats.dart';
 import 'update_check.dart';
@@ -2659,40 +2658,6 @@ class _SetupScreenState extends State<SetupScreen> {
     setState(() => accounts[color] = acc);
   }
 
-  Future<void> _signUp(int color) async {
-    final acc = await showPlayerSignUp(
-      context,
-      colorName: colorLabel(color),
-      color: colorList[color],
-    );
-    if (acc == null || !mounted) return;
-    setState(() => accounts[color] = acc);
-  }
-
-  /// Table de présentiel : une place par joueur, chacun se connecte ou crée son compte.
-  Widget _tableSeats() {
-    return PresentielTable(
-      seats: [
-        for (final s in seats)
-          TableSeat(
-            key: s,
-            label: colorLabel(s).toUpperCase(),
-            color: colorList[s],
-            account: accounts[s],
-            host: s == 0,
-          ),
-      ],
-      center: LudoMiniBoard(
-        quadrants: [for (int i = 0; i < 4; i++) colorList[i]],
-        used: [for (int i = 0; i < 4; i++) seats.contains(i)],
-        size: 140,
-      ),
-      onSignIn: (s) => _connect(s.key),
-      onSignUp: (s) => _signUp(s.key),
-      onLeave: (s) => setState(() => accounts.remove(s.key)),
-    );
-  }
-
   Future<void> _pickAvatar(int color) async {
     final choice = await showDialog<IconData>(
       context: context,
@@ -3000,10 +2965,7 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                if (firebaseReady)
-                  _tableSeats()
-                else
-                  for (final s in seats) _playerRow(s),
+                for (final s in seats) _playerRow(s),
                 if (numPlayers == 4)
                   _switch(
                     'Jouer en équipe (2 contre 2)',

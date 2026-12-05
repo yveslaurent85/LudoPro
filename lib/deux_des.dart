@@ -7,7 +7,6 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
-import 'table_seats.dart';
 import 'balance_dialog.dart';
 import 'replay_core.dart';
 import 'game_chat.dart';
@@ -1045,35 +1044,6 @@ class _LocalSetupState extends State<_LocalSetup> {
     setState(() => accounts[seat] = acc);
   }
 
-  Future<void> _signUp(int seat) async {
-    final acc = await showPlayerSignUp(
-      context,
-      colorName: _colorNames[seat],
-      color: _palette[seat],
-    );
-    if (acc == null || !mounted) return;
-    setState(() => accounts[seat] = acc);
-  }
-
-  Widget _tableSeats() {
-    return PresentielTable(
-      seats: [
-        for (int i = 0; i < numPlayers; i++)
-          TableSeat(
-            key: i,
-            label: _colorNames[i].toUpperCase(),
-            color: _palette[i],
-            account: accounts[i],
-            host: i == 0,
-          ),
-      ],
-      center: Text('🎲  🎲', style: TextStyle(fontSize: 44)),
-      onSignIn: (s) => _connect(s.key),
-      onSignUp: (s) => _signUp(s.key),
-      onLeave: (s) => setState(() => accounts.remove(s.key)),
-    );
-  }
-
   Widget _row(int seat) {
     final acc = accounts[seat];
     Widget field;
@@ -1301,10 +1271,7 @@ class _LocalSetupState extends State<_LocalSetup> {
           _label(firebaseReady
               ? 'Joueurs (chacun se connecte à son compte)'
               : 'Joueurs'),
-          if (firebaseReady)
-            _tableSeats()
-          else
-            for (int i = 0; i < numPlayers; i++) _row(i),
+          for (int i = 0; i < numPlayers; i++) _row(i),
           const SizedBox(height: 14),
           SizedBox(
             height: 52,
