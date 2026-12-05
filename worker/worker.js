@@ -9305,7 +9305,8 @@ function ludoActive(d) {
   const f = Array.isArray(d.forfeited) ? d.forfeited : [];
   return ludoColors(d).filter((c) => !f.includes(c));
 }
-function ludoCanMoveWith(pos, dv) {
+function ludoCanMoveWith(pos, dv, d) {
+  // Sortie de la base : un 6 uniquement.
   if (pos === -1) return dv === 6;
   return pos + dv <= 56;
 }
@@ -9319,7 +9320,7 @@ function ludoProgress(d, c) {
 /** Le pion i du joueur c capturerait-il avec la face dv ? */
 function ludoCaptureWith(d, c, i, dv) {
   const from = ludoPawns(d, c)[i];
-  if (!ludoCanMoveWith(from, dv)) return false;
+  if (!ludoCanMoveWith(from, dv, d)) return false;
   const target = from === -1 ? 0 : from + dv;
   if (target >= 51) return false;
   const abs = (LUDO_START[c] + target) % 52;
@@ -9339,7 +9340,7 @@ function ludoCaptureWith(d, c, i, dv) {
 function ludoLegal(d, c, dv) {
   const pawns = ludoPawns(d, c);
   const all = [];
-  for (let i = 0; i < pawns.length; i++) if (ludoCanMoveWith(pawns[i], dv)) all.push(i);
+  for (let i = 0; i < pawns.length; i++) if (ludoCanMoveWith(pawns[i], dv, d)) all.push(i);
   const caps = all.filter((i) => ludoCaptureWith(d, c, i, dv));
   return caps.length > 0 ? caps : all;
 }
@@ -9380,7 +9381,10 @@ function ludoBalancedFace(d, c, rnd) {
 const LUDO_CAPTURE_BOOST = 70; // était 100 (10 %) : captures un peu moins fréquentes
 
 function ludoRandomFace(d, c, rnd) {
-  // Dé 100 % équitable : ni bonus de capture, ni ralentissement du meneur, ni aide à l'arrivée.
+  // Dé équitable (pas de bonus de capture ni de ralentissement du meneur), sauf à la base :
+  // quand TOUS les pions sont à la base, le 6 sort 2 fois sur 5 pour faciliter la sortie.
+  const pw = ludoPawns(d, c);
+  if (pw.length > 0 && pw.every((x) => x === -1) && rnd() < 0.4) return 6;
   return Math.floor(rnd() * 6) + 1;
 }
 
