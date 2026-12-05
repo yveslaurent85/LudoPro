@@ -281,8 +281,8 @@ class RollCube extends StatefulWidget {
 }
 
 class _RollCubeState extends State<RollCube> with SingleTickerProviderStateMixin {
-  static const double _omega = 24.0; // rad/s en rotation libre
-  static const double _settleSec = 0.36;
+  static const double _omega = 46.0; // rad/s en rotation libre
+  static const double _settleSec = 0.14;
   late final Ticker _tick;
   final Random _rnd = Random();
   late final _M _m0;
@@ -346,7 +346,7 @@ class _RollCubeState extends State<RollCube> with SingleTickerProviderStateMixin
     }
     final len = sqrt(ax.x * ax.x + ax.y * ax.y + ax.z * ax.z);
     _sAxis = len < 1e-9 ? const _V3(0, 1, 0) : _V3(ax.x / len, ax.y / len, ax.z / len);
-    _sTotal = th + 2 * pi * 1.0; // un tour de plus pour un arrêt vivant
+    _sTotal = th + 2 * pi * 0.5 * 2; // un tour de plus pour un arrêt vivant
   }
 
   void _update() {

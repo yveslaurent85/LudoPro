@@ -456,6 +456,13 @@ class Wallet {
   static Future<Map<String, dynamic>> adminCancelGame(String gameId) =>
       _call('adminCancelGame', <String, dynamic>{'gameId': gameId});
 
+  /// Administrateur : parties Ludo en cours (avec l'absence de chaque joueur).
+  static Future<Map<String, dynamic>> adminLiveGames() => _call('adminLiveGames', <String, dynamic>{});
+
+  /// Administrateur : termine une partie ; les absents (ou [playerUid]) sont déclarés forfait.
+  static Future<Map<String, dynamic>> adminEndGame(String gameId, {String? playerUid}) =>
+      _call('adminEndGame', <String, dynamic>{'gameId': gameId, if (playerUid != null) 'playerUid': playerUid});
+
   /// Deux dés « serveur » : act = roll | next.
   static Future<Map<String, dynamic>> deuxDesAct(
           String gameId, String act, int seat) =>

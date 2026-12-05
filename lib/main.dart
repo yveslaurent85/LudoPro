@@ -96,7 +96,7 @@ class LudoProApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       scaffoldMessengerKey: kMessengerKey,
-      title: 'Katika Dés et Ludo by CKY',
+      title: 'Ludo Prestige · Dés et Ludo by CKY',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -529,7 +529,7 @@ class HomeScreen extends StatelessWidget {
                                             borderRadius: BorderRadius.circular(18),
                                           ),
                                           title: const Text(
-                                            'Katika',
+                                            'Ludo Prestige',
                                             style: TextStyle(
                                               color: Color(0xFFFFE082),
                                               fontWeight: FontWeight.w900,
@@ -1056,7 +1056,7 @@ class _HomeShellState extends State<_HomeShell> {
           ),
         const SizedBox(width: 4),
         const Text(
-          'KATIKA',
+          'LUDO PRESTIGE',
           style: TextStyle(color: _kBlue, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 0.5),
         ),
       ],
@@ -1196,7 +1196,7 @@ class _HomeShellState extends State<_HomeShell> {
           ),
           child: Image.asset(
             'assets/katika_logo.png',
-            height: 150,
+            height: 104,
             filterQuality: FilterQuality.high,
             errorBuilder: (c, e, s) => _textLogo(),
           ),
@@ -1215,7 +1215,7 @@ class _HomeShellState extends State<_HomeShell> {
   }
 
   Widget _textLogo() {
-    const style = TextStyle(fontSize: 54, fontWeight: FontWeight.w900, letterSpacing: 2, height: 1.0);
+    const style = TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 2, height: 1.0);
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 2),
       child: Column(children: [
@@ -1234,14 +1234,14 @@ class _HomeShellState extends State<_HomeShell> {
         ]),
         const SizedBox(height: 4),
         Stack(alignment: Alignment.center, children: [
-          Text('KATIKA',
+          Text('LUDO PRESTIGE',
               style: style.copyWith(
                   foreground: Paint()
                     ..style = PaintingStyle.stroke
                     ..strokeWidth = 9
                     ..strokeJoin = StrokeJoin.round
                     ..color = const Color(0xFF8A3B00))),
-          Text('KATIKA',
+          Text('LUDO PRESTIGE',
               style: style.copyWith(
                   foreground: Paint()
                     ..shader = const LinearGradient(
@@ -1268,7 +1268,7 @@ class _HomeShellState extends State<_HomeShell> {
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 5),
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             gradient: const LinearGradient(
@@ -1279,7 +1279,7 @@ class _HomeShellState extends State<_HomeShell> {
             boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(emoji, style: const TextStyle(fontSize: 34)),
+            Text(emoji, style: const TextStyle(fontSize: 26)),
             const SizedBox(height: 2),
             Text(title,
                 maxLines: 1,
@@ -1355,7 +1355,7 @@ class _HomeShellState extends State<_HomeShell> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            name.isNotEmpty ? name : tr('Joueur Katika', 'Katika player'),
+                            name.isNotEmpty ? name : tr('Joueur Ludo Prestige', 'Ludo Prestige player'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800),
@@ -1431,11 +1431,11 @@ class _HomeShellState extends State<_HomeShell> {
       );
 
   Widget _footer() => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: Column(
           children: [
             const WhatsAppGroupButton(),
-            const SizedBox(height: 14),
+            const SizedBox(height: 6),
             Text(
               tr('Jouez avec modération · Réservé aux personnes majeures (18 ans et +)',
                   'Play responsibly · Adults only (18+)'),
@@ -1465,12 +1465,12 @@ class _HomeShellState extends State<_HomeShell> {
                 () => _h._requireLogin(context, (_) => const PromoScreen())),
           ]),
         ),
-        if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 0), child: ResumeBanner()),
-        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: _h._tournamentBanner(context)),
-        const SizedBox(height: 14),
+        if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 0), child: ResumeBanner()),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _h._tournamentBanner(context)),
+        const SizedBox(height: 10),
         _games(),
         _footer(),
-        const SizedBox(height: 90),
+        const SizedBox(height: 70),
       ],
     );
   }
@@ -1793,8 +1793,8 @@ class _GameTile extends StatelessWidget {
                   child: Center(
                     child: leading ??
                         Container(
-                          width: 84,
-                          height: 84,
+                          width: 68,
+                          height: 68,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             gradient: RadialGradient(colors: [
@@ -1980,9 +1980,9 @@ class _GamesGrid extends StatelessWidget {
     final cols = box.maxWidth >= 900 ? 4 : (box.maxWidth >= 640 ? 3 : 2);
     return GridView.count(
       crossAxisCount: cols,
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
-      childAspectRatio: cols == 4 ? 1.12 : 1,
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: cols == 4 ? 1.3 : (section == 'home' ? 1.22 : 1.1),
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       children: _tiles(context),
@@ -4406,7 +4406,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     } catch (_) {
       return;
     }
-    _flight.duration = const Duration(milliseconds: 380);
+    _flight.duration = const Duration(milliseconds: 190);
     await _flight.forward(from: 0);
     if (!mounted || token != _token) return;
     // Le résultat n'est pas encore arrivé : on cache le dé volant.
@@ -5244,11 +5244,11 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     });
     _pushState();
 
-    await Future.delayed(const Duration(milliseconds: 30));
+    await Future.delayed(const Duration(milliseconds: 15));
     if (!mounted || rollToken != _token) return;
 
     // Le dé s'efface sur place (il ne se déplace plus)
-    _flight.duration = const Duration(milliseconds: 60);
+    _flight.duration = const Duration(milliseconds: 40);
     await _flight.reverse();
     if (!mounted || rollToken != _token) return;
     setState(() {
@@ -5257,7 +5257,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
     if (legal.isEmpty) {
       sfx.deny();
-      await Future.delayed(const Duration(milliseconds: 40));
+      await Future.delayed(const Duration(milliseconds: 20));
       if (!mounted || rollToken != _token || gameOver) return;
       if (_srv && isOnline) {
         final pr = await _srvAct('pass');
@@ -5825,7 +5825,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Katika décharge les caisses',
+                        'Ludo Prestige décharge les caisses',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: c * 0.6,

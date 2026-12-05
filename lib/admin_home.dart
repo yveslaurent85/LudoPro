@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'accounts.dart';
 import 'admin_dashboard.dart';
+import 'admin_live.dart';
 import 'admin_manual.dart';
 import 'admin_map.dart';
 import 'cashiers_admin.dart';
@@ -224,7 +225,7 @@ class _AdminHomeState extends State<AdminHome> {
                         icon: const Icon(Icons.arrow_back, color: Colors.white),
                       ),
                       const Expanded(
-                        child: Text('KATIKA · Administration',
+                        child: Text('LUDO PRESTIGE · Administration',
                             style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)),
                       ),
                       IconButton(
@@ -278,6 +279,9 @@ class _AdminHomeState extends State<AdminHome> {
                   _gap(_module(Icons.receipt_long, 'Parties et commissions',
                       'Toutes les parties, filtres, remboursements, caisse de la maison', _blue,
                       () => _open(const AdminDashboard()))),
+                  _gap(_module(Icons.flag_outlined, 'Parties en cours',
+                      'Voir les joueurs, terminer une partie : l\'absent est forfait', _orange,
+                      () => _open(const AdminLiveGamesScreen()))),
                   _gap(_module(Icons.swap_vert, 'Recharges et retraits', 'Demandes à valider (Orange Money…)', _green,
                       () => _open(const AdminManualScreen()))),
                   _section('Joueurs'),
