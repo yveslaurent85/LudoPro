@@ -1196,7 +1196,7 @@ class _HomeShellState extends State<_HomeShell> {
           ),
           child: Image.asset(
             'assets/katika_logo.png',
-            height: 104,
+            height: 86,
             filterQuality: FilterQuality.high,
             errorBuilder: (c, e, s) => _textLogo(),
           ),
@@ -1447,32 +1447,44 @@ class _HomeShellState extends State<_HomeShell> {
       );
 
   Widget _homeTab() {
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        const UpdateChecker(),
-        const WhatsAppInvite(),
-        _topBar(),
-        _heroLogo(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(11, 8, 11, 0),
-          child: Row(children: [
-            _miniTile('🏆', tr('CLASSEMENT', 'RANKING'), tr('Tournois', 'Tournaments'),
-                () => _h._requireLogin(context, (_) => const TournamentsScreen())),
-            _miniTile('🛍️', tr('BOUTIQUE', 'SHOP'), tr('Vies et dés', 'Lives & dice'),
-                () => _h._requireLogin(context, (_) => const ShopScreen())),
-            _miniTile('🎁', tr('PARRAINAGE', 'REFERRAL'), tr('Bonus', 'Bonus'),
-                () => _h._requireLogin(context, (_) => const PromoScreen())),
-          ]),
+    final head = <Widget>[
+      const UpdateChecker(),
+      const WhatsAppInvite(),
+      _topBar(),
+      _heroLogo(),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(11, 8, 11, 0),
+        child: Row(children: [
+          _miniTile('🏆', tr('CLASSEMENT', 'RANKING'), tr('Tournois', 'Tournaments'),
+              () => _h._requireLogin(context, (_) => const TournamentsScreen())),
+          _miniTile('🛍️', tr('BOUTIQUE', 'SHOP'), tr('Vies et dés', 'Lives & dice'),
+              () => _h._requireLogin(context, (_) => const ShopScreen())),
+          _miniTile('🎁', tr('PARRAINAGE', 'REFERRAL'), tr('Bonus', 'Bonus'),
+              () => _h._requireLogin(context, (_) => const PromoScreen())),
+        ]),
+      ),
+      if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 0), child: ResumeBanner()),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _h._tournamentBanner(context)),
+      const SizedBox(height: 10),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      if (box.maxHeight < 600) {
+        // très petit écran : on garde le défilement
+        return ListView(padding: EdgeInsets.zero, children: [...head, _games(), _footer(), const SizedBox(height: 70)]);
+      }
+      // Tout s'affiche d'un coup : les jeux prennent la place restante.
+      return Column(children: [
+        ...head,
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _GamesGrid(onLocal: () => _h._openLocal(context), requireLogin: _h._requireLogin, fit: true),
+          ),
         ),
-        if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 0), child: ResumeBanner()),
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _h._tournamentBanner(context)),
-        const SizedBox(height: 10),
-        _games(),
         _footer(),
-        const SizedBox(height: 70),
-      ],
-    );
+        const SizedBox(height: 90),
+      ]);
+    });
   }
 
   Widget _gamesTab() {
@@ -1791,6 +1803,7 @@ class _GameTile extends StatelessWidget {
               children: [
                 Expanded(
                   child: Center(
+                    child: FittedBox(
                     child: leading ??
                         Container(
                           width: 68,
@@ -1815,6 +1828,7 @@ class _GameTile extends StatelessWidget {
                                   ),
                                 ),
                         ),
+                    ),
                   ),
                 ),
                 Text(
@@ -1854,7 +1868,10 @@ class _GameTile extends StatelessWidget {
 
 /// Grille des jeux : 2 colonnes de tuiles carrées.
 class _GamesGrid extends StatelessWidget {
-  const _GamesGrid({required this.onLocal, required this.requireLogin, this.section = 'home'});
+  const _GamesGrid({required this.onLocal, required this.requireLogin, this.section = 'home', this.fit = false});
+
+  /// Accueil : remplit la hauteur disponible, sans défilement.
+  final bool fit;
 
   /// 'home' : Ludo et Dés, Cartes, Paris ; 'ludodes' : Ludo + Deux dés ; 'cartes' : jeux de cartes.
   final String section;
@@ -1976,6 +1993,20 @@ class _GamesGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (fit && section == 'home') {
+      final t = _tiles(context);
+      return Column(children: [
+        Expanded(
+          child: Row(children: [
+            Expanded(child: t[0]),
+            const SizedBox(width: 10),
+            Expanded(child: t[1]),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        Expanded(child: t[2]),
+      ]);
+    }
     return LayoutBuilder(builder: (context, box) {
     final cols = box.maxWidth >= 900 ? 4 : (box.maxWidth >= 640 ? 3 : 2);
     return GridView.count(
