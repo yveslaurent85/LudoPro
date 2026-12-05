@@ -184,7 +184,7 @@ class _LudoBetsButtonState extends State<LudoBetsButton> {
 
   /// Nouveau défi.
   Future<void> _newBet() async {
-    final rivals = [for (final p in widget.players) if (p.uid != widget.myUid && !p.uid.startsWith('bot_')) p];
+    final rivals = [for (final p in widget.players) if (p.uid != widget.myUid) p];
     if (rivals.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(tr('Aucun joueur à défier.', 'Nobody to challenge.'))));
