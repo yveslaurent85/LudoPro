@@ -1851,6 +1851,33 @@ const BET_MAX = MAX_STAKE;
 const BET_MAX_OPEN_PER_PLAYER = 3;
 const BET_MAX_PER_ROOM = 40; // jusqu'à 8 joueurs
 
+/** Joueur virtuel : sa mise est financée par Katika (rien n'est débité ni versé, on garde la trace). */
+function betDebit(tx, uid, amt) {
+  if (!uid || !amt) return;
+  if (isBotUid(uid)) {
+    tx.write(`users/${uid}`, { incr: { kvpFunded: amt } });
+    return;
+  }
+  betDebit(tx, uid, amt);
+}
+function betCredit(tx, uid, amt, wagered) {
+  if (!uid || isBotUid(uid)) return;
+  const inc = {};
+  if (amt) inc.balance = amt;
+  if (wagered) inc.wagered = wagered;
+  if (!amt && !wagered) return;
+  tx.write(`users/${uid}`, { incr: inc });
+}
+/** Le joueur virtuel répond à un défi : il accepte (le plus souvent) ou refuse. */
+async function botAnswer(env, acceptFn, cancelFn, botUid, ids) {
+  await new Promise((r) => setTimeout(r, 400 + Math.floor(Math.random() * 900)));
+  try {
+    if (Math.random() < 0.85) await acceptFn(botUid);
+    else if (cancelFn) await cancelFn(botUid);
+  } catch (_) { /* défi déjà pris ou plus possible */ }
+}
+
+
 const betPath = (roomId, id) => `deuxdes/${roomId}/bets/${id}`;
 const betIndexPath = (roomId) => `deuxdes/${roomId}/betMeta/index`;
 
@@ -1888,6 +1915,8 @@ async function sideBetPropose({ uid, data, env }) {
   const targetUid = typeof data.targetUid === 'string' && data.targetUid ? data.targetUid : null;
   const side = data.side === 'under' ? 'under' : 'over';
   let inviter = '';
+  let newBetId = '';
+  let botCands = [];
 
   if (!roomId || (type !== 'duel' && type !== 'seven')) {
     throw new HttpError('invalid-argument', 'Pari invalide.');
@@ -1941,7 +1970,13 @@ async function sideBetPropose({ uid, data, env }) {
     inviter = playersOf(room)[seat].name || 'Un joueur';
 
     const id = newId();
-    tx.write(`users/${uid}`, { incr: { balance: -amount } });
+    newBetId = id;
+    // Joueurs virtuels pouvant relever ce pari (ils n'ont pas encore lancé leurs dés).
+    botCands = playersOf(room)
+      .filter((p) => isBotUid(p.uid) && p.uid !== uid && !hasRolled(room, seatOf(room, p.uid)))
+      .map((p) => p.uid);
+    if (target) botCands = botCands.filter((u) => u === target.uid);
+    betDebit(tx, uid, amount);
     tx.write(betPath(roomId, id), {
       create: true,
       set: {
@@ -1966,9 +2001,18 @@ async function sideBetPropose({ uid, data, env }) {
   });
   // Invitation : le joueur défié reçoit une notification (il accepte ou refuse dans la partie).
   if (type === 'duel' && targetUid) {
-    later(env, pushToUser(env, targetUid, '⚔️ Défi reçu', `${inviter} te défie de ${amount} FCFA au Deux dés. Ouvre la partie pour accepter ou refuser.`));
+    if (!isBotUid(targetUid)) {
+      later(env, pushToUser(env, targetUid, '⚔️ Défi reçu', `${inviter} te défie de ${amount} FCFA au Deux dés. Ouvre la partie pour accepter ou refuser.`));
+    }
   }
-  return { ok: true };
+  if (botCands.length) {
+    const bot = botCands[Math.floor(Math.random() * botCands.length)];
+    later(env, botAnswer(env,
+      (b) => sideBetAccept({ uid: b, data: { roomId, betId: newBetId }, env }),
+      (b) => sideBetCancel({ uid: b, data: { roomId, betId: newBetId }, env }),
+      bot));
+  }
+  return { ok: true, betId: newBetId };
 }
 
 /** Relève un pari ouvert (la mise de l'adversaire est débitée). */
@@ -2004,11 +2048,11 @@ async function sideBetAccept({ uid, data, env }) {
       throw new HttpError('failed-precondition', 'Le parieur a déjà lancé ses dés.');
     }
     const me = await tx.get(`users/${uid}`);
-    if (balanceOf(me) < bet.amount) {
+    if (!isBotUid(uid) && balanceOf(me) < bet.amount) {
       throw new HttpError('failed-precondition', 'Solde insuffisant.');
     }
 
-    tx.write(`users/${uid}`, { incr: { balance: -bet.amount } });
+    betDebit(tx, uid, bet.amount);
     tx.write(betPath(roomId, id), {
       set: {
         status: 'accepted',
@@ -2037,7 +2081,7 @@ async function sideBetCancel({ uid, data, env }) {
     if (!isProposer && bet.targetUid !== uid) {
       throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
     }
-    tx.write(`users/${bet.proposerUid}`, { incr: { balance: bet.amount } });
+    betCredit(tx, bet.proposerUid, bet.amount);
     tx.write(betPath(roomId, id), {
       set: { status: isProposer ? 'cancelled' : 'declined' },
       serverTime: ['closedAt'],
@@ -2053,7 +2097,7 @@ async function sideBetCancel({ uid, data, env }) {
 /** Avis de gain / perte d'un pari, affiché chez le joueur (+gain net ou −mise) avec son nouveau solde.
  *  Le solde est lu par l'appli dans le même document (users/{uid}), donc toujours à jour. */
 function betNote(tx, uid, delta, label, detail) {
-  if (!uid || !delta) return;
+  if (!uid || !delta || isBotUid(uid)) return;
   tx.write(`users/${uid}`, { set: { betNotice: { id: newId(), delta, label, detail: detail || '', at: Date.now() } } });
 }
 function betNoteWinLose(tx, b, winner, label) {
@@ -2087,7 +2131,7 @@ async function sideBetSync({ uid, data, env }) {
           hasRolled(room, pSeat) ||
           (b.targetUid && hasRolled(room, seatOf(room, b.targetUid)));
         if (expired) {
-          tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+          betCredit(tx, b.proposerUid, b.amount);
           tx.write(path, { set: { status: 'expired' }, serverTime: ['closedAt'] });
         }
         continue;
@@ -2112,15 +2156,15 @@ async function sideBetSync({ uid, data, env }) {
       }
 
       if (winner === null) {
-        tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
-        tx.write(`users/${b.opponentUid}`, { incr: { balance: b.amount } });
+        betCredit(tx, b.proposerUid, b.amount);
+        betCredit(tx, b.opponentUid, b.amount);
         tx.write(path, { set: { status: 'settled', result: 'refund' }, serverTime: ['closedAt'] });
       } else {
-        tx.write(`users/${winner}`, { incr: { balance: b.prize } });
+        betCredit(tx, winner, b.prize);
         betNoteWinLose(tx, b, winner, b.type === 'seven' ? 'Défi 7' : 'Duel');
         // Les paris (Duel, Défi 7) comptent dans le total misé des deux joueurs.
-        tx.write(`users/${b.proposerUid}`, { incr: { wagered: b.amount } });
-        tx.write(`users/${b.opponentUid}`, { incr: { wagered: b.amount } });
+        betCredit(tx, b.proposerUid, 0, b.amount);
+        betCredit(tx, b.opponentUid, 0, b.amount);
         tx.write(`deuxdes/${roomId}`, { incr: { betCommission: 2 * b.amount - b.prize } });
         houseBets += 2 * b.amount - b.prize;
         tx.write(path, {
@@ -2192,6 +2236,8 @@ async function ludoBetPropose({ uid, data, env }) {
   const targetUid = typeof data.targetUid === 'string' && data.targetUid ? data.targetUid : null;
   let inviter = '';
   let targetName = '';
+  let newBetId = '';
+  let botCands = [];
   if (!gid || (type !== 'win' && type !== 'corridor')) throw new HttpError('invalid-argument', 'Pari invalide.');
   if (amount < BET_MIN || amount > BET_MAX) throw new HttpError('invalid-argument', 'Mise invalide.');
 
@@ -2206,7 +2252,6 @@ async function ludoBetPropose({ uid, data, env }) {
     if (targetUid) {
       const tc = ludoSeatColor(d, targetUid);
       if (tc < 0 || targetUid === uid || forf.includes(tc)) throw new HttpError('invalid-argument', 'Adversaire invalide.');
-      if (isBotUid(targetUid)) throw new HttpError('invalid-argument', 'Tu ne peux pas défier un joueur virtuel.');
       if (ludoMateOf(d, me) === tc) throw new HttpError('invalid-argument', 'Tu ne peux pas défier ton binôme.');
       targetName = ludoNameOf(d, targetUid);
     }
@@ -2226,7 +2271,15 @@ async function ludoBetPropose({ uid, data, env }) {
     if (balanceOf(u) < amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
     inviter = ludoNameOf(d, uid);
     const id = newId();
-    tx.write(`users/${uid}`, { incr: { balance: -amount } });
+    newBetId = id;
+    // Joueurs virtuels pouvant relever le pari (pas le binôme, pas ceux qui ont abandonné).
+    botCands = (Array.isArray(d.uids) ? d.uids : []).filter((u) => {
+      const c = ludoSeatColor(d, u);
+      return isBotUid(u) && u !== uid && c >= 0 && !forf.includes(c) && ludoMateOf(d, me) !== c &&
+        (!targetUid || u === targetUid) &&
+        !(type === 'corridor' && ludoCorridorOrder(d).includes(c));
+    });
+    betDebit(tx, uid, amount);
     tx.write(lbetPath(gid, id), {
       create: true,
       set: {
@@ -2247,7 +2300,14 @@ async function ludoBetPropose({ uid, data, env }) {
     tx.write(lbetIndexPath(gid), { set: { n: bets.length + 1 }, union: { ids: [id] } });
   });
   const what = type === 'win' ? 'ta victoire finale' : 'le premier pion au couloir final';
-  if (targetUid) {
+  if (botCands.length) {
+    const bot = botCands[Math.floor(Math.random() * botCands.length)];
+    later(env, botAnswer(env,
+      (b) => ludoBetAccept({ uid: b, data: { gameId: gid, betId: newBetId }, env }),
+      (b) => ludoBetCancel({ uid: b, data: { gameId: gid, betId: newBetId }, env }),
+      bot));
+  }
+  if (targetUid && !isBotUid(targetUid)) {
     later(env, pushToUser(env, targetUid, '⚔️ Pari reçu', `${inviter} te défie de ${amount} FCFA au Ludo sur ${what}. Ouvre la partie pour accepter ou refuser.`));
   }
   return { ok: true };
@@ -2273,8 +2333,8 @@ async function ludoBetAccept({ uid, data, env }) {
       throw new HttpError('failed-precondition', 'Ton pion est déjà au couloir final.');
     }
     const u = await tx.get(`users/${uid}`);
-    if (balanceOf(u) < b.amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
-    tx.write(`users/${uid}`, { incr: { balance: -b.amount } });
+    if (!isBotUid(uid) && balanceOf(u) < b.amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    betDebit(tx, uid, b.amount);
     tx.write(lbetPath(gid, id), {
       set: { status: 'accepted', opponentUid: uid, opponentName: ludoNameOf(d, uid) },
       serverTime: ['acceptedAt'],
@@ -2293,7 +2353,7 @@ async function ludoBetCancel({ uid, data, env }) {
     if (b.status !== 'open') throw new HttpError('failed-precondition', "Ce pari n'est plus en attente.");
     const isProposer = b.proposerUid === uid;
     if (!isProposer && b.targetUid !== uid) throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
-    tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+    betCredit(tx, b.proposerUid, b.amount);
     tx.write(lbetPath(gid, id), { set: { status: isProposer ? 'cancelled' : 'declined' }, serverTime: ['closedAt'] });
   });
   return { ok: true };
@@ -2316,7 +2376,7 @@ async function ludoBetSync({ uid, data, env }) {
     for (const { path, b } of bets) {
       if (b.status === 'open') {
         if (!ludoBetStillOpen(d, b)) {
-          tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+          betCredit(tx, b.proposerUid, b.amount);
           tx.write(path, { set: { status: 'expired' }, serverTime: ['closedAt'] });
         }
         continue;
@@ -2344,14 +2404,14 @@ async function ludoBetSync({ uid, data, env }) {
       }
       if (!decided) continue;
       if (winner === null) {
-        tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
-        tx.write(`users/${b.opponentUid}`, { incr: { balance: b.amount } });
+        betCredit(tx, b.proposerUid, b.amount);
+        betCredit(tx, b.opponentUid, b.amount);
         tx.write(path, { set: { status: 'settled', result: 'refund' }, serverTime: ['closedAt'] });
       } else {
-        tx.write(`users/${winner}`, { incr: { balance: b.prize } });
+        betCredit(tx, winner, b.prize);
         betNoteWinLose(tx, b, winner, LBET_LABEL[b.type] || 'Pari Ludo');
-        tx.write(`users/${b.proposerUid}`, { incr: { wagered: b.amount } });
-        tx.write(`users/${b.opponentUid}`, { incr: { wagered: b.amount } });
+        betCredit(tx, b.proposerUid, 0, b.amount);
+        betCredit(tx, b.opponentUid, 0, b.amount);
         house += 2 * b.amount - b.prize;
         tx.write(path, { set: { status: 'settled', result: 'win', winnerUid: winner }, serverTime: ['closedAt'] });
       }
@@ -2415,8 +2475,8 @@ async function loadTapBets(tx, gid) {
 /** Fin d'un pari Tape Répond : la mise bloquée (si elle l'est) est rendue aux deux. */
 function tapEnd(tx, path, b, reason) {
   if (b.held === true) {
-    tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
-    if (b.opponentUid) tx.write(`users/${b.opponentUid}`, { incr: { balance: b.amount } });
+    betCredit(tx, b.proposerUid, b.amount);
+    if (b.opponentUid) betCredit(tx, b.opponentUid, b.amount);
   }
   tx.write(path, { set: { status: 'ended', held: false, endReason: reason }, serverTime: ['closedAt'] });
 }
@@ -2441,7 +2501,7 @@ async function ludoTapHook(tx, gid, d, uids, act, cur, dv, first) {
   const bal = {};
   for (const { b } of all) {
     for (const u of [b.proposerUid, b.opponentUid]) {
-      if (u && bal[u] === undefined) bal[u] = balanceOf(await tx.get(`users/${u}`));
+      if (u && bal[u] === undefined) bal[u] = isBotUid(u) ? Infinity : balanceOf(await tx.get(`users/${u}`));
     }
   }
   // 2) puis les écritures
@@ -2476,8 +2536,8 @@ async function ludoTapHook(tx, gid, d, uids, act, cur, dv, first) {
         hist.push({ n: n + 1, a, b: c, w });
         set.hist = hist;
         set.held = false;
-        tx.write(`users/${w}`, { incr: { balance: b.prize, wagered: b.amount } });
-        tx.write(`users/${l}`, { incr: { wagered: b.amount } });
+        betCredit(tx, w, b.prize, b.amount);
+        betCredit(tx, l, 0, b.amount);
         bal[w] += b.prize;
         house += 2 * b.amount - b.prize;
         const nets = { ...(b.net || {}) };
@@ -2489,8 +2549,8 @@ async function ludoTapHook(tx, gid, d, uids, act, cur, dv, first) {
         if (stopped) {
           tx.write(path, { set: { status: 'ended', endReason: 'stop' }, serverTime: ['closedAt'] });
         } else if (bal[b.proposerUid] >= b.amount && bal[b.opponentUid] >= b.amount) {
-          tx.write(`users/${b.proposerUid}`, { incr: { balance: -b.amount } });
-          tx.write(`users/${b.opponentUid}`, { incr: { balance: -b.amount } });
+          betDebit(tx, b.proposerUid, b.amount);
+          betDebit(tx, b.opponentUid, b.amount);
           bal[b.proposerUid] -= b.amount;
           bal[b.opponentUid] -= b.amount;
           tx.write(path, { set: { held: true } });
@@ -2512,6 +2572,8 @@ async function tapPropose({ uid, data, env }) {
   if (amount < BET_MIN || amount > BET_MAX) throw new HttpError('invalid-argument', 'Mise invalide.');
   let inviter = '';
   let others = [];
+  let tapId = '';
+  let botCands = [];
   await runTx(env, async (tx) => {
     const d = await tx.get(`games/${gid}`);
     if (!d) throw new HttpError('not-found', "Cette partie n'existe plus.");
@@ -2521,7 +2583,11 @@ async function tapPropose({ uid, data, env }) {
     if (me < 0 || forf.includes(me) || isBotUid(uid)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
     const uids = Array.isArray(d.uids) ? d.uids : [];
     others = [...new Set(uids)].filter((u) => u && u !== uid && !isBotUid(u));
-    if (others.length === 0) throw new HttpError('failed-precondition', 'Aucun adversaire humain.');
+    botCands = [...new Set(uids)].filter((u) => {
+      const c = ludoSeatColor(d, u);
+      return isBotUid(u) && c >= 0 && !forf.includes(c) && ludoMateOf(d, me) !== c;
+    });
+    if (others.length === 0 && botCands.length === 0) throw new HttpError('failed-precondition', 'Aucun adversaire.');
     const bets = await loadTapBets(tx, gid);
     if (bets.length >= TAP_MAX_PER_GAME) throw new HttpError('failed-precondition', 'Trop de paris dans cette partie.');
     if (bets.some((x) => (x.b.status === 'open' || x.b.status === 'active') && (x.b.proposerUid === uid || x.b.opponentUid === uid))) {
@@ -2531,7 +2597,8 @@ async function tapPropose({ uid, data, env }) {
     if (balanceOf(u) < amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
     inviter = ludoNameOf(d, uid);
     const id = newId();
-    tx.write(`users/${uid}`, { incr: { balance: -amount } });
+    tapId = id;
+    betDebit(tx, uid, amount);
     tx.write(tapPath(gid, id), {
       create: true,
       set: {
@@ -2547,7 +2614,12 @@ async function tapPropose({ uid, data, env }) {
   for (const u of others) {
     later(env, pushToUser(env, u, '🎯 Tape Répond', `${inviter} lance Tape Répond (${amount} FCFA par manche) au Ludo. Ouvre la partie pour relever le défi.`));
   }
-  return { ok: true };
+  // Un joueur virtuel peut relever le défi : toujours s'il n'y a aucun autre humain, sinon une fois sur deux.
+  if (botCands.length && (others.length === 0 || Math.random() < 0.5)) {
+    const bot = botCands[Math.floor(Math.random() * botCands.length)];
+    later(env, botAnswer(env, (b) => tapAccept({ uid: b, data: { gameId: gid, betId: tapId }, env }), null, bot));
+  }
+  return { ok: true, betId: tapId };
 }
 
 async function tapAccept({ uid, data, env }) {
@@ -2563,15 +2635,15 @@ async function tapAccept({ uid, data, env }) {
     if (d.status !== 'playing' || d.over === true) throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
     const me = ludoSeatColor(d, uid);
     const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
-    if (me < 0 || forf.includes(me) || isBotUid(uid)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    if (me < 0 || forf.includes(me)) throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
     if (ludoMateOf(d, me) === ludoSeatColor(d, b.proposerUid)) throw new HttpError('failed-precondition', 'Tu ne peux pas parier contre ton binôme.');
     const bets = await loadTapBets(tx, gid);
     if (bets.some((x) => x.b.status === 'active' && (x.b.proposerUid === uid || x.b.opponentUid === uid))) {
       throw new HttpError('failed-precondition', 'Tu as déjà un Tape Répond en cours.');
     }
     const u = await tx.get(`users/${uid}`);
-    if (balanceOf(u) < b.amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
-    tx.write(`users/${uid}`, { incr: { balance: -b.amount } });
+    if (!isBotUid(uid) && balanceOf(u) < b.amount) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    betDebit(tx, uid, b.amount);
     tx.write(tapPath(gid, id), {
       set: { status: 'active', opponentUid: uid, opponentName: ludoNameOf(d, uid), pa: [], pb: [], settledN: 0 },
       serverTime: ['acceptedAt'],
@@ -2593,7 +2665,7 @@ async function tapStop({ uid, data, env }) {
     if (b.proposerUid !== uid && b.opponentUid !== uid) throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
     if (b.status === 'open') {
       if (b.proposerUid !== uid) throw new HttpError('permission-denied', "Ce pari n'est pas le tien.");
-      tx.write(`users/${uid}`, { incr: { balance: b.amount } });
+      betCredit(tx, uid, b.amount);
       tx.write(tapPath(gid, id), { set: { status: 'cancelled', held: false }, serverTime: ['closedAt'] });
       res = { ended: true };
       return;
@@ -2629,7 +2701,7 @@ async function tapList({ uid, data, env }) {
       if (over && (st === 'active' || st === 'open')) {
         // Filet de sécurité : partie finie, mises rendues.
         if (st === 'open') {
-          tx.write(`users/${b.proposerUid}`, { incr: { balance: b.amount } });
+          betCredit(tx, b.proposerUid, b.amount);
           tx.write(path, { set: { status: 'cancelled', held: false }, serverTime: ['closedAt'] });
           st = 'cancelled';
         } else {
