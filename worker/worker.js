@@ -3910,7 +3910,7 @@ async function campayDeposit({ uid, data, env }) {
     amount: String(amount),
     currency: 'XAF',
     from: phone,
-    description: 'Depot Katika',
+    description: 'Depot Ludo Prestige',
     external_reference: id,
   });
   if (!r.ok || !r.j.reference) {
@@ -4193,7 +4193,7 @@ async function riskScan(env) {
       await runTx(env, async (tx) => {
         tx.write(`users/${u.id}`, { set: { riskAlerted: true } });
       });
-      await notifyAdmin(env, `🕵️ Compte suspect : ${String(u.pseudo || u.id)}\n${reasons.join('\n')}\nOuvre Katika > Admin > Joueurs.`).catch(() => {});
+      await notifyAdmin(env, `🕵️ Compte suspect : ${String(u.pseudo || u.id)}\n${reasons.join('\n')}\nOuvre Ludo Prestige > Admin > Joueurs.`).catch(() => {});
     }
   } catch (e) {
     console.error('riskScan', e);
@@ -4824,7 +4824,7 @@ async function notifyAdmin(env, text, opts = {}) {
   // ntfy en premier et en parallèle : un service lent (WhatsApp) ne bloque plus les autres.
   if (env.NTFY_TOPIC && !opts.skipNtfy) {
     tasks.push(
-      ntfyPost(env, { Title: 'Katika', Priority: 'high', Tags: 'moneybag' }, text)
+      ntfyPost(env, { Title: 'Ludo Prestige', Priority: 'high', Tags: 'moneybag' }, text)
     );
   }
   // WhatsApp (service CallMeBot) : variables WHATSAPP_PHONE et WHATSAPP_APIKEY.
@@ -4912,7 +4912,7 @@ async function manualDepositRequest({ uid, data, env }) {
       serverTime: ['createdAt'],
     });
   });
-  const depText = `⬇️ Recharge à confirmer (${operator === 'mtn' ? 'MTN MoMo' : 'Orange Money'})\n${amount} FCFA · ${phone}\nTransaction : ${txRef}\nOuvre Katika > Admin > Recharges et retraits.`;
+  const depText = `⬇️ Recharge à confirmer (${operator === 'mtn' ? 'MTN MoMo' : 'Orange Money'})\n${amount} FCFA · ${phone}\nTransaction : ${txRef}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   // ntfy attendu (même chemin que l'alerte « recharge validée », qui fonctionne) ; autres canaux en arrière-plan.
   await ntfyTx(env, uid, 'inbox_tray', depText);
   later(env, notifyAdmin(env, depText, { skipNtfy: true }));
@@ -4956,7 +4956,7 @@ async function manualWithdrawRequest({ uid, data, env }) {
     });
     return balanceOf(me) - tokens;
   });
-  const witText = `⬆️ Retrait à payer\n${amount} FCFA vers ${phone}\nOuvre Katika > Admin > Recharges et retraits.`;
+  const witText = `⬆️ Retrait à payer\n${amount} FCFA vers ${phone}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   await ntfyTx(env, uid, 'outbox_tray', witText);
   later(env, notifyAdmin(env, witText, { skipNtfy: true }));
   return { id, balance };
@@ -5397,7 +5397,7 @@ async function sebpayWithdrawRequest({ uid, data, env }) {
   });
 
   const r = await sebpayCall(env, 'POST', '/payouts', {
-    recipient_name: (pseudo || 'Joueur Katika').slice(0, 180),
+    recipient_name: (pseudo || 'Joueur Ludo Prestige').slice(0, 180),
     phone,
     operator,
     country: SEBPAY_COUNTRY,
@@ -5405,7 +5405,7 @@ async function sebpayWithdrawRequest({ uid, data, env }) {
     currency: SEBPAY_CURRENCY,
     external_reference: 'W' + id,
     callback_url: String(env.SEBPAY_CALLBACK_URL || SEBPAY_CALLBACK),
-    description: 'Retrait Katika',
+    description: 'Retrait Ludo Prestige',
   });
   if (r.ok) {
     const tx = String(r.data.transaction_id || '');
@@ -8915,7 +8915,7 @@ async function settleGame(args) {
       await runTx(env, async (tx) => {
         tx.write(`${col}/${gameId}`, { set: { review: true, reviewReason: reasons.join(', ') } });
       });
-      await notifyAdmin(env, `🕵️ Partie à vérifier (${col}) : ${reasons.join(', ')}.\nOuvre Katika > Admin > Parties à vérifier.`).catch(() => {});
+      await notifyAdmin(env, `🕵️ Partie à vérifier (${col}) : ${reasons.join(', ')}.\nOuvre Ludo Prestige > Admin > Parties à vérifier.`).catch(() => {});
       return { review: true, jackpot: 0 };
     }
   }
