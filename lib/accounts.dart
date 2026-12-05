@@ -1029,6 +1029,44 @@ class Wallet {
     await auth.signOut(); // la session invité n'est pas gardée
     return account;
   }
+
+  /// Création d'un compte pour un joueur « invité » assis à la table (présentiel),
+  /// sans déconnecter le joueur principal.
+  static Future<PlayerAccount> signUpGuest(String name, String email, String password) async {
+    FirebaseApp app;
+    try {
+      app = Firebase.app('joueur');
+    } catch (_) {
+      app = await Firebase.initializeApp(
+        name: 'joueur',
+        options: Firebase.app().options,
+      );
+    }
+    final auth = FirebaseAuth.instanceFor(app: app);
+    final cred = await auth.createUserWithEmailAndPassword(email: email, password: password);
+    final user = cred.user!;
+    try {
+      await user.updateDisplayName(name);
+      await user.reload();
+    } catch (_) {}
+    int balance = 0;
+    try {
+      balance = await ensure(FirebaseFirestore.instanceFor(app: app), user, app: app);
+    } catch (_) {}
+    String? token;
+    try {
+      token = await user.getIdToken();
+    } catch (_) {}
+    final account = PlayerAccount(
+      uid: user.uid,
+      name: name,
+      email: user.email ?? email,
+      balance: balance,
+      idToken: token,
+    );
+    await auth.signOut();
+    return account;
+  }
 }
 
 /// Bandeau « Jackpot » affiché dans le salon et avant la partie.
@@ -1316,4 +1354,164 @@ String newGameId() {
     b.write(r.nextInt(10));
   }
   return b.toString();
+}
+
+/// Fenêtre de création de compte d'un joueur à sa place. Renvoie son compte, ou null si annulé.
+Future<PlayerAccount?> showPlayerSignUp(
+  BuildContext context, {
+  required String colorName,
+  required Color color,
+}) {
+  return showDialog<PlayerAccount>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => _SignUpDialog(colorName: colorName, color: color),
+  );
+}
+
+class _SignUpDialog extends StatefulWidget {
+  const _SignUpDialog({required this.colorName, required this.color});
+
+  final String colorName;
+  final Color color;
+
+  @override
+  State<_SignUpDialog> createState() => _SignUpDialogState();
+}
+
+class _SignUpDialogState extends State<_SignUpDialog> {
+  final nameCtrl = TextEditingController();
+  final emailCtrl = TextEditingController();
+  final passCtrl = TextEditingController();
+  bool hide = true;
+  bool busy = false;
+  String? error;
+
+  @override
+  void dispose() {
+    nameCtrl.dispose();
+    emailCtrl.dispose();
+    passCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = nameCtrl.text.trim();
+    final email = emailCtrl.text.trim();
+    final pass = passCtrl.text;
+    if (name.length < 2) {
+      setState(() => error = tr('Entre ton nom.', 'Enter your name.'));
+      return;
+    }
+    if (!email.contains('@') || pass.length < 6) {
+      setState(() => error = tr('E-mail invalide ou mot de passe trop court (6 caractères minimum).',
+          'Invalid e-mail or password too short (6 characters minimum).'));
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final acc = await Wallet.signUpGuest(name, email, pass);
+      if (!mounted) return;
+      Navigator.pop(context, acc);
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        error = e.code == 'email-already-in-use'
+            ? tr('Cet e-mail a déjà un compte : utilise « Se connecter ».',
+                'This e-mail already has an account: use "Sign in".')
+            : e.code == 'weak-password'
+                ? tr('Mot de passe trop faible.', 'Password too weak.')
+                : _authError(e.code);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        error = tr('Une erreur est survenue. Réessaie.', 'Something went wrong. Try again.');
+      });
+    }
+  }
+
+  InputDecoration _dec(String label, IconData icon, {Widget? suffix}) => InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: Colors.white70),
+        prefixIcon: Icon(icon, color: Colors.white70),
+        suffixIcon: suffix,
+        filled: true,
+        fillColor: Colors.white.withOpacity(0.12),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Colors.white30),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: widget.color, width: 2),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: const Color(0xFF14267A),
+      title: Text(
+        tr('Créer un compte · Place ${widget.colorName}', 'Create an account · ${widget.colorName} seat'),
+        style: const TextStyle(color: Colors.white, fontSize: 18),
+      ),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: nameCtrl,
+            enabled: !busy,
+            maxLength: 14,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec(tr('Ton nom', 'Your name'), Icons.person).copyWith(counterText: ''),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: emailCtrl,
+            enabled: !busy,
+            keyboardType: TextInputType.emailAddress,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec('E-mail', Icons.email),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: passCtrl,
+            enabled: !busy,
+            obscureText: hide,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec(
+              tr('Mot de passe', 'Password'),
+              Icons.lock,
+              suffix: IconButton(
+                onPressed: () => setState(() => hide = !hide),
+                icon: Icon(hide ? Icons.visibility : Icons.visibility_off, color: Colors.white70),
+              ),
+            ),
+          ),
+          if (error != null) ...[
+            const SizedBox(height: 10),
+            Text(error!, style: const TextStyle(color: Color(0xFFFF8A80), fontWeight: FontWeight.w700)),
+          ],
+        ]),
+      ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context),
+          child: Text(tr('Annuler', 'Cancel')),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFF8A1F)),
+          onPressed: busy ? null : _submit,
+          child: busy
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : Text(tr('Créer mon compte', 'Create my account')),
+        ),
+      ],
+    );
+  }
 }
