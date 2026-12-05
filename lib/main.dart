@@ -1177,8 +1177,43 @@ class _HomeShellState extends State<_HomeShell> {
         ),
       );
 
-  /// Logo « KATIKA » doré avec contour, façon Ludo Gold.
+  /// Logo « Ludo Prestige Katika » (image), avec repli sur le logo texte.
   Widget _heroLogo() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      child: Column(children: [
+        // Appui long sur le logo : tableau de bord administrateur
+        // (le serveur refuse tout compte qui n'est pas administrateur).
+        GestureDetector(
+          onLongPress: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const AdminGate()),
+          ),
+          child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(34),
+            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 18, offset: Offset(0, 8))],
+          ),
+          child: Image.asset(
+            'assets/katika_logo.png',
+            height: 150,
+            filterQuality: FilterQuality.high,
+            errorBuilder: (c, e, s) => _textLogo(),
+          ),
+        ),
+        ),
+        const SizedBox(height: 6),
+        Text(tr('À CHACUN SON JEU !', 'A GAME FOR EVERYONE!'),
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 2.5,
+                shadows: [Shadow(color: Colors.black45, blurRadius: 4, offset: Offset(0, 1))])),
+      ]),
+    );
+  }
+
+  Widget _textLogo() {
     const style = TextStyle(fontSize: 54, fontWeight: FontWeight.w900, letterSpacing: 2, height: 1.0);
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 2),
