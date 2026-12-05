@@ -8768,6 +8768,127 @@ async function adminRaceResult({ uid, data, env }) {
 }
 
 
+
+// ----------------------------------------------------------------------
+// Absence : contre les bots, 1 min 30 sans signe de vie = forfait (la partie est perdue).
+// L'administrateur peut aussi terminer une partie : les absents sont déclarés forfait.
+// ----------------------------------------------------------------------
+const ABSENT_BOT_MS = 90000;
+
+async function ludoAbsentSeats(env, gameId, d, maxMs) {
+  const uids = Array.isArray(d.uids) ? d.uids : [];
+  const colors = ludoColors(d);
+  const forf = Array.isArray(d.forfeited) ? d.forfeited : [];
+  const started = typeof d.startedAt === 'string' ? Date.parse(d.startedAt) || 0 : 0;
+  const now = Date.now();
+  const out = [];
+  for (let i = 0; i < colors.length; i++) {
+    const u = uids[i];
+    if (!u || isBotUid(u) || forf.includes(colors[i])) continue;
+    const pres = await readDoc(env, `games/${gameId}/presence/${u}`);
+    const t = Math.max(pres ? intOr(pres.t, 0) : 0, started);
+    const away = now - t;
+    const p = playersOf(d).find((x) => x && x.uid === u);
+    out.push({ seat: colors[i], uid: u, name: (p && p.name) || 'Joueur', awayMs: away, absent: away > maxMs });
+  }
+  return out;
+}
+
+/** Déclare forfait les joueurs choisis (par défaut : ceux absents depuis plus de maxMs), puis règle la partie si elle est finie. */
+async function ludoForfeitAbsent(env, gameId, { maxMs = ABSENT_BOT_MS, onlyUid = '' } = {}) {
+  const d = await readDoc(env, `games/${gameId}`);
+  if (!d || d.status !== 'playing' || d.over === true || d.srv !== true) return { ok: false, reason: 'state' };
+  const seats = await ludoAbsentSeats(env, gameId, d, maxMs);
+  const targets = seats.filter((s) => (onlyUid ? s.uid === onlyUid : s.absent));
+  if (!targets.length) return { ok: false, reason: 'nobody' };
+  const done = [];
+  for (const t of targets) {
+    try {
+      await ludoAct({ uid: 'system', data: { gameId, act: 'forfeit', seat: t.seat }, env, sys: true });
+      done.push(t.name);
+    } catch (e) {
+      break; // partie déjà terminée
+    }
+  }
+  const d2 = await readDoc(env, `games/${gameId}`);
+  let settled = false;
+  if (d2 && d2.over === true && d2.settled !== true) {
+    const any = (Array.isArray(d2.uids) ? d2.uids : []).find((u) => u && !isBotUid(u)) || (d2.uids || [])[0];
+    try {
+      await settleGameCore({ uid: any, data: { gameId }, env });
+      settled = true;
+    } catch (e) {
+      console.error('forfeit settle', gameId, e);
+    }
+  }
+  return { ok: true, forfeited: done, settled };
+}
+
+/** Balayage : parties Ludo contre des bots dont l'humain est absent depuis 1 min 30. */
+async function sweepAbsentLudo(env) {
+  let docs = [];
+  try {
+    docs = await queryDocs(env, 'games', eqFilter('status', 'playing'), 100);
+  } catch (e) {
+    console.error('absent query', e);
+    return 0;
+  }
+  let n = 0;
+  for (const d of docs) {
+    if (d.srv !== true || d.over === true || d.settled === true) continue;
+    const uids = Array.isArray(d.uids) ? d.uids : [];
+    if (!uids.some((u) => isBotUid(u)) || !uids.some((u) => u && !isBotUid(u))) continue;
+    try {
+      const r = await ludoForfeitAbsent(env, d.id, { maxMs: ABSENT_BOT_MS });
+      if (r.ok) n++;
+    } catch (e) {
+      console.error('absent forfeit', d.id, e);
+    }
+  }
+  return n;
+}
+
+/** Administrateur : parties Ludo en cours, avec l'absence de chaque joueur. */
+async function adminLiveGames({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const docs = await queryDocs(env, 'games', eqFilter('status', 'playing'), 60);
+  const items = [];
+  for (const d of docs.slice(0, 40)) {
+    if (d.over === true || d.settled === true) continue;
+    const seats = d.srv === true ? await ludoAbsentSeats(env, d.id, d, 20000) : [];
+    items.push({
+      id: d.id,
+      stake: intOr(d.stake, 0),
+      variant: String(d.variant || ''),
+      srv: d.srv === true,
+      startedAt: typeof d.startedAt === 'string' ? d.startedAt : null,
+      bots: (Array.isArray(d.uids) ? d.uids : []).filter((u) => isBotUid(u)).length,
+      players: playersOf(d).map((p) => ({
+        uid: String((p && p.uid) || ''),
+        name: String((p && p.name) || 'Joueur'),
+        bot: isBotUid(p && p.uid),
+        awaySec: Math.round(((seats.find((s) => s.uid === (p && p.uid)) || {}).awayMs || 0) / 1000),
+      })),
+    });
+  }
+  return { items };
+}
+
+/** Administrateur : termine une partie Ludo ; les absents (ou le joueur choisi) sont déclarés forfait. */
+async function adminEndGame({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const gameId = idOf(data);
+  if (!gameId) throw new HttpError('invalid-argument', 'Partie invalide.');
+  const onlyUid = typeof data.playerUid === 'string' && ID_RE.test(data.playerUid) ? data.playerUid : '';
+  const r = await ludoForfeitAbsent(env, gameId, { maxMs: 20000, onlyUid });
+  if (!r.ok) {
+    throw new HttpError('failed-precondition', r.reason === 'nobody'
+      ? 'Aucun joueur absent détecté : choisis le joueur à déclarer forfait.'
+      : "Cette partie n'est pas en cours (ou n'est pas gérée par le serveur).");
+  }
+  return r;
+}
+
 // ======================================================================
 // Parties ouvertes : annulées après 30 min si personne n'a rejoint (mises remboursées)
 // ======================================================================
@@ -8830,6 +8951,7 @@ async function maybeSweep(env, force = false) {
       tx.write('app/sweep', { set: { lastMs: now } });
     });
     const n = await sweepWaitingGames(env);
+    try { await sweepAbsentLudo(env); } catch (e) { console.error('sweepAbsentLudo', e); }
     try { await kvpFillTables(env); } catch (e) { console.error('kvpFillTables', e); }
     return n;
   } catch (e) {
@@ -9556,7 +9678,7 @@ async function ludoChainNext({ uid, data, env }) {
   });
 }
 
-async function ludoAct({ uid, data, env }) {
+async function ludoAct({ uid, data, env, sys = false }) {
   const gameId = idOf(data);
   const act = String(data.act || '');
   if (!gameId || !['roll', 'move', 'pass', 'forfeit'].includes(act)) {
@@ -9568,7 +9690,7 @@ async function ludoAct({ uid, data, env }) {
     if (!d) throw new HttpError('not-found', "Cette partie n'existe plus.");
     if (d.srv !== true) throw new HttpError('failed-precondition', 'Partie non gérée par le serveur.');
     const uids = Array.isArray(d.uids) ? d.uids : [];
-    if (!uids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+    if (!sys && !uids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
     if (d.status !== 'playing' || d.over === true) {
       throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
     }
@@ -9581,7 +9703,7 @@ async function ludoAct({ uid, data, env }) {
     const target = act === 'forfeit' ? intOr(data.seat, -1) : cur;
     if (!colors.includes(target)) throw new HttpError('invalid-argument', 'Siège invalide.');
     const owner = seatUid(target);
-    if (owner !== uid) {
+    if (!sys && owner !== uid) {
       if (isBotUid(owner)) throw new HttpError('permission-denied', 'Ce joueur virtuel joue seul.');
       if (data.proxy !== true) throw new HttpError('permission-denied', "Ce n'est pas ton tour.");
       const pres = await tx.get(`${path}/presence/${owner}`);
@@ -10642,6 +10764,8 @@ const HANDLERS = {
   adminCashierLog,
   txHistory,
   adminCancelGame,
+  adminLiveGames,
+  adminEndGame,
   myRole,
   adminSetCashier,
   adminCashiers,
