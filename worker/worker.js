@@ -1858,7 +1858,7 @@ function betDebit(tx, uid, amt) {
     tx.write(`users/${uid}`, { incr: { kvpFunded: amt } });
     return;
   }
-  betDebit(tx, uid, amt);
+  tx.write(`users/${uid}`, { incr: { balance: -amt } });
 }
 function betCredit(tx, uid, amt, wagered) {
   if (!uid || isBotUid(uid)) return;
@@ -2821,6 +2821,44 @@ async function localBetCreate({ uid, data, env }) {
     });
   });
   return { ok: true };
+}
+
+
+/** Présentiel — Tape Répond : un tour joué, le perdant paie la mise au gagnant (commission locale).
+ *  Réservé à l'organisateur ; les deux jetons prouvent les comptes ; eventId rend l'appel idempotent. */
+async function localTapRound({ uid, data, env }) {
+  const id = idOf(data);
+  const amount = intOr(data.amount, -1);
+  const eventId = idStr(data.eventId);
+  if (!id || !eventId) throw new HttpError('invalid-argument', 'Pari invalide.');
+  if (amount < BET_MIN || amount > BET_MAX) throw new HttpError('invalid-argument', 'Mise invalide.');
+  const wUid = await verifyIdToken(String(data.winnerToken || ''), env);
+  const lUid = await verifyIdToken(String(data.loserToken || ''), env);
+  if (wUid === lUid) throw new HttpError('invalid-argument', 'Deux joueurs différents.');
+  let result = { ok: true };
+  await runTx(env, async (tx) => {
+    result = { ok: true };
+    const g = await tx.get(`localGames/${id}`);
+    if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    if (g.hostUid !== uid) throw new HttpError('permission-denied', "Seul l'organisateur peut valider un tour.");
+    if (g.settled === true || g.status !== 'playing') throw new HttpError('failed-precondition', 'La partie est terminée.');
+    const players = Array.isArray(g.uids) ? g.uids : [];
+    if (!players.includes(wUid) || !players.includes(lUid)) throw new HttpError('permission-denied', 'Ces joueurs ne sont pas dans la partie.');
+    const evPath = `localGames/${id}/tapRounds/${eventId}`;
+    if (await tx.get(evPath)) { result = { ok: true, dup: true }; return; }
+    const l = await tx.get(`users/${lUid}`);
+    const w = await tx.get(`users/${wUid}`);
+    if (balanceOf(l) < amount) { result = { ok: false, insufficient: lUid }; return; }
+    const prize = prizeOf(amount * 2, COMMISSION_LOCAL_PERCENT);
+    const gain = prize - amount; // gain net du gagnant (sa mise n'est pas débitée)
+    const fee = amount * 2 - prize;
+    await houseAdd(tx, fee);
+    tx.write(`users/${lUid}`, { incr: { balance: -amount, wagered: amount } });
+    tx.write(`users/${wUid}`, { incr: { balance: gain, wagered: amount } });
+    tx.write(evPath, { create: true, set: { winnerUid: wUid, loserUid: lUid, amount, prize }, serverTime: ['at'] });
+    result = { ok: true, gain, amount };
+  });
+  return result;
 }
 
 /** Règle les paris d'une partie en présentiel. Scores alignés sur `players`.
@@ -4059,7 +4097,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'transfer',
+  'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -10153,7 +10191,7 @@ const KVP_DEFAULT_PROFILES = [
   { id: 'kvp19', pseudo: 'Nkolo', style: 'équilibré', aggression: 48, caution: 52 },
   { id: 'kvp20', pseudo: 'Zéro Faute', style: 'stratège', aggression: 52, caution: 78 },
 ];
-const KVP_THINK_MS = 1500; // délai entre deux actions d'un bot
+const KVP_THINK_MS = 650; // délai entre deux actions d'un bot
 const isBotUid = (u) => typeof u === 'string' && u.startsWith('bot_');
 
 async function kvpConfig(env) {
@@ -10329,6 +10367,8 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
     if (old[i] === -1) { s += 30 + aggr * 0.3; ev = true; } // sortir un pion
     if (np === 56) { s += 50; ev = true; }
     s += (np - old[i]) * 0.8;
+    s += np * 0.5; // pousser en priorité le pion le plus avancé
+    if (np >= 51 && np < 56) s += 25; // couloir final : à l'abri
     if (np >= 0 && np < 51) {
       const abs = (LUDO_START[cur] + np) % 52;
       if (safe.has(abs)) s += caut * 0.3;
@@ -10341,7 +10381,8 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
             if (q >= 0 && q < 51 && ((abs - (LUDO_START[o] + q) % 52 + 52) % 52) >= 1 && ((abs - (LUDO_START[o] + q) % 52 + 52) % 52) <= 6) exposed = true;
           }
         }
-        if (exposed && !ludoIsBlock(c, cur, np)) s -= caut * 0.5;
+        if (exposed && !ludoIsBlock(c, cur, np)) s -= 30 + caut * 0.6; // ne jamais s'exposer inutilement
+        if (old[i] >= 0 && old[i] < 51) { /* quitter une case menacée est un bonus */ const ab0 = (LUDO_START[cur] + old[i]) % 52; if (!safe.has(ab0)) s += 8; }
       }
     }
     s += Math.random() * 2; // à égalité seulement
@@ -10352,8 +10393,7 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
     }
   }
   // Les coups évidents sont toujours joués ; les « erreurs volontaires » ne touchent que les coups sans enjeu.
-  if (!obvious && legal.length > 1 && Math.random() * 100 < blunder) return legal[Math.floor(Math.random() * legal.length)];
-  return best;
+  return best; // jamais d'erreur volontaire : le meilleur coup vers la victoire
 }
 
 /** Fait jouer UNE action au bot dont c'est le tour (appelé par les joueurs de la table). */
@@ -10426,7 +10466,7 @@ function kvpFapPick(d, uid, blunder) {
   const trick = Array.isArray(d.trick) ? d.trick : [];
   const legal = fapLegal(hand, trick);
   if (!legal.length) return -1;
-  if (legal.length > 1 && Math.random() * 100 < blunder) return legal[Math.floor(Math.random() * legal.length)];
+  if (legal.length > 1 && false) return legal[Math.floor(Math.random() * legal.length)];
   const byVal = [...legal].sort((a, b) => cardVal(a) - cardVal(b) || a - b);
   if (!trick.length) return byVal[byVal.length - 1]; // entame avec sa plus forte carte
   const lead = cardSuit(trick[0].card);
@@ -10523,7 +10563,7 @@ async function kvpTick({ uid, data, env }) {
     return { ok: true, act: 'pass' };
   }
   const cfg = await kvpConfig(env);
-  const pawn = kvpPickMove(d, cur, prof, cfg.blunderPct);
+  const pawn = kvpPickMove(d, cur, prof, 0); // toujours le meilleur coup
   await ludoAct({ uid: botUid, data: { ...base, act: 'move', pawn }, env });
   return { ok: true, act: 'move' };
 }
@@ -10651,6 +10691,7 @@ const HANDLERS = {
   tapStop,
   tapList,
   localBetCreate,
+  localTapRound,
   adminStats,
   adminFindGame,
   cardsChatJoin,
