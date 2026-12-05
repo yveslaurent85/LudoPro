@@ -3440,6 +3440,45 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   int? _tapA, _tapB; // couleurs des deux joueurs du Tape Répond en cours
   int _tapAmt = 0, _tapN = 0, _tapNet = 0; // mise, manches, bilan de A
   int _localDuels = 0;
+  final List<List<int>> _cBets = []; // paris « 1er au couloir final » : [A, B, mise]
+  bool _inCorridor(int c) => players[c].pawns.any((p) => p >= 51);
+
+  void _corridorHit(int c) {
+    if (_cBets.isEmpty) return;
+    for (final b in List<List<int>>.from(_cBets)) {
+      if (b[0] != c && b[1] != c) continue;
+      final other = b[0] == c ? b[1] : b[0];
+      _cBets.remove(b);
+      if (_inCorridor(other) && other != c) {
+        // l'autre y était déjà : personne ne gagne (ne devrait pas arriver)
+        continue;
+      }
+      _corridorPay(c, other, b[2]);
+    }
+  }
+
+  Future<void> _corridorPay(int win, int lose, int amount) async {
+    final id = widget.localGameId;
+    if (id == null) return;
+    try {
+      final r = await Wallet.localTapRound(
+        id: id,
+        amount: amount,
+        winnerToken: await _tokenOfColor(win),
+        loserToken: await _tokenOfColor(lose),
+        eventId: 'k${DateTime.now().microsecondsSinceEpoch}',
+      );
+      if (!mounted) return;
+      if (r['ok'] != true) {
+        _lbToast('${tr('Couloir final : solde insuffisant pour', 'Final corridor: insufficient balance for')} ${nameOf(lose)}');
+        return;
+      }
+      final gain = (r['gain'] as num?)?.toInt() ?? 0;
+      _lbToast('🏁 ${nameOf(win)} ${tr('atteint le couloir final en premier', 'reaches the final corridor first')} : +${Wallet.format(gain)}');
+    } catch (e) {
+      _lbToast(Wallet.errorText(e));
+    }
+  }
   final Map<int, int> _tapRolls = {};
   bool get _tapOn => _tapA != null;
 
@@ -3531,6 +3570,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                     selectedColor: const Color(0xFFFFC21A),
                     onSelected: (_) => setS(() => type = 'tap'),
                   ),
+                ChoiceChip(
+                  label: Text(tr('1er au couloir final', 'First to final corridor')),
+                  selected: type == 'corridor',
+                  selectedColor: const Color(0xFFFFC21A),
+                  onSelected: (_) => setS(() => type = 'corridor'),
+                ),
                 if (widget.stake > 0)
                   ChoiceChip(
                     label: Text(tr('Duel : victoire finale', 'Duel: final victory')),
@@ -3541,7 +3586,10 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
               ]),
               const SizedBox(height: 6),
               Text(
-                type == 'duel'
+                type == 'corridor'
+                    ? tr('Le premier des deux dont un pion entre dans le couloir final gagne la mise. Elle est prélevée à ce moment-là.',
+                        'The first of the two to get a pawn into the final corridor wins the stake, taken at that moment.')
+                    : type == 'duel'
                     ? tr('Celui des deux dont l\'équipe gagne la partie empoche le pari. Aucun des deux ne gagne : mises rendues. Mises débitées tout de suite.',
                         'Whoever\'s team wins the game takes the bet. Neither wins: stakes refunded. Stakes charged right away.')
                     : tr('À chaque tour, le plus grand premier lancer gagne la mise. Égalité : rien. Les manches s\'enchaînent jusqu\'à STOP.',
@@ -3594,18 +3642,28 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Future<void> _localBetAlert(int proposer, String type, int amount) async {
     final colors = _betColors();
     final seats = [
-      for (final c in colors) AlertSeat(nameOf(c), players[c].color, top: c == 2 || c == 3),
+      for (final c in colors) AlertSeat(nameOf(c), players[c].color, top: c == 0 || c == 1),
     ];
     final pi = colors.indexOf(proposer);
     if (pi < 0) return;
     final mate = widget.partners != null ? _mateOf(proposer) : -1;
+    if (type == 'corridor' && _inCorridor(proposer)) {
+      _lbToast(tr('Ton pion est déjà au couloir final.', 'Your pawn is already in the final corridor.'));
+      return;
+    }
     final audience = [
       for (int i = 0; i < colors.length; i++)
-        if (i != pi && colors[i] != mate) i,
+        if (i != pi && colors[i] != mate && !(type == 'corridor' && _inCorridor(colors[i]))) i,
     ];
     if (audience.isEmpty) return;
     final prize = Wallet.prize(amount * 2, local: true);
-    final lines = type == 'duel'
+    final lines = type == 'corridor'
+        ? [
+            tr('1er pion au couloir final', 'First pawn in the final corridor'),
+            '${tr('Gain', 'Win')} : ${Wallet.format(prize - amount)} (${tr('commission', 'fee')} ${Wallet.format(amount * 2 - prize)})',
+            tr('Mise prélevée au moment du résultat', 'Stake taken when decided'),
+          ]
+        : type == 'duel'
         ? [
             tr('Duel · victoire finale', 'Duel · final victory'),
             '${tr('Gain', 'Win')} : ${Wallet.format(prize)} (${tr('commission', 'fee')} ${Wallet.format(amount * 2 - prize)})',
@@ -3621,14 +3679,17 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       seats: seats,
       proposer: pi,
       audience: audience,
-      title: type == 'duel' ? tr('Duel', 'Duel') : 'Tape Répond',
+      title: type == 'corridor' ? tr('1er au couloir', 'First to corridor') : (type == 'duel' ? tr('Duel', 'Duel') : 'Tape Répond'),
       lines: lines,
       amount: amount,
     );
     if (acc == null || !mounted) return;
     final opp = colors[acc];
     try {
-      if (type == 'duel') {
+      if (type == 'corridor') {
+        _cBets.add([proposer, opp, amount]);
+        _lbToast('🏁 ${nameOf(proposer)} ⚔ ${nameOf(opp)} · ${Wallet.format(amount)} · ${tr('1er au couloir final', 'first to the final corridor')}');
+      } else if (type == 'duel') {
         await Wallet.localBet(
           id: widget.localGameId!,
           type: 'duel',
@@ -3711,34 +3772,46 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     }
   }
 
-  /// Un bouton STOP devant chacun des deux joueurs du Tape Répond.
+  /// Un bouton STOP devant chacun des deux joueurs, dans la zone libre entre les dés
+  /// (en haut : retourné pour le joueur d'en face). Rouge et vert sont en haut, jaune et bleu en bas.
   List<Widget> _tapStopButtons() {
-    Widget btn(int c) {
-      final top = c == 2 || c == 3;
-      final left = c == 1 || c == 2;
-      final chip = Material(
-        color: const Color(0xFFC62828),
-        shape: const StadiumBorder(side: BorderSide(color: Colors.white, width: 1.5)),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: () => _tapStop('${tr('arrêté par', 'stopped by')} ${nameOf(c)}'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: Text('✋ STOP · ${nameOf(c)}',
-                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900)),
+    Widget chip(int c) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Material(
+            color: const Color(0xFFC62828),
+            shape: const StadiumBorder(side: BorderSide(color: Colors.white, width: 1.5)),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: () => _tapStop('${tr('arrêté par', 'stopped by')} ${nameOf(c)}'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                child: Text('✋ STOP · ${nameOf(c)}',
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+              ),
+            ),
+          ),
+        );
+    final both = [_tapA!, _tapB!];
+    final top = [for (final c in both) if (c == 0 || c == 1) c];
+    final bottom = [for (final c in both) if (!(c == 0 || c == 1)) c];
+    return [
+      if (top.isNotEmpty)
+        Positioned(
+          top: 190,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: RotatedBox(quarterTurns: 2, child: Column(mainAxisSize: MainAxisSize.min, children: [for (final c in top) chip(c)])),
           ),
         ),
-      );
-      return Positioned(
-        top: top ? 120 : null,
-        bottom: top ? null : 150,
-        left: left ? 8 : null,
-        right: left ? null : 8,
-        child: top ? RotatedBox(quarterTurns: 2, child: chip) : chip,
-      );
-    }
-
-    return [btn(_tapA!), btn(_tapB!)];
+      if (bottom.isNotEmpty)
+        Positioned(
+          bottom: 150,
+          left: 0,
+          right: 0,
+          child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [for (final c in bottom) chip(c)])),
+        ),
+    ];
   }
 
   /// Captures payantes : le serveur prend [capturePay] sur le solde de chaque
@@ -5302,6 +5375,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     }
 
     final newPosition = player.pawns[pawnIndex];
+    if (widget.localGameId != null && newPosition >= 51) _corridorHit(playerIndex);
     bool captured = false;
     final victims = <int>[]; // couleur de chaque pion capturé
 
