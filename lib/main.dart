@@ -1063,40 +1063,199 @@ class _HomeShellState extends State<_HomeShell> {
     );
   }
 
+  /// En-tête façon Ludo Gold : avatar + pseudo, solde en pastille, cloche.
   Widget _topBar() {
     final loggedIn = firebaseReady && FirebaseAuth.instance.currentUser != null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-      child: Row(
-        children: [
-          // Appui long sur le logo : tableau de bord administrateur
-          // (le serveur refuse tout compte qui n'est pas administrateur).
-          GestureDetector(
-            onLongPress: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const AdminGate()),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+      child: StreamBuilder<User?>(
+        stream: firebaseReady ? FirebaseAuth.instance.authStateChanges() : const Stream<User?>.empty(),
+        builder: (context, snap) {
+          final user = snap.data ?? (firebaseReady ? FirebaseAuth.instance.currentUser : null);
+          final name = (user?.displayName ?? '').trim();
+          final shown = name.isNotEmpty ? name : (user?.email ?? tr('Joueur', 'Player'));
+          return Row(children: [
+            GestureDetector(
+              onTap: () => _h._requireLogin(context, (_) => const MyDetailsScreen()),
+              child: Container(
+                width: 50,
+                height: 50,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _kGold,
+                  border: Border.all(color: Colors.white, width: 3),
+                  boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3))],
+                ),
+                child: Text(
+                  user == null ? '?' : shown.substring(0, 1).toUpperCase(),
+                  style: const TextStyle(color: Color(0xFF1A1200), fontSize: 22, fontWeight: FontWeight.w900),
+                ),
+              ),
             ),
-            child: _logo(),
-          ),
-          const Spacer(),
-          Container(
-            decoration: BoxDecoration(color: _kBlue, borderRadius: BorderRadius.circular(20)),
-            child: const LanguageSwitcher(),
-          ),
-          const SizedBox(width: 8),
-          Material(
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: _kLine),
+            const SizedBox(width: 10),
+            Expanded(
+              child: user == null
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: _pillButton(tr('Connexion', 'Sign in'), _kGold, const Color(0xFF1A1200),
+                          () => _h._requireLogin(context, (_) => const DepositScreen())),
+                    )
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(shown,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              shadows: [Shadow(color: Colors.black38, blurRadius: 4, offset: Offset(0, 1))])),
+                      GestureDetector(
+                        onTap: () => Navigator.of(context)
+                            .push(MaterialPageRoute<void>(builder: (_) => const DepositScreen())),
+                        child: Container(
+                          margin: const EdgeInsets.only(top: 3),
+                          padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.92),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const Text('👑', style: TextStyle(fontSize: 15)),
+                            const SizedBox(width: 5),
+                            StreamBuilder<int>(
+                              stream: Wallet.watch(user.uid),
+                              builder: (context, s) => Text(Wallet.format(s.data ?? 0),
+                                  style: const TextStyle(
+                                      color: _kInk, fontSize: 14, fontWeight: FontWeight.w900)),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 20,
+                              height: 20,
+                              decoration: const BoxDecoration(shape: BoxShape.circle, color: _kBlue),
+                              child: const Icon(Icons.add, color: Colors.white, size: 15),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ]),
             ),
-            child: IconButton(
-              tooltip: 'Notifications',
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              onPressed: loggedIn ? () => pushMenuAction(context) : () => _h._requireLogin(context, (_) => const TxHistoryScreen()),
-              icon: const Icon(Icons.notifications_none_rounded, color: _kInk),
+            Container(
+              decoration: BoxDecoration(color: Colors.white.withOpacity(0.92), borderRadius: BorderRadius.circular(20)),
+              child: const LanguageSwitcher(),
             ),
+            const SizedBox(width: 8),
+            Material(
+              color: Colors.white.withOpacity(0.92),
+              shape: const CircleBorder(),
+              elevation: 3,
+              child: IconButton(
+                tooltip: 'Notifications',
+                constraints: const BoxConstraints(minWidth: 46, minHeight: 46),
+                onPressed: loggedIn
+                    ? () => pushMenuAction(context)
+                    : () => _h._requireLogin(context, (_) => const TxHistoryScreen()),
+                icon: const Icon(Icons.notifications_none_rounded, color: _kBlue),
+              ),
+            ),
+          ]);
+        },
+      ),
+    );
+  }
+
+  Widget _pillButton(String t, Color bg, Color fg, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2))],
           ),
-        ],
+          child: Text(t, style: TextStyle(color: fg, fontWeight: FontWeight.w900)),
+        ),
+      );
+
+  /// Logo « KATIKA » doré avec contour, façon Ludo Gold.
+  Widget _heroLogo() {
+    const style = TextStyle(fontSize: 54, fontWeight: FontWeight.w900, letterSpacing: 2, height: 1.0);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      child: Column(children: [
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          for (final c in const [Color(0xFFE53935), Color(0xFF22B14C), Color(0xFFFFC21A), Color(0xFF1F5BFF)])
+            Container(
+              width: 16,
+              height: 16,
+              margin: const EdgeInsets.symmetric(horizontal: 3),
+              decoration: BoxDecoration(
+                color: c,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+            ),
+        ]),
+        const SizedBox(height: 4),
+        Stack(alignment: Alignment.center, children: [
+          Text('KATIKA',
+              style: style.copyWith(
+                  foreground: Paint()
+                    ..style = PaintingStyle.stroke
+                    ..strokeWidth = 9
+                    ..strokeJoin = StrokeJoin.round
+                    ..color = const Color(0xFF8A3B00))),
+          Text('KATIKA',
+              style: style.copyWith(
+                  foreground: Paint()
+                    ..shader = const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFFFFF3B0), Color(0xFFFFC21A), Color(0xFFFF8F00)],
+                    ).createShader(const Rect.fromLTWH(0, 0, 260, 56)))),
+        ]),
+        Text(tr('À CHACUN SON JEU !', 'A GAME FOR EVERYONE!'),
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 2.5,
+                shadows: [Shadow(color: Colors.black45, blurRadius: 4, offset: Offset(0, 1))])),
+      ]),
+    );
+  }
+
+  /// Petites tuiles du haut (Classement, Boutique, Parrainage).
+  Widget _miniTile(String emoji, String title, String sub, VoidCallback onTap) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 5),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFFFFFFF), Color(0xFFD9E8FF)],
+            ),
+            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(emoji, style: const TextStyle(fontSize: 34)),
+            const SizedBox(height: 2),
+            Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: _kInk, fontSize: 12, fontWeight: FontWeight.w900)),
+            Text(sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: _kMuted, fontSize: 11)),
+          ]),
+        ),
       ),
     );
   }
@@ -1246,7 +1405,7 @@ class _HomeShellState extends State<_HomeShell> {
               tr('Jouez avec modération · Réservé aux personnes majeures (18 ans et +)',
                   'Play responsibly · Adults only (18+)'),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: _kMuted, fontSize: 11),
+              style: const TextStyle(color: Colors.white70, fontSize: 11),
             ),
           ],
         ),
@@ -1259,12 +1418,24 @@ class _HomeShellState extends State<_HomeShell> {
         const UpdateChecker(),
         const WhatsAppInvite(),
         _topBar(),
-        _balanceCard(),
+        _heroLogo(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(11, 8, 11, 0),
+          child: Row(children: [
+            _miniTile('🏆', tr('CLASSEMENT', 'RANKING'), tr('Tournois', 'Tournaments'),
+                () => _h._requireLogin(context, (_) => const TournamentsScreen())),
+            _miniTile('🛍️', tr('BOUTIQUE', 'SHOP'), tr('Vies et dés', 'Lives & dice'),
+                () => _h._requireLogin(context, (_) => const ShopScreen())),
+            _miniTile('🎁', tr('PARRAINAGE', 'REFERRAL'), tr('Bonus', 'Bonus'),
+                () => _h._requireLogin(context, (_) => const PromoScreen())),
+          ]),
+        ),
         if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 0), child: ResumeBanner()),
-        Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: _h._tournamentBanner(context)),
-        _sectionTitle(tr('Nos jeux', 'Our games')),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: _h._tournamentBanner(context)),
+        const SizedBox(height: 14),
         _games(),
         _footer(),
+        const SizedBox(height: 90),
       ],
     );
   }
@@ -1332,43 +1503,67 @@ class _HomeShellState extends State<_HomeShell> {
     );
   }
 
+  /// Barre du bas façon Ludo Gold : boutons ronds colorés, Boutique au centre.
   Widget _nav() {
-    Widget item(int i, IconData icon, String label) {
-      final on = (i == 0 || i == 1 || i == 3) && _tab == i;
-      final c = on ? _kBlue : _kMuted;
+    Widget btn(String label, IconData icon, List<Color> colors, VoidCallback onTap, {double size = 54}) {
       return Expanded(
-        child: InkWell(
-          onTap: () => _select(i),
-          child: SizedBox(
-            height: 58,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: c, size: 24),
-                const SizedBox(height: 2),
-                Text(label, style: TextStyle(color: c, fontSize: 11, fontWeight: on ? FontWeight.w800 : FontWeight.w600)),
-              ],
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 4))],
+              ),
+              child: Icon(icon, color: Colors.white, size: size * 0.5),
             ),
-          ),
+            const SizedBox(height: 3),
+            Text(label,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                    shadows: [Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1))])),
+          ]),
         ),
       );
     }
 
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: _kLine)),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.transparent, const Color(0xFF0B2FA6).withOpacity(0.85)],
+        ),
       ),
       child: SafeArea(
         top: false,
-        child: Row(
-          children: [
-            item(0, Icons.home_rounded, tr('Accueil', 'Home')),
-            item(1, Icons.grid_view_rounded, tr('Jeux', 'Games')),
-            item(2, Icons.emoji_events_outlined, tr('Tournois', 'Tournaments')),
-            item(3, Icons.account_balance_wallet_outlined, 'Wallet'),
-            item(4, Icons.person_outline_rounded, tr('Profil', 'Profile')),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 14, 6, 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            btn(tr('Profil', 'Profile'), Icons.person_rounded, const [Color(0xFF4F8BFF), Color(0xFF1F3FBF)],
+                () => _h._requireLogin(context, (_) => const MyDetailsScreen())),
+            btn(tr('Dépôt', 'Deposit'), Icons.account_balance_wallet_rounded,
+                const [Color(0xFFFFB74D), Color(0xFFEF6C00)],
+                () => _h._requireLogin(context, (_) => const DepositScreen())),
+            btn(tr('Boutique', 'Shop'), Icons.shopping_cart_rounded,
+                const [Color(0xFF5E9BFF), Color(0xFF1B3FBF)],
+                () => _h._requireLogin(context, (_) => const ShopScreen()),
+                size: 72),
+            btn(tr('Tournois', 'Tournaments'), Icons.emoji_events_rounded,
+                const [Color(0xFF4DD0E1), Color(0xFF00838F)],
+                () => _h._requireLogin(context, (_) => const TournamentsScreen())),
+            btn(tr('Menu', 'Menu'), Icons.menu_rounded, const [Color(0xFFEF5350), Color(0xFFB71C1C)],
+                () {
+              if (firebaseReady) _h._openMenu(context);
+            }),
+          ]),
         ),
       ),
     );
@@ -1378,8 +1573,9 @@ class _HomeShellState extends State<_HomeShell> {
   Widget build(BuildContext context) {
     final body = _tab == 1 ? _gamesTab() : (_tab == 3 ? _walletTab() : _homeTab());
     return Scaffold(
-      backgroundColor: _kBg,
-      body: SafeArea(bottom: false, child: body),
+      extendBody: true,
+      backgroundColor: const Color(0xFF1F5BFF),
+      body: KatikaBackdrop(vivid: true, child: SafeArea(bottom: false, child: body)),
       bottomNavigationBar: _nav(),
     );
   }
@@ -1514,32 +1710,23 @@ class _GameTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final disabled = onTap == null;
+    final top = Color.lerp(Colors.white, color, disabled ? 0.08 : 0.16)!;
+    final bottom = Color.lerp(Colors.white, color, disabled ? 0.18 : 0.42)!;
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: disabled
-                ? [Colors.white.withOpacity(0.16), Colors.white.withOpacity(0.06)]
-                : [shade(color, 0.1), shade(color, -0.14)],
-          ),
-          border: Border.all(
-            color: disabled ? Colors.white24 : Colors.white54,
-            width: 2,
-          ),
-          boxShadow: disabled
-              ? null
-              : [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.35),
-                    blurRadius: 10,
-                    offset: const Offset(0, 5),
-                  ),
-                ],
+          borderRadius: BorderRadius.circular(26),
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [top, bottom]),
+          border: Border.all(color: Colors.white.withOpacity(0.9), width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(disabled ? 0.12 : 0.28),
+              blurRadius: 12,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Stack(
           children: [
@@ -1551,13 +1738,13 @@ class _GameTile extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFC21A),
+                    color: const Color(0xFFE5262B),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     badge!,
                     style: const TextStyle(
-                      color: Color(0xFF1A1200),
+                      color: Colors.white,
                       fontSize: 9,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 0.5,
@@ -1569,25 +1756,30 @@ class _GameTile extends StatelessWidget {
               children: [
                 Expanded(
                   child: Center(
-                    child: leading ?? Container(
-                      width: 78,
-                      height: 78,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withOpacity(disabled ? 0.08 : 0.2),
-                      ),
-                      child: image == null
-                          ? Icon(icon, color: Colors.white, size: 38)
-                          : Padding(
-                              padding: const EdgeInsets.all(9),
-                              child: Image.asset(
-                                image!,
-                                fit: BoxFit.contain,
-                                errorBuilder: (context, error, stack) =>
-                                    Icon(icon, color: Colors.white, size: 38),
-                              ),
-                            ),
-                    ),
+                    child: leading ??
+                        Container(
+                          width: 84,
+                          height: 84,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(colors: [
+                              Colors.white.withOpacity(0.95),
+                              Color.lerp(Colors.white, color, 0.35)!,
+                            ]),
+                            boxShadow: [BoxShadow(color: color.withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 5))],
+                          ),
+                          child: image == null
+                              ? Icon(icon, color: shade(color, -0.1), size: 42)
+                              : Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: Image.asset(
+                                    image!,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (context, error, stack) =>
+                                        Icon(icon, color: shade(color, -0.1), size: 42),
+                                  ),
+                                ),
+                        ),
                   ),
                 ),
                 Text(
@@ -1595,20 +1787,27 @@ class _GameTile extends StatelessWidget {
                   textAlign: TextAlign.center,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: const TextStyle(color: _kInk, fontSize: 18, fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
-                ),
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      subtitle,
+                      textAlign: TextAlign.left,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xFF3F5E8C), fontSize: 11, height: 1.15),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: shade(color, -0.05)),
+                    child: const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 18),
+                  ),
+                ]),
               ],
             ),
           ],
