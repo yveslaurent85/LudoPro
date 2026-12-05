@@ -1089,7 +1089,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                   variant == 'africain'
                       ? tr('Ludo Africain : tous les pions à la base = 2 lancers pour sortir. Un double 1 gagne la partie directement, puis rejeu en position 54. Voir le règlement.',
                           'African Ludo: with all pawns in base you get 2 throws to get out. Two 1s in a row win the game outright, then a replay from position 54. See the rules.')
-                      : tr('Ludo King : le règlement classique de Katika.', 'Ludo King: the classic Katika rules.'),
+                      : tr('Ludo King : le règlement classique de Ludo Prestige.', 'Ludo King: the classic Ludo Prestige rules.'),
                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ),

@@ -4187,9 +4187,12 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     _pushState();
   }
 
-  /// Face aléatoire : chaque chiffre de 1 à 6 a la même chance de sortir
-  /// (le 6 n'est plus favorisé).
-  int _randomFace() => random.nextInt(6) + 1; // dé 100 % équitable : ni bonus, ni ralentissement
+  // Dé équitable, sauf quand tous les pions sont à la base : le 6 sort 2 fois sur 5.
+  int _randomFace() {
+    final pw = players[currentPlayer].pawns;
+    if (pw.isNotEmpty && pw.every((p) => p == -1) && random.nextDouble() < 0.4) return 6;
+    return random.nextInt(6) + 1;
+  }
 
   /// Un des pions du joueur courant capturerait-il avec la face [f] ?
   bool _faceCaptures(int f) {
@@ -6072,53 +6075,6 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             ),
             const SizedBox(width: 4),
           ],
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              color: Colors.black26,
-              border: Border.all(color: const Color(0xFFFFC21A), width: 1.5),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.emoji_events,
-                  color: Color(0xFFFFC21A),
-                  size: 22,
-                ),
-                const SizedBox(width: 4),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isSpectator
-                          ? 'Mode : Spectateur'
-                          : isOnline
-                          ? 'Mode : En ligne'
-                          : (widget.partners != null
-                              ? 'Mode : Équipes 2v2'
-                              : 'Mode : Présentiel'),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      tr('$numPlayers Joueurs', '$numPlayers Players'),
-                      style: const TextStyle(
-                        color: Color(0xFFFFC21A),
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -6165,8 +6121,8 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     );
   }
 
-  Widget playerBadge(int index, {required bool avatarOnRight}) {
-    if (!activeIdx.contains(index)) return const SizedBox(height: 52);
+  Widget playerBadge(int index, {required bool avatarOnRight, bool card = false}) {
+    if (!activeIdx.contains(index)) return SizedBox(height: card ? 80 : 52);
 
     final player = players[index];
     final active = index == currentPlayer && !gameOver;
@@ -6389,6 +6345,57 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       builder: (context, _) {
         final timer = buildTimer();
         final bot = buildBotCount();
+        if (card) {
+          // Une seule case : le dé + les informations du joueur.
+          final dice = diceSlot(index);
+          final details = Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: avatarOnRight ? Alignment.centerRight : Alignment.centerLeft,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: avatarOnRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                children: [
+                  info,
+                  if (timer != null || bot != null || emojiBtn != null) ...[
+                    const SizedBox(height: 4),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (timer != null) timer,
+                      if (bot != null) ...[const SizedBox(width: 4), bot],
+                      if (emojiBtn != null) ...[const SizedBox(width: 4), emojiBtn],
+                    ]),
+                  ],
+                ],
+              ),
+            ),
+          );
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: player.color.withOpacity(active ? 0.6 : 0.3),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: active ? Colors.white : player.color.withOpacity(0.8),
+                width: active ? 2.5 : 1.5,
+              ),
+              boxShadow: active
+                  ? [
+                      BoxShadow(
+                        color: player.color.withOpacity(0.9),
+                        blurRadius: 8 + _pulse.value * 14,
+                        spreadRadius: 1 + _pulse.value * 3,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: avatarOnRight
+                  ? [details, const SizedBox(width: 8), dice]
+                  : [dice, const SizedBox(width: 8), details],
+            ),
+          );
+        }
         return Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
         decoration: BoxDecoration(
@@ -7014,6 +7021,30 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     );
   }
 
+  /// Deux joueurs côte à côte : chacun dans une seule case (dé + informations).
+  Widget cardsRow(int left, int right) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: playerBadge(left, avatarOnRight: false, card: true),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: playerBadge(right, avatarOnRight: true, card: true),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget badgesRow(int left, int right) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -7093,23 +7124,10 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           buildHeader(),
-                          buildRanking(),
                           // Jackpot en direct pendant la partie
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              badgesRow(_playerAt(0), _playerAt(1)),
-                              diceRow(_playerAt(0), _playerAt(1)),
-                            ],
-                          ),
+                          cardsRow(_playerAt(0), _playerAt(1)),
                           buildBoard(boardSize),
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              diceRow(_playerAt(3), _playerAt(2)),
-                              badgesRow(_playerAt(3), _playerAt(2)),
-                            ],
-                          ),
+                          cardsRow(_playerAt(3), _playerAt(2)),
                           buildStatusBar(),
                         ],
                           ),

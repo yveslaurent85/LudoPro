@@ -34,7 +34,7 @@ void showRulesDialog(BuildContext context, String title, String text) {
 const String kLudoRules =
     'But : amener tous tes pions jusqu\'à l\'arrivée (56 cases à parcourir) '
     'avant les autres.\n\n'
-    'Départ : il faut un 6 pour sortir un pion de la base (sauf avec les '
+    'Départ : il faut un 6 pour sortir un pion de la base. Quand tous tes pions sont à la base, le 6 sort plus souvent (2 chances sur 5) (sauf avec les '
     'options « Position 54 » ou « Départ sur la case de départ », où les '
     'pions sont déjà sur le plateau).\n\n'
     'Déplacement : on avance son pion du nombre indiqué par le dé. À '
@@ -48,7 +48,7 @@ const String kLudoRules =
     'Équipes : en mode 2 contre 2, les binômes ne se capturent pas et '
     'l\'équipe gagne quand les deux joueurs ont fini.\n\n'
     'Mises : la cagnotte (mises de tous les joueurs) est versée au gagnant, '
-    'moins la commission de Katika.\n\n'
+    'moins la commission de Ludo Prestige.\n\n'
     'Vies (parties en ligne) : chaque joueur commence chaque partie avec 5 '
     'vies. Si tu ne joues pas pendant 20 secondes quand c\'est ton tour, le '
     'jeu joue à ta place et tu perds 1 vie (une seule vie par tour manqué). '
@@ -75,7 +75,7 @@ const String kLudoAfricainExtra =
     'et te donne un nouveau lancer, comme d\'habitude.\n\n'
     '3. Double 1 : si, avec tous tes pions à la base, tu fais 1 au 1er lancer '
     'puis 1 au 2e lancer, tu gagnes la partie directement. La partie s\'arrête '
-    'tout de suite et tu reçois la cagnotte (moins la commission de Katika), '
+    'tout de suite et tu reçois la cagnotte (moins la commission de Ludo Prestige), '
     'comme un vainqueur normal.\n\n'
     '4. Rejeu en position 54 : après une victoire par double 1, une nouvelle '
     'partie démarre automatiquement avec les mêmes joueurs, en position 54 '
@@ -105,7 +105,7 @@ const String kDeuxDesRules =
     'Temps : si un joueur ne lance pas dans les 30 secondes, le jeu lance '
     'pour lui.\n\n'
     'Mises : la cagnotte (mises de tous les joueurs) est versée au gagnant, '
-    'moins la commission de Katika. Un jackpot peut aussi tomber.\n\n'
+    'moins la commission de Ludo Prestige. Un jackpot peut aussi tomber.\n\n'
     'Paris entre joueurs (parties avec mise) : Duel (le plus gros score '
     'gagne) et Défi 7 (plus ou moins de 7). Il faut parier avant d\'avoir '
     'lancé ses dés ; à égalité ou 7 pile, les mises sont rendues.';
@@ -121,7 +121,7 @@ String _rTiah() => tr(
           'viennent à lui tant que le total reste à 21 ou moins. On ne saute jamais une carte.\n'
           '• Le meilleur total (21 maximum) gagne. Deux as en main = TOUCX (22) : il bat tout.\n'
           '• Égalité : le gain est partagé. Chaque joueur a 10 secondes pour agir.\n'
-          '• Mise : le gagnant prend la cagnotte moins la commission de Katika. '
+          '• Mise : le gagnant prend la cagnotte moins la commission de Ludo Prestige. '
           'Des paris entre joueurs (duel) sont possibles pendant la manche.\n• Pari CHAT : avant le départ, chaque joueur choisit un CHAT (1ER CHAT = 1re carte du milieu, 2ÈME CHAT = la suivante, etc.) avec la même mise. La carte de plus grande valeur gagne la cagnotte (commission 5 %). Égalité : la cagnotte est partagée. Un CHAT qui n\'existe pas est remboursé.',
       'TIAH (2-6 players): reach 21 without going over.\n'
           '• Everyone gets 2 cards. 10 cards are laid face up in the middle.\n'
@@ -129,7 +129,7 @@ String _rTiah() => tr(
           'while his total stays at 21 or less. A card is never skipped.\n'
           '• The best total (21 max) wins. Two aces = TOUCX (22): beats everything.\n'
           '• Tie: the prize is shared. Each player has 10 seconds to act.\n'
-          '• Stakes: the winner takes the pot minus Katika\'s commission. Duel bets are possible during the round.\n• CHAT bet: before the start, each player picks a CHAT (1ST CHAT = first middle card, 2ND CHAT = the next, etc.) with the same stake. The highest card value wins the pot (5% commission). Tie: the pot is shared. A CHAT that does not exist is refunded.',
+          '• Stakes: the winner takes the pot minus Ludo Prestige\'s commission. Duel bets are possible during the round.\n• CHAT bet: before the start, each player picks a CHAT (1ST CHAT = first middle card, 2ND CHAT = the next, etc.) with the same stake. The highest card value wins the pot (5% commission). Tie: the pot is shared. A CHAT that does not exist is refunded.',
     );
 
 String _rBoubayah() => tr(
@@ -138,14 +138,14 @@ String _rBoubayah() => tr(
           '• Seul le total des 2 cartes BOUBAYAH compte. MILLION (deux 3) bat tout ; il sort un peu plus souvent que le hasard pur (environ 6 % par joueur et par manche).\n'
           '• Les joueurs ouvrent leurs cartes à tour de rôle (10 secondes chacun).\n'
           '• Égalité : le gain est partagé.\n'
-          '• Mise : le gagnant prend la cagnotte moins la commission de Katika. '
+          '• Mise : le gagnant prend la cagnotte moins la commission de Ludo Prestige. '
           'Paris possibles : duel et Défi Fétiche 13.',
       'BOUBAYAH (2-6 players): the highest total wins.\n'
           '• Everyone gets 3 plain cards then 2 BOUBAYAH cards, hidden until opened.\n'
           '• Only the total of the 2 BOUBAYAH cards counts. MILLION (two 3s) beats everything; it comes up a bit more often than pure chance (about 6% per player each round).\n'
           '• Players open their cards in turn (10 seconds each).\n'
           '• Tie: the prize is shared.\n'
-          '• Stakes: the winner takes the pot minus Katika\'s commission. Bets: duel and Fetish 13 challenge.',
+          '• Stakes: the winner takes the pot minus Ludo Prestige\'s commission. Bets: duel and Fetish 13 challenge.',
     );
 
 String _rFapFap() => tr(
