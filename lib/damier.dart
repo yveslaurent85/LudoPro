@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 
 import 'accounts.dart';
 import 'balance_dialog.dart';
-import 'deux_buts_screen.dart';
 import 'tournaments_screen.dart';
 import 'game_chat.dart';
 import 'lang.dart';
@@ -1633,15 +1632,6 @@ class DamierPage extends StatelessWidget {
                 }
                 _go(context, (_) => const _DamierHub());
               },
-            ),
-            const SizedBox(height: 14),
-            _card(
-              Icons.bolt,
-              'DEUX BUTS SORT',
-              tr('Salle ouverte à tous : 2 défaites et tu sors',
-                  'Open room for everyone: 2 losses and you are out'),
-              const Color(0xFFE65100),
-              () => _go(context, (_) => const DeuxButsScreen()),
             ),
             const SizedBox(height: 14),
             _card(
