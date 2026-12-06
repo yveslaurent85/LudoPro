@@ -33,7 +33,7 @@ void _paintFace(Canvas c, int v, Color top, Color bottom, {double radius = 0.3})
             .createShader(const Rect.fromLTRB(-1, -1, 1, 1)));
   final dot = Paint()..color = const Color(0xFF111111);
   for (final p in _pips[v < 1 ? 1 : (v > 6 ? 6 : v)]) {
-    c.drawCircle(Offset(p.dx * 0.5, p.dy * 0.5), 0.15, dot);
+    c.drawCircle(Offset(p.dx * 0.5, p.dy * 0.5), 0.2, dot);
   }
 }
 

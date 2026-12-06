@@ -38,7 +38,6 @@ import 'promo_screen.dart';
 import 'share_game.dart';
 import 'shop.dart';
 import 'backdrop.dart';
-import 'board3d.dart';
 import 'dice_ui.dart';
 import 'ludo_bets.dart';
 import 'local_alerts.dart';
@@ -5941,18 +5940,8 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   Widget buildBoard(double size) {
-    // Le plateau est incliné en 3D ; la lueur du cadre prend la couleur du joueur dont c'est le tour.
+    // Le cadre du plateau prend la couleur du joueur dont c'est le tour.
     final turnColor = players[currentPlayer].color;
-    return Transform(
-      alignment: Alignment.center,
-      transform: Matrix4.identity()
-        ..setEntry(3, 2, 0.0011)
-        ..rotateX(-0.38),
-      child: _board3dBody(size, turnColor),
-    );
-  }
-
-  Widget _board3dBody(double size, Color turnColor) {
     return Container(
       key: boardKey,
       width: size,
@@ -5960,20 +5949,17 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFFFC21A), width: 6),
+        border: Border.all(color: turnColor, width: 5),
         boxShadow: [
-          // épaisseur du plateau (tranche dorée)
-          const BoxShadow(color: Color(0xFF8A5A00), offset: Offset(0, 14)),
-          const BoxShadow(color: Color(0xFFB07A00), offset: Offset(0, 8)),
           BoxShadow(
-            color: turnColor.withOpacity(0.7),
-            blurRadius: 22,
-            spreadRadius: 3,
+            color: turnColor.withOpacity(0.65),
+            blurRadius: 18,
+            spreadRadius: 1,
           ),
           BoxShadow(
             color: Colors.black.withOpacity(0.5),
-            blurRadius: 24,
-            offset: const Offset(0, 22),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
@@ -5991,7 +5977,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                     child: RotatedBox(
                       quarterTurns: _rot,
                       child: CustomPaint(
-                      painter: Board3DPainter(
+                      painter: BoardPainter(
                         colors: players.map((p) => p.color).toList(),
                         lights: players.map((p) => p.lightColor).toList(),
                         track: track,
