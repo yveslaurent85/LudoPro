@@ -38,6 +38,7 @@ import 'promo_screen.dart';
 import 'share_game.dart';
 import 'shop.dart';
 import 'backdrop.dart';
+import 'damier.dart';
 import 'dice_ui.dart';
 import 'ludo_bets.dart';
 import 'local_alerts.dart';
@@ -1961,6 +1962,13 @@ class _GamesGrid extends StatelessWidget {
           title: tr('Deux dés', 'Two dice'),
           subtitle: tr('Lance deux dés, défie les autres', 'Roll two dice, challenge others'),
           onTap: () => requireLogin(context, (_) => const DeuxDesPage()),
+        ),
+        _GameTile(
+          color: const Color(0xFF6D4C41),
+          icon: Icons.grid_on_rounded,
+          title: 'Damier',
+          subtitle: tr('Dames 10x10 · présentiel ou en ligne', 'Draughts 10x10 · face to face or online'),
+          onTap: () => requireLogin(context, (_) => const DamierPage()),
         ),
         ];
       case 'cartes':
@@ -4613,7 +4621,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
           ..clear()
           ..addAll(f.map((e) => (e as num).toInt()));
       }
-      ludoVariant = d['variant'] == 'africain' ? 'africain' : 'king';
+      ludoVariant = 'king';
       final lm = d['lives'];
       if (lm is Map) {
         livesMax
@@ -4830,7 +4838,6 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
     try {
       if (o != null) {
         await Wallet.settleOnline(o.gameId);
-      if (ludoVariant == 'africain') _followChain(o.gameId);
       } else {
         final w = winnerColor;
         if (w == null) {
@@ -6093,7 +6100,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
             onPressed: () =>
                 showRulesDialog(
                     context,
-                    ludoVariant == 'africain' ? 'Règles du Ludo Africain' : 'Règles du Ludo King',
+                    'Règles du Ludo Prestige',
                     ludoRulesFor(ludoVariant)),
             icon: const Icon(Icons.help_outline, color: Colors.white),
           ),
