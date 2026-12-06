@@ -5242,6 +5242,12 @@ async function payoutNext(request, env) {
       later(env, notifyAdmin(env, `⚠️ Retrait MTN de ${c.amount} FCFA vers ${c.phone} : pas de confirmation reçue après 5 min. Vérifie le téléphone passerelle puis valide ou refuse dans Admin > Recharges et retraits.`));
     }
   }
+  // Un seul retrait à la fois : tant qu'un retrait vient d'être envoyé (moins de 2 min) et n'est pas confirmé,
+  // le téléphone n'en reçoit pas un autre (le USSD ne peut pas être lancé deux fois en même temps).
+  const busyCut = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  if (claimed.some((c) => c.status === 'pending' && typeof c.claimedAt === 'string' && c.claimedAt > busyCut)) {
+    return asText ? txt('NONE') : json({ ok: true, job: null, busy: true });
+  }
   const queued = (await queryDocs(env, 'manualWithdrawals', eqFilter('auto', 'queued'), 50).catch(() => []))
     .filter((x) => x.status === 'pending')
     .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
