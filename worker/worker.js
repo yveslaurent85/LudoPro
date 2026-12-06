@@ -5630,6 +5630,10 @@ async function sebpayDepositStatus({ uid, data, env }) {
 
 /** Retrait automatique : le solde est débité tout de suite, SebPay envoie l'argent. */
 async function sebpayWithdrawRequest({ uid, data, env }) {
+  // Retraits « International » (SebPay) désactivés. Pour les rouvrir : variable SEBPAY_WITHDRAW = on.
+  if (String(env.SEBPAY_WITHDRAW || '').toLowerCase() !== 'on') {
+    throw new HttpError('failed-precondition', 'Le retrait International est désactivé. Utilise le retrait « Local Cameroun ».');
+  }
   if (!sebpayEnabled(env)) throw new HttpError('failed-precondition', 'Le retrait automatique est indisponible.');
   const amount = intOr(data.amount, -1);
   if (amount < SEBPAY_WITHDRAW_MIN) {
