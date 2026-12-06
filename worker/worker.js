@@ -4944,6 +4944,8 @@ async function manualWithdrawRequest({ uid, data, env }) {
   }
   const tokens = amount * TOKENS_PER_XAF;
   const id = newId();
+  // Retrait MTN automatique : numéro MTN, montant sous le plafond, interrupteur MTN_PAYOUT_AUTO = on.
+  const autoOn = await mtnPayoutAutoAllowed(env, phone, amount);
   const balance = await runTx(env, async (tx) => {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
@@ -4952,12 +4954,17 @@ async function manualWithdrawRequest({ uid, data, env }) {
     tx.write(`users/${uid}`, { incr: { balance: -tokens } });
     tx.write(`manualWithdrawals/${id}`, {
       create: true,
-      set: { uid, name: typeof me.pseudo === 'string' ? me.pseudo : '', amount, tokens, phone, status: 'pending' },
+      set: {
+        uid, name: typeof me.pseudo === 'string' ? me.pseudo : '', amount, tokens, phone, status: 'pending',
+        ...(autoOn ? { operator: 'mtn', auto: 'queued', autoMode: true } : {}),
+      },
       serverTime: ['createdAt'],
     });
     return balanceOf(me) - tokens;
   });
-  const witText = `⬆️ Retrait à payer\n${amount} FCFA vers ${phone}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
+  const witText = autoOn
+    ? `🤖 Retrait MTN automatique en file : ${amount} FCFA vers ${phone}`
+    : `⬆️ Retrait à payer\n${amount} FCFA vers ${phone}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   await ntfyTx(env, uid, 'outbox_tray', witText);
   later(env, notifyAdmin(env, witText, { skipNtfy: true }));
   return { id, balance };
@@ -5167,6 +5174,7 @@ async function smsGateway(request, env) {
     tx.write(`smsInbox/${id}`, { create: true, set: { from, body, status: fromOk ? 'unmatched' : 'ignored' }, serverTime: ['createdAt'] });
   });
   if (!fromOk) return json({ ok: true, ignored: true });
+  if (await smsPayoutConfirm(env, body, id)) return json({ ok: true, payout: true });
   const pend = await queryDocs(env, 'manualDeposits', eqFilter('status', 'pending'), 200);
   let credited = false;
   for (const dep of pend) {
@@ -5176,6 +5184,129 @@ async function smsGateway(request, env) {
     }
   }
   return json({ ok: true, credited });
+}
+
+// ======================================================================
+// Retrait MTN AUTOMATIQUE par le téléphone passerelle (USSD)
+// ======================================================================
+// 1. Le joueur demande un retrait « Local » vers un numéro MTN, montant <= MTN_PAYOUT_MAX (10 000 par défaut).
+//    Le solde est débité, la demande reçoit auto = 'queued'. Au-dessus du plafond : validation admin comme avant.
+// 2. Le téléphone passerelle appelle POST /sms/payout-next toutes les minutes (même secret x-gateway-secret).
+//    Le worker renvoie UNE demande { id, phone, amount } et la passe en 'claimed' (jamais redonnée => pas de double paiement).
+// 3. MacroDroid compose le USSD (le code PIN reste sur le téléphone, jamais dans le worker).
+// 4. Le SMS de confirmation MTN arrive sur /sms/mtn : même montant + même numéro => demande 'paid'.
+//    Sans confirmation au bout de 5 min : alerte admin, la demande reste dans « Recharges et retraits ».
+// Interrupteur : variable MTN_PAYOUT_AUTO = on (sinon tout reste manuel). Plafond du jour : MTN_PAYOUT_DAILY_MAX (100 000).
+
+const MTN_PAYOUT_MAX = 10000;
+const MTN_PAYOUT_DAILY_MAX = 100000;
+
+/** Numéro camerounais (237 + 9 chiffres) réseau MTN : 650-654 et 67x. */
+function isMtnCmNumber(phone) {
+  const n = String(phone || '').replace(/\D/g, '').slice(-9);
+  return /^(65[0-4]|67\d)\d{6}$/.test(n);
+}
+
+async function mtnPayoutAutoAllowed(env, phone, amount) {
+  if (String(env.MTN_PAYOUT_AUTO || '').toLowerCase() !== 'on') return false;
+  if (!isMtnCmNumber(phone)) return false;
+  if (amount > intOr(env.MTN_PAYOUT_MAX, MTN_PAYOUT_MAX)) return false;
+  const cutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const recent = await queryDocs(env, 'manualWithdrawals', eqFilter('autoMode', true), 300).catch(() => []);
+  const used = recent
+    .filter((x) => typeof x.createdAt === 'string' && x.createdAt > cutoff && x.status !== 'rejected')
+    .reduce((a, x) => a + intOr(x.amount, 0), 0);
+  return used + amount <= intOr(env.MTN_PAYOUT_DAILY_MAX, MTN_PAYOUT_DAILY_MAX);
+}
+
+function gatewayAuthOk(request, env) {
+  const secret = typeof env.SMS_GATEWAY_SECRET === 'string' ? env.SMS_GATEWAY_SECRET : '';
+  return request.method === 'POST' && secret.length >= 16 && sameSecret(request.headers.get('x-gateway-secret') || '', secret);
+}
+
+/** Route /sms/payout-next : le téléphone passerelle réclame le prochain retrait à payer. */
+async function payoutNext(request, env) {
+  if (!gatewayAuthOk(request, env)) return json({ error: 'Refusé.' }, 403);
+  const asText = new URL(request.url).searchParams.get('fmt') === 'text';
+  const txt = (t) => new Response(t, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  if (String(env.MTN_PAYOUT_AUTO || '').toLowerCase() !== 'on') return asText ? txt('NONE') : json({ ok: true, job: null, off: true });
+  // Alerte admin (une seule fois) pour les retraits envoyés mais jamais confirmés.
+  const claimed = await queryDocs(env, 'manualWithdrawals', eqFilter('auto', 'claimed'), 50).catch(() => []);
+  const staleCut = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  for (const c of claimed) {
+    if (c.status === 'pending' && !c.alerted && typeof c.claimedAt === 'string' && c.claimedAt < staleCut) {
+      await runTx(env, async (tx) => {
+        const d = await tx.get(`manualWithdrawals/${c.id}`);
+        if (d && d.status === 'pending' && !d.alerted) tx.write(`manualWithdrawals/${c.id}`, { set: { alerted: true } });
+      });
+      later(env, notifyAdmin(env, `⚠️ Retrait MTN de ${c.amount} FCFA vers ${c.phone} : pas de confirmation reçue après 5 min. Vérifie le téléphone passerelle puis valide ou refuse dans Admin > Recharges et retraits.`));
+    }
+  }
+  const queued = (await queryDocs(env, 'manualWithdrawals', eqFilter('auto', 'queued'), 50).catch(() => []))
+    .filter((x) => x.status === 'pending')
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  for (const q of queued) {
+    const job = await runTx(env, async (tx) => {
+      const d = await tx.get(`manualWithdrawals/${q.id}`);
+      if (!d || d.status !== 'pending' || d.auto !== 'queued') return null;
+      tx.write(`manualWithdrawals/${q.id}`, { set: { auto: 'claimed' }, serverTime: ['claimedAt'] });
+      return { id: q.id, phone: String(d.phone || ''), amount: intOr(d.amount, 0) };
+    });
+    if (job) {
+      const p9 = job.phone.replace(/\D/g, '').slice(-9);
+      if (asText) {
+        // Début du USSD sans le code PIN : MacroDroid ajoute « PIN# ». Modifiable via la variable MTN_PAYOUT_USSD.
+        const tpl = typeof env.MTN_PAYOUT_USSD === 'string' && env.MTN_PAYOUT_USSD ? env.MTN_PAYOUT_USSD : '*126*1*1*{phone}*{amount}*1*';
+        return txt(tpl.replace('{phone}', p9).replace('{amount}', String(job.amount)));
+      }
+      return json({ ok: true, job: { id: job.id, amount: job.amount, phone: job.phone, phone9: p9 } });
+    }
+  }
+  return asText ? txt('NONE') : json({ ok: true, job: null });
+}
+
+/** SMS de confirmation d'un envoi MTN : même montant et même numéro qu'un retrait « claimed ». */
+function smsParseSent(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  if (/you have received|vous avez re[çc]u/i.test(t)) return null;
+  if (!/(sent|transferred|transfer|paid|payment|envoy|transf|pay[ée])/i.test(t)) return null;
+  const a = t.match(/([\d][\d\s.,]*?)\s*(?:XAF|FCFA|F\s?CFA)/i);
+  if (!a) return null;
+  const raw = a[1].trim();
+  const dec = raw.match(/^(\d+)[.,]\d{1,2}$/);
+  const amount = dec ? parseInt(dec[1], 10) : parseInt(raw.replace(/[\s.,]/g, ''), 10);
+  const p = t.match(/\((\+?\d{9,13})\)/) || t.match(/\b(237\d{9})\b/);
+  const x = t.match(/financial\s+transaction\s+id\s*[:.]?\s*([A-Z0-9.]{6,30})/i);
+  if (!p || !(amount > 0)) return null;
+  return { amount, phone: p[1].replace(/\D/g, ''), txId: x ? x[1].replace(/\.$/, '') : '' };
+}
+
+async function smsPayoutConfirm(env, body, smsId) {
+  const s = smsParseSent(body);
+  if (!s) return false;
+  const last9 = (v) => String(v || '').replace(/\D/g, '').slice(-9);
+  const claimed = await queryDocs(env, 'manualWithdrawals', eqFilter('auto', 'claimed'), 50).catch(() => []);
+  for (const c of claimed) {
+    if (c.status !== 'pending' || intOr(c.amount, -1) !== s.amount || last9(c.phone) !== last9(s.phone)) continue;
+    const ok = await runTx(env, async (tx) => {
+      const d = await tx.get(`manualWithdrawals/${c.id}`);
+      if (!d || d.status !== 'pending' || d.auto !== 'claimed') return false;
+      tx.write(`manualWithdrawals/${c.id}`, { set: { status: 'paid', auto: 'done', closedBy: 'sms-gateway', closedByRole: 'auto', txId: s.txId }, serverTime: ['closedAt'] });
+      tx.write(`cashierLog/${newId()}`, {
+        create: true,
+        set: { uid: 'sms-gateway', role: 'auto', byName: 'Retrait MTN auto', kind: 'withdrawal', reqId: c.id, playerUid: String(d.uid || ''), playerName: String(d.name || ''), amount: intOr(d.amount, 0), action: 'paid' },
+        serverTime: ['createdAt'],
+      });
+      if (smsId) tx.write(`smsInbox/${smsId}`, { set: { status: 'payout', withdrawalId: c.id } });
+      return true;
+    });
+    if (ok) {
+      await ntfyTx(env, c.uid, 'white_check_mark', `💸 Retrait MTN envoyé : ${fcfaText(c.amount)}`).catch(() => {});
+      try { await pushToUser(env, c.uid, '💸 Retrait envoyé', `${c.amount} FCFA ont été envoyés sur ton compte MTN MoMo.`); } catch (_) {}
+      return true;
+    }
+  }
+  return false;
 }
 
 async function adminManualDecideCore({ uid, data, env }) {
@@ -11094,6 +11225,7 @@ export default {
     if (p0 === 'sebpay/webhook') return sebpayWebhook(request, env);
     if (p0 === 'backup/dump') return backupDump(request, env);
     if (p0 === 'sms/mtn') return smsGateway(request, env);
+    if (p0 === 'sms/payout-next') return payoutNext(request, env);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (request.method !== 'POST') {
