@@ -4912,6 +4912,7 @@ async function manualDepositRequest({ uid, data, env }) {
       serverTime: ['createdAt'],
     });
   });
+  if (operator === 'mtn') later(env, smsTryDeposit(env, id));
   const depText = `⬇️ Recharge à confirmer (${operator === 'mtn' ? 'MTN MoMo' : 'Orange Money'})\n${amount} FCFA · ${phone}\nTransaction : ${txRef}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   // ntfy attendu (même chemin que l'alerte « recharge validée », qui fonctionne) ; autres canaux en arrière-plan.
   await ntfyTx(env, uid, 'inbox_tray', depText);
@@ -5043,6 +5044,138 @@ async function adminResetBalances({ uid, data, env }) {
     }
   }
   return { reset: count };
+}
+
+
+// ======================================================================
+// Recharge MTN AUTOMATIQUE par SMS (téléphone Android « passerelle »)
+// ======================================================================
+// Un téléphone Android avec la SIM du compte marchand MTN MoMo transfère chaque SMS reçu vers
+//   POST /sms/mtn   (en-tête x-gateway-secret = secret SMS_GATEWAY_SECRET du worker)
+//   corps JSON : { from, body, ts }   (noms alternatifs acceptés : sender/number, content/msg/message/text)
+// Le joueur paie le code marchand, puis saisit l'identifiant de transaction dans l'appli (recharge manuelle).
+// Quand le SMS contient cet identifiant ET le même montant, la recharge est créditée toute seule.
+// Au-dessus de SMS_AUTO_MAX (50 000 FCFA par défaut) la recharge reste à valider à la main.
+// smsInbox/{hash} : { from, body, status: matched | unmatched | ignored, depositId? }
+
+const SMS_AUTO_MAX = 50000;
+const SMS_SENDER_RE = /mobilemoney|momo|mtn/i;
+
+function smsNorm(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** Lit un SMS MTN MoMo : montant reçu, « Financial Transaction Id » et numéro de l'expéditeur.
+ *  Exemple : « You have received 100 XAF from NOM (237683905821) on your mobile money account at …
+ *  Your new balance: 129 XAF. Fee was 1 XAF. Financial Transaction Id: 20084194607. External Transaction Id: -. » */
+function smsParse(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const a = t.match(/(?:you have received|vous avez re[çc]u)\s+([\d][\d\s.,]*)\s*(?:XAF|FCFA|F\s?CFA)/i);
+  let amount = -1;
+  if (a) {
+    const raw = a[1].trim();
+    const dec = raw.match(/^(\d+)[.,]\d{1,2}$/); // « 100.00 »
+    amount = dec ? parseInt(dec[1], 10) : parseInt(raw.replace(/[\s.,]/g, ''), 10);
+  }
+  const x = t.match(/financial\s+transaction\s+id\s*[:.]?\s*([A-Z0-9.]{6,30})/i);
+  const p = t.match(/\((\+?\d{9,13})\)/);
+  return { amount, txId: x ? x[1] : '', phone: p ? p[1].replace(/\D/g, '') : '' };
+}
+
+/** Le SMS correspond à la demande : même identifiant de transaction, même montant reçu,
+ *  et même numéro payeur que celui déclaré. */
+function smsMatches(smsText, dep) {
+  const ref = normTxRef(dep.txRef);
+  if (!ref) return false;
+  const p = smsParse(smsText);
+  if (!p.txId || smsNorm(p.txId) !== smsNorm(ref)) return false;
+  if (p.amount !== intOr(dep.amount, -1)) return false;
+  const last9 = (s) => String(s || '').replace(/\D/g, '').slice(-9);
+  if (p.phone && last9(p.phone) !== last9(dep.phone)) return false;
+  return true;
+}
+
+/** Crédite une recharge MTN en attente à partir d'un SMS. Renvoie true si créditée. */
+async function smsCreditDeposit(env, depId, smsId) {
+  const cap = intOr(env.SMS_AUTO_MAX, SMS_AUTO_MAX);
+  const pre = await readDoc(env, `manualDeposits/${depId}`);
+  if (!pre || pre.status !== 'pending' || pre.operator !== 'mtn') return false;
+  if (intOr(pre.amount, 0) > cap) {
+    await notifyAdmin(env, `📩 SMS MTN reçu pour ${pre.amount} FCFA (${pre.name || ''}) : au-dessus du plafond automatique, à valider à la main.`).catch(() => {});
+    return false;
+  }
+  const firstFlag = pre.uid ? await isFirstDeposit(env, pre.uid) : false;
+  const ok = await runTx(env, async (tx) => {
+    const d = await tx.get(`manualDeposits/${depId}`);
+    if (!d || d.status !== 'pending') return false;
+    const tokens = intOr(d.amount, 0) * TOKENS_PER_XAF;
+    await markFirstDeposit(tx, d.uid, intOr(d.amount, 0), firstFlag);
+    tx.write(`users/${d.uid}`, { incr: { balance: tokens } });
+    tx.write(`manualDeposits/${depId}`, { set: { status: 'credited', closedBy: 'sms-gateway', closedByRole: 'auto' }, serverTime: ['closedAt'] });
+    tx.write(`cashierLog/${newId()}`, {
+      create: true,
+      set: { uid: 'sms-gateway', role: 'auto', byName: 'SMS MTN', kind: 'deposit', reqId: depId, playerUid: String(d.uid || ''), playerName: String(d.name || ''), amount: intOr(d.amount, 0), action: 'credited' },
+      serverTime: ['createdAt'],
+    });
+    if (smsId) tx.write(`smsInbox/${smsId}`, { set: { status: 'matched', depositId: depId } });
+    return true;
+  });
+  if (ok) {
+    await ntfyTx(env, pre.uid, 'white_check_mark', `💰 Recharge MTN créditée automatiquement : +${fcfaText(pre.amount)}`).catch(() => {});
+    try { await pushToUser(env, pre.uid, '💰 Recharge créditée', `+${pre.amount} FCFA ont été ajoutés à ton solde.`); } catch (_) {}
+  }
+  return ok;
+}
+
+/** Une recharge vient d'être déclarée : le SMS est-il déjà arrivé ? */
+async function smsTryDeposit(env, depId) {
+  const dep = await readDoc(env, `manualDeposits/${depId}`);
+  if (!dep || dep.status !== 'pending' || dep.operator !== 'mtn') return false;
+  const inbox = await queryDocs(env, 'smsInbox', eqFilter('status', 'unmatched'), 100).catch(() => []);
+  for (const s of inbox) {
+    if (smsMatches(s.body, dep)) return smsCreditDeposit(env, depId, s.id);
+  }
+  return false;
+}
+
+/** Route /sms/mtn : appelée par le téléphone passerelle. */
+async function smsGateway(request, env) {
+  const secret = typeof env.SMS_GATEWAY_SECRET === 'string' ? env.SMS_GATEWAY_SECRET : '';
+  if (request.method !== 'POST' || secret.length < 16 || !sameSecret(request.headers.get('x-gateway-secret') || '', secret)) {
+    return json({ error: 'Refusé.' }, 403);
+  }
+  let b = {};
+  const ct = request.headers.get('content-type') || '';
+  try {
+    if (ct.includes('application/json')) b = (await request.json()) || {};
+    else {
+      const t = await request.text();
+      try { b = JSON.parse(t); } catch (_) { b = Object.fromEntries(new URLSearchParams(t)); }
+    }
+  } catch (_) {}
+  const pick = (...k) => { for (const x of k) if (typeof b[x] === 'string' && b[x]) return b[x]; return ''; };
+  const from = pick('from', 'sender', 'number', 'address').slice(0, 40);
+  const body = pick('body', 'content', 'msg', 'message', 'text').slice(0, 1000);
+  if (!body) return json({ error: 'SMS vide.' }, 400);
+  // Seuls les SMS de MTN MoMo sont pris en compte.
+  const allow = env.SMS_SENDER_REGEX ? new RegExp(String(env.SMS_SENDER_REGEX), 'i') : SMS_SENDER_RE;
+  const fromOk = allow.test(from) || (!from && allow.test(body));
+  const id = (await sha256Hex(`${from}|${body}`)).slice(0, 40);
+  const seen = await readDoc(env, `smsInbox/${id}`);
+  if (seen) return json({ ok: true, dup: true, status: seen.status });
+  await runTx(env, async (tx) => {
+    tx.write(`smsInbox/${id}`, { create: true, set: { from, body, status: fromOk ? 'unmatched' : 'ignored' }, serverTime: ['createdAt'] });
+  });
+  if (!fromOk) return json({ ok: true, ignored: true });
+  const pend = await queryDocs(env, 'manualDeposits', eqFilter('status', 'pending'), 200);
+  let credited = false;
+  for (const dep of pend) {
+    if (dep.operator === 'mtn' && smsMatches(body, dep)) {
+      credited = await smsCreditDeposit(env, dep.id, id);
+      if (credited) break;
+    }
+  }
+  return json({ ok: true, credited });
 }
 
 async function adminManualDecideCore({ uid, data, env }) {
@@ -9385,6 +9518,10 @@ function ludoRandomFace(d, c, rnd) {
   // quand TOUS les pions sont à la base, le 6 sort 2 fois sur 5 pour faciliter la sortie.
   const pw = ludoPawns(d, c);
   if (pw.length > 0 && pw.every((x) => x === -1) && rnd() < 0.4) return 6;
+  // Au finish : dernier pion dans le couloir final -> le chiffre exact sort 55 % du temps
+  // (≈ 96 % de chances de finir en 4 lancers).
+  const left = pw.filter((x) => x !== 56);
+  if (left.length === 1 && left[0] >= 51 && left[0] < 56 && rnd() < 0.55) return 56 - left[0];
   return Math.floor(rnd() * 6) + 1;
 }
 
@@ -10956,6 +11093,7 @@ export default {
     if (p0 === 'campay/webhook') return campayWebhook(request, env);
     if (p0 === 'sebpay/webhook') return sebpayWebhook(request, env);
     if (p0 === 'backup/dump') return backupDump(request, env);
+    if (p0 === 'sms/mtn') return smsGateway(request, env);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (request.method !== 'POST') {
