@@ -38,6 +38,7 @@ import 'promo_screen.dart';
 import 'share_game.dart';
 import 'shop.dart';
 import 'backdrop.dart';
+import 'board3d.dart';
 import 'dice_ui.dart';
 import 'ludo_bets.dart';
 import 'local_alerts.dart';
@@ -432,267 +433,10 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  /// Menu : solde, code promo, recharge et retrait.
+  /// Menu : page plein écran (solde, accès rapides, réglages).
   void _openMenu(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0A1B66),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetCtx) {
-        void go(Widget Function(BuildContext) page) {
-          Navigator.of(sheetCtx).pop();
-          _requireLogin(context, page);
-        }
-
-        // Menu en 2 colonnes : chaque entrée est une tuile (icône au-dessus du texte).
-        final menuW = ((MediaQuery.of(sheetCtx).size.width.clamp(0.0, 560.0)) - 50) / 2;
-
-        Widget item(IconData icon, String label, Color color, VoidCallback f) {
-          return SizedBox(
-            width: menuW,
-            height: 86,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: color,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              onPressed: f,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 28),
-                  const SizedBox(height: 4),
-                  Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        return SafeArea(
-          child: SingleChildScrollView(
-           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    color: Colors.white.withOpacity(0.12),
-                    border: Border.all(color: const Color(0xFFFFC21A)),
-                  ),
-                  child: user == null
-                      ? const Text(
-                          'Connecte-toi pour voir ton solde',
-                          style: TextStyle(color: Colors.white, fontSize: 15),
-                        )
-                      : Column(
-                          children: [
-                            const Text(
-                              'Mon solde',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                              ),
-                            ),
-                            StreamBuilder<int>(
-                              stream: Wallet.watch(user.uid),
-                              builder: (context, snap) {
-                                return GestureDetector(
-                                  onLongPress: () {
-                                    final email = FirebaseAuth.instance.currentUser
-                                        ?.email
-                                        ?.trim()
-                                        .toLowerCase();
-
-                                    if (email == 'ychachouang@gmail.com') {
-                                      showDialog<void>(
-                                        context: context,
-                                        builder: (dialogContext) => AlertDialog(
-                                          backgroundColor: const Color(0xFF0B2FA6),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(18),
-                                          ),
-                                          title: const Text(
-                                            'Ludo Prestige',
-                                            style: TextStyle(
-                                              color: Color(0xFFFFE082),
-                                              fontWeight: FontWeight.w900,
-                                            ),
-                                          ),
-                                          content: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(
-                                                width: 140,
-                                                height: 140,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  border: Border.all(
-                                                    color: const Color(0xFFFFE082),
-                                                    width: 3,
-                                                  ),
-                                                ),
-                                                child: ClipOval(
-                                                  child: Image.asset(
-                                                    'assets/createur.jpg',
-                                                    fit: BoxFit.cover,
-                                                    errorBuilder: (_, __, ___) => const Icon(
-                                                      Icons.person,
-                                                      color: Colors.white,
-                                                      size: 80,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 14),
-                                              const Text(
-                                                'Créateur et concepteur :\n'
-                                                'Chachouang Kejouboui Yves',
-                                                textAlign: TextAlign.center,
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          actions: [
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.of(dialogContext).pop(),
-                                              child: const Text(
-                                                'Fermer',
-                                                style: TextStyle(
-                                                  color: Color(0xFFFFE082),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    }
-                                  },
-                                  child: Text(
-                                    '💰 ${Wallet.format(snap.data ?? 0)}',
-                                    style: const TextStyle(
-                                      color: Color(0xFFFFE082),
-                                      fontSize: 28,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                item(Icons.sports_esports, tr('Jeux', 'Games'),
-                    const Color(0xFFE5262B), () {
-                  Navigator.of(sheetCtx).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _GamesPage(
-                        onLocal: () => _openLocal(context),
-                        requireLogin: _requireLogin,
-                      ),
-                    ),
-                  );
-                }),
-                item(Icons.card_giftcard, 'Code promo',
-                    const Color(0xFF8E24AA), () => go((_) => const PromoScreen())),
-                item(Icons.school, tr('Tutoriel', 'Tutorial'),
-                    const Color(0xFFEF6C00), () async {
-                  Navigator.of(sheetCtx).pop();
-                  try {
-                    await launchUrl(
-                      Uri.parse('https://katikagames.com/tutoriel.html'),
-                      mode: LaunchMode.externalApplication,
-                    );
-                  } catch (_) {}
-                }),
-                item(Icons.storefront, tr('Boutique', 'Shop'), const Color(0xFFFFB300),
-                    () => go((_) => const ShopScreen())),
-                item(Icons.add_card, 'Recharge', const Color(0xFF22B14C),
-                    () => go((_) => const DepositScreen())),
-                item(Icons.swap_horiz, 'Transférer de l\'argent',
-                    const Color(0xFF00897B), () => go((_) => const TransferScreen())),
-                item(Icons.payments_outlined, 'Retrait',
-                    const Color(0xFF1E6BFF),
-                    () => go((_) => const WithdrawScreen())),
-                item(Icons.emoji_events, tr('Tournois', 'Tournaments'),
-                    const Color(0xFFF57C00),
-                    () => go((_) => const TournamentsScreen())),
-                if (user != null)
-                  item(Icons.location_city, tr('Ma ville', 'My city'), const Color(0xFF00897B),
-                      () => go((_) => const MyCityScreen())),
-                if (user != null && kZonePartner.value)
-                  item(Icons.handshake, 'Mon espace partenaire', const Color(0xFFB8860B),
-                      () => go((_) => const PartnerZoneScreen())),
-                if (user != null)
-                  item(Icons.notifications_active, tr('Notifications', 'Notifications'), const Color(0xFFD84315), () {
-                    Navigator.of(sheetCtx).pop();
-                    pushMenuAction(context);
-                  }),
-                item(Icons.chat, 'Groupe WhatsApp', const Color(0xFF25D366), () {
-                  Navigator.of(sheetCtx).pop();
-                  openWhatsAppGroup(context);
-                }),
-                if (user != null)
-                  item(Icons.bar_chart, 'Détails', const Color(0xFF00838F),
-                      () => go((_) => const MyDetailsScreen())),
-                  item(Icons.receipt_long, tr('Transactions', 'Transactions'), const Color(0xFF6A1B9A),
-                      () => go((_) => const TxHistoryScreen())),
-                  item(Icons.health_and_safety, tr('Aide et jeu responsable', 'Help and responsible play'), const Color(0xFF2E7D32),
-                      () => go((_) => const HelpScreen())),
-                if (user != null)
-                  item(Icons.lock_reset, 'Modifier le mot de passe',
-                      const Color(0xFF455A9E),
-                      () => go((_) => const PasswordScreen())),
-                if (user != null)
-                  item(Icons.logout, 'Se déconnecter', const Color(0xFFE5262B),
-                      () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    Navigator.of(sheetCtx).pop();
-                    try {
-                      await FirebaseAuth.instance.signOut();
-                    } catch (_) {}
-                    messenger.showSnackBar(
-                      const SnackBar(content: Text('Tu es déconnecté.')),
-                    );
-                  }),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-           ),
-          ),
-        );
-      },
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => _MenuPage(home: this)),
     );
   }
 
@@ -835,20 +579,20 @@ class HomeScreen extends StatelessWidget {
       child: Container(
         width: double.infinity,
         margin: const EdgeInsets.only(bottom: 18),
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(20),
           gradient: const LinearGradient(
-            colors: [Color(0xFF7B1FA2), Color(0xFFC2185B)],
+            colors: [Color(0xFF3B0F7A), Color(0xFF6A1BB5)],
           ),
-          border: Border.all(color: Colors.white38, width: 1.5),
+          border: Border.all(color: const Color(0xFFB388FF), width: 1.8),
           boxShadow: const [
-            BoxShadow(color: Color(0x55000000), blurRadius: 10, offset: Offset(0, 5)),
+            BoxShadow(color: Color(0x66000000), blurRadius: 10, offset: Offset(0, 5)),
           ],
         ),
         child: Row(
           children: [
-            const Icon(Icons.emoji_events, color: Color(0xFFFFE082), size: 38),
+            const Icon(Icons.emoji_events, color: Color(0xFFFFC21A), size: 44),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -856,21 +600,27 @@ class HomeScreen extends StatelessWidget {
                 children: [
                   Text(
                     tr('Tournois Katika', 'Katika Tournaments'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900),
                   ),
                   Text(
-                    tr('Katika Tournament · Katika Mondly — inscris-toi et gagne gros !',
-                        'Katika Tournament · Katika Mondly — sign up and win big!'),
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    tr('Participez et gagnez gros !', 'Take part and win big!'),
+                    style: const TextStyle(color: Color(0xFFFFD54F), fontSize: 13.5, fontWeight: FontWeight.w700),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right, color: Colors.white),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: const LinearGradient(colors: [Color(0xFFFFD54F), Color(0xFFFFB300)]),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(tr('Voir plus', 'More'),
+                    style: const TextStyle(color: Color(0xFF3B2A00), fontWeight: FontWeight.w900, fontSize: 14)),
+                const Icon(Icons.chevron_right, color: Color(0xFF3B2A00), size: 18),
+              ]),
+            ),
           ],
         ),
       ),
@@ -1115,19 +865,18 @@ class _HomeShellState extends State<_HomeShell> {
                             .push(MaterialPageRoute<void>(builder: (_) => const DepositScreen())),
                         child: Container(
                           margin: const EdgeInsets.only(top: 3),
-                          padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.92),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
+                          padding: const EdgeInsets.fromLTRB(0, 3, 4, 3),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            const Text('👑', style: TextStyle(fontSize: 15)),
-                            const SizedBox(width: 5),
+                            const Icon(Icons.account_balance_wallet_rounded, color: Color(0xFFFFC21A), size: 22),
+                            const SizedBox(width: 6),
                             StreamBuilder<int>(
                               stream: Wallet.watch(user.uid),
                               builder: (context, s) => Text(Wallet.format(s.data ?? 0),
                                   style: const TextStyle(
-                                      color: _kInk, fontSize: 14, fontWeight: FontWeight.w900)),
+                                      color: Color(0xFFFFD54F),
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w900,
+                                      shadows: [Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1))])),
                             ),
                             const SizedBox(width: 6),
                             Container(
@@ -1178,117 +927,61 @@ class _HomeShellState extends State<_HomeShell> {
         ),
       );
 
-  /// Logo « Ludo Prestige Katika » (image), avec repli sur le logo texte.
+  /// Visuel d'accueil « Ludo Prestige » (fondu haut et bas).
+  /// Appui long : tableau de bord administrateur (refusé par le serveur si pas admin).
   Widget _heroLogo() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 2),
-      child: Column(children: [
-        // Appui long sur le logo : tableau de bord administrateur
-        // (le serveur refuse tout compte qui n'est pas administrateur).
-        GestureDetector(
-          onLongPress: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const AdminGate()),
-          ),
-          child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(34),
-            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 18, offset: Offset(0, 8))],
-          ),
-          child: Image.asset(
-            'assets/katika_logo.png',
-            height: 86,
-            filterQuality: FilterQuality.high,
-            errorBuilder: (c, e, s) => _textLogo(),
-          ),
+    return GestureDetector(
+      onLongPress: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const AdminGate()),
+      ),
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x00FFFFFF), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+          stops: [0.0, 0.14, 0.86, 1.0],
+        ).createShader(r),
+        child: Image.asset(
+          'assets/home_hero.png',
+          width: double.infinity,
+          fit: BoxFit.fitWidth,
+          filterQuality: FilterQuality.high,
+          errorBuilder: (_, __, ___) => const SizedBox(height: 120),
         ),
-        ),
-        const SizedBox(height: 6),
-        Text(tr('À CHACUN SON JEU !', 'A GAME FOR EVERYONE!'),
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2.5,
-                shadows: [Shadow(color: Colors.black45, blurRadius: 4, offset: Offset(0, 1))])),
-      ]),
-    );
-  }
-
-  Widget _textLogo() {
-    const style = TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 2, height: 1.0);
-    return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 2),
-      child: Column(children: [
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (final c in const [Color(0xFFE53935), Color(0xFF22B14C), Color(0xFFFFC21A), Color(0xFF1F5BFF)])
-            Container(
-              width: 16,
-              height: 16,
-              margin: const EdgeInsets.symmetric(horizontal: 3),
-              decoration: BoxDecoration(
-                color: c,
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: Colors.white, width: 2),
-              ),
-            ),
-        ]),
-        const SizedBox(height: 4),
-        Stack(alignment: Alignment.center, children: [
-          Text('LUDO PRESTIGE',
-              style: style.copyWith(
-                  foreground: Paint()
-                    ..style = PaintingStyle.stroke
-                    ..strokeWidth = 9
-                    ..strokeJoin = StrokeJoin.round
-                    ..color = const Color(0xFF8A3B00))),
-          Text('LUDO PRESTIGE',
-              style: style.copyWith(
-                  foreground: Paint()
-                    ..shader = const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xFFFFF3B0), Color(0xFFFFC21A), Color(0xFFFF8F00)],
-                    ).createShader(const Rect.fromLTWH(0, 0, 260, 56)))),
-        ]),
-        Text(tr('À CHACUN SON JEU !', 'A GAME FOR EVERYONE!'),
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2.5,
-                shadows: [Shadow(color: Colors.black45, blurRadius: 4, offset: Offset(0, 1))])),
-      ]),
+      ),
     );
   }
 
   /// Petites tuiles du haut (Classement, Boutique, Parrainage).
-  Widget _miniTile(String emoji, String title, String sub, VoidCallback onTap) {
+  Widget _miniTile(IconData icon, Color iconColor, String title, String sub, VoidCallback onTap) {
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 5),
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(18),
             gradient: const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xFFFFFFFF), Color(0xFFD9E8FF)],
+              colors: [Color(0xFFFFFFFF), Color(0xFFD6E6FF)],
             ),
-            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
+            border: Border.all(color: Colors.white, width: 1.5),
+            boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 4))],
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(emoji, style: const TextStyle(fontSize: 26)),
+            Icon(icon, color: iconColor, size: 30),
             const SizedBox(height: 2),
             Text(title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: _kInk, fontSize: 12, fontWeight: FontWeight.w900)),
+                style: const TextStyle(color: Color(0xFF0B2A7A), fontSize: 14, fontWeight: FontWeight.w900)),
             Text(sub,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: _kMuted, fontSize: 11)),
+                style: const TextStyle(color: Color(0xFF0B2A7A), fontSize: 12.5)),
           ]),
         ),
       ),
@@ -1450,16 +1143,21 @@ class _HomeShellState extends State<_HomeShell> {
     final head = <Widget>[
       const UpdateChecker(),
       const WhatsAppInvite(),
-      _topBar(),
-      _heroLogo(),
+      Stack(children: [
+        Padding(padding: const EdgeInsets.only(top: 52), child: _heroLogo()),
+        Positioned(top: 0, left: 0, right: 0, child: _topBar()),
+      ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(11, 8, 11, 0),
+        padding: const EdgeInsets.fromLTRB(11, 0, 11, 0),
         child: Row(children: [
-          _miniTile('🏆', tr('CLASSEMENT', 'RANKING'), tr('Tournois', 'Tournaments'),
+          _miniTile(Icons.emoji_events_rounded, const Color(0xFFF5A300), tr('Classement', 'Ranking'),
+              tr('Tournois', 'Tournaments'),
               () => _h._requireLogin(context, (_) => const TournamentsScreen())),
-          _miniTile('🛍️', tr('BOUTIQUE', 'SHOP'), tr('Vies et dés', 'Lives & dice'),
+          _miniTile(Icons.shopping_cart_rounded, const Color(0xFF1B3FBF), tr('Boutique', 'Shop'),
+              tr('Vies et dés', 'Lives & dice'),
               () => _h._requireLogin(context, (_) => const ShopScreen())),
-          _miniTile('🎁', tr('PARRAINAGE', 'REFERRAL'), tr('Bonus', 'Bonus'),
+          _miniTile(Icons.handshake_rounded, const Color(0xFF1B3FBF), tr('Parrainage', 'Referral'),
+              tr('Bonus', 'Bonus'),
               () => _h._requireLogin(context, (_) => const PromoScreen())),
         ]),
       ),
@@ -1468,7 +1166,7 @@ class _HomeShellState extends State<_HomeShell> {
       const SizedBox(height: 10),
     ];
     return LayoutBuilder(builder: (context, box) {
-      if (box.maxHeight < 600) {
+      if (box.maxHeight < 820) {
         // très petit écran : on garde le défilement
         return ListView(padding: EdgeInsets.zero, children: [...head, _games(), _footer(), const SizedBox(height: 70)]);
       }
@@ -1550,66 +1248,55 @@ class _HomeShellState extends State<_HomeShell> {
     );
   }
 
-  /// Barre du bas façon Ludo Gold : boutons ronds colorés, Boutique au centre.
+  /// Barre du bas : icônes + libellés, soulignement doré sur l'onglet actif.
   Widget _nav() {
-    Widget btn(String label, IconData icon, List<Color> colors, VoidCallback onTap, {double size = 54}) {
+    Widget item(String label, IconData icon, int idx) {
+      final active = _tab == idx && idx != 2 && idx != 4;
+      final c = active ? const Color(0xFFFFC21A) : Colors.white;
       return Expanded(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: onTap,
+          onTap: () => _select(idx),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
-                border: Border.all(color: Colors.white, width: 3),
-                boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 4))],
-              ),
-              child: Icon(icon, color: Colors.white, size: size * 0.5),
-            ),
-            const SizedBox(height: 3),
+            Icon(icon, color: c, size: 30),
+            const SizedBox(height: 2),
             Text(label,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    shadows: [Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1))])),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: c, fontSize: 13, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Container(
+              height: 3,
+              width: 54,
+              decoration: BoxDecoration(
+                color: active ? const Color(0xFFFFC21A) : Colors.transparent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
           ]),
         ),
       );
     }
 
     return Container(
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Colors.transparent, const Color(0xFF0B2FA6).withOpacity(0.85)],
+          colors: [Color(0xFF0B2A80), Color(0xFF071A55)],
         ),
+        border: Border(top: BorderSide(color: Color(0x66FFC21A), width: 1.2)),
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(6, 14, 6, 6),
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            btn(tr('Profil', 'Profile'), Icons.person_rounded, const [Color(0xFF4F8BFF), Color(0xFF1F3FBF)],
-                () => _h._requireLogin(context, (_) => const MyDetailsScreen())),
-            btn(tr('Dépôt', 'Deposit'), Icons.account_balance_wallet_rounded,
-                const [Color(0xFFFFB74D), Color(0xFFEF6C00)],
-                () => _h._requireLogin(context, (_) => const DepositScreen())),
-            btn(tr('Boutique', 'Shop'), Icons.shopping_cart_rounded,
-                const [Color(0xFF5E9BFF), Color(0xFF1B3FBF)],
-                () => _h._requireLogin(context, (_) => const ShopScreen()),
-                size: 72),
-            btn(tr('Tournois', 'Tournaments'), Icons.emoji_events_rounded,
-                const [Color(0xFF4DD0E1), Color(0xFF00838F)],
-                () => _h._requireLogin(context, (_) => const TournamentsScreen())),
-            btn(tr('Menu', 'Menu'), Icons.menu_rounded, const [Color(0xFFEF5350), Color(0xFFB71C1C)],
-                () {
-              if (firebaseReady) _h._openMenu(context);
-            }),
+            item(tr('Accueil', 'Home'), Icons.home_rounded, 0),
+            item(tr('Jeux', 'Games'), Icons.sports_esports_rounded, 1),
+            item(tr('Portefeuille', 'Wallet'), Icons.account_balance_wallet_rounded, 3),
+            item(tr('Tournois', 'Tournaments'), Icons.emoji_events_rounded, 2),
+            item('Menu', Icons.menu_rounded, 4),
           ]),
         ),
       ),
@@ -1624,6 +1311,376 @@ class _HomeShellState extends State<_HomeShell> {
       backgroundColor: const Color(0xFF1F5BFF),
       body: KatikaBackdrop(vivid: true, child: SafeArea(bottom: false, child: body)),
       bottomNavigationBar: _nav(),
+    );
+  }
+}
+
+/// Menu plein écran (nouveau design) : solde, accès rapides, barre du bas.
+class _MenuPage extends StatelessWidget {
+  const _MenuPage({required this.home});
+
+  final HomeScreen home;
+
+  static const _gold = Color(0xFFFFC21A);
+
+  void _go(BuildContext context, Widget Function(BuildContext) page) => home._requireLogin(context, page);
+
+  Widget _tile(String label, IconData icon, List<Color> colors, VoidCallback onTap, {String? sub, Color? iconColor}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: colors),
+          border: Border.all(color: Colors.white.withOpacity(0.55), width: 1.6),
+          boxShadow: [BoxShadow(color: colors.last.withOpacity(0.55), blurRadius: 10, offset: const Offset(0, 4))],
+        ),
+        child: Row(children: [
+          Icon(icon, color: iconColor ?? Colors.white, size: 38,
+              shadows: const [Shadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))]),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      height: 1.05,
+                      shadows: [Shadow(color: Colors.black38, blurRadius: 4, offset: Offset(0, 1))])),
+              if (sub != null)
+                Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  void _adminEgg(BuildContext context) {
+    final email = FirebaseAuth.instance.currentUser?.email?.trim().toLowerCase();
+    if (email != 'ychachouang@gmail.com') return;
+    showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF0B2FA6),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Ludo Prestige',
+            style: TextStyle(color: Color(0xFFFFE082), fontWeight: FontWeight.w900)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 140,
+            height: 140,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFFFFE082), width: 3),
+            ),
+            child: ClipOval(
+              child: Image.asset('assets/createur.jpg',
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white, size: 80)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text('Créateur et concepteur :\nChachouang Kejouboui Yves',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(),
+            child: const Text('Fermer', style: TextStyle(color: Color(0xFFFFE082))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _depotRetrait(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0A1B66),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sc) {
+        Widget row(IconData i, String t, Color col, Widget Function(BuildContext) page) => ListTile(
+              leading: Icon(i, color: col, size: 30),
+              title: Text(t, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+              onTap: () {
+                Navigator.of(sc).pop();
+                _go(context, page);
+              },
+            );
+        return SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(height: 10),
+            row(Icons.add_card, tr('Recharge', 'Deposit'), const Color(0xFF4CD964), (_) => const DepositScreen()),
+            row(Icons.payments_outlined, tr('Retrait', 'Withdraw'), const Color(0xFF5E9BFF), (_) => const WithdrawScreen()),
+            row(Icons.swap_horiz, tr('Transférer de l\'argent', 'Send money'), const Color(0xFF26C6DA),
+                (_) => const TransferScreen()),
+            const SizedBox(height: 8),
+          ]),
+        );
+      },
+    );
+  }
+
+  void _settings(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0A1B66),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sc) {
+        Widget row(IconData i, String t, Color col, Future<void> Function() f) => ListTile(
+              leading: Icon(i, color: col, size: 28),
+              title: Text(t, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16)),
+              onTap: () async {
+                Navigator.of(sc).pop();
+                await f();
+              },
+            );
+        Future<void> page(Widget Function(BuildContext) p) async => _go(context, p);
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const SizedBox(height: 8),
+              row(Icons.school, tr('Tutoriel', 'Tutorial'), const Color(0xFFFFB74D), () async {
+                try {
+                  await launchUrl(Uri.parse('https://katikagames.com/tutoriel.html'),
+                      mode: LaunchMode.externalApplication);
+                } catch (_) {}
+              }),
+              if (user != null)
+                row(Icons.location_city, tr('Ma ville', 'My city'), const Color(0xFF4DB6AC),
+                    () => page((_) => const MyCityScreen())),
+              if (user != null && kZonePartner.value)
+                row(Icons.handshake, tr('Mon espace partenaire', 'Partner space'), const Color(0xFFFFD54F),
+                    () => page((_) => const PartnerZoneScreen())),
+              row(Icons.health_and_safety, tr('Aide et jeu responsable', 'Help and responsible play'),
+                  const Color(0xFF81C784), () => page((_) => const HelpScreen())),
+              if (user != null)
+                row(Icons.lock_reset, tr('Modifier le mot de passe', 'Change password'), const Color(0xFF9FA8DA),
+                    () => page((_) => const PasswordScreen())),
+              if (user != null)
+                row(Icons.logout, tr('Se déconnecter', 'Sign out'), const Color(0xFFEF5350), () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  Navigator.of(context).pop();
+                  try {
+                    await FirebaseAuth.instance.signOut();
+                  } catch (_) {}
+                  messenger.showSnackBar(SnackBar(content: Text(tr('Tu es déconnecté.', 'You are signed out.'))));
+                }),
+              const SizedBox(height: 8),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final tiles = <Widget>[
+      _tile(tr('Jouer', 'Play'), Icons.casino_rounded, const [Color(0xFFFF4B3E), Color(0xFFB71C1C)], () {
+        Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => _GamesPage(onLocal: () => home._openLocal(context), requireLogin: home._requireLogin),
+        ));
+      }),
+      _tile(tr('Promotions', 'Promotions'), Icons.card_giftcard_rounded,
+          const [Color(0xFFC13BE0), Color(0xFF6A1B9A)], () => _go(context, (_) => const PromoScreen())),
+      _tile(tr('Dépôt / Retrait', 'Deposit / Withdraw'), Icons.account_balance_wallet_rounded,
+          const [Color(0xFF2F8CFF), Color(0xFF1346B8)], () => _depotRetrait(context),
+          sub: tr('Recharger ou retirer', 'Top up or cash out'), iconColor: const Color(0xFFFFD54F)),
+      _tile(tr('Tournois', 'Tournaments'), Icons.emoji_events_rounded,
+          const [Color(0xFF3DBE4A), Color(0xFF1B7A2A)], () => _go(context, (_) => const TournamentsScreen()),
+          iconColor: const Color(0xFFFFD54F)),
+      _tile(tr('Boutique', 'Shop'), Icons.shopping_cart_outlined, const [Color(0xFFFFA726), Color(0xFFD25A00)],
+          () => _go(context, (_) => const ShopScreen())),
+      _tile(tr('Communauté', 'Community'), Icons.groups_rounded, const [Color(0xFF26C6DA), Color(0xFF0288A8)],
+          () => _go(context, (_) => const MyCityScreen())),
+      _tile(tr('Statistiques', 'Statistics'), Icons.bar_chart_rounded, const [Color(0xFFB03BD6), Color(0xFF6A1B9A)],
+          () => _go(context, (_) => const MyDetailsScreen()), iconColor: const Color(0xFFFFD54F)),
+      _tile('Notifications', Icons.notifications_rounded, const [Color(0xFF55C21E), Color(0xFF2E7D12)],
+          () => pushMenuAction(context), iconColor: const Color(0xFFFFD54F)),
+      _tile('Groupe WhatsApp', Icons.chat_rounded, const [Color(0xFF2F8CFF), Color(0xFF1346B8)],
+          () => openWhatsAppGroup(context), iconColor: const Color(0xFF4CE06A)),
+      _tile(tr('Historique', 'History'), Icons.receipt_long_rounded, const [Color(0xFF8A2BE2), Color(0xFF4A148C)],
+          () => _go(context, (_) => const TxHistoryScreen())),
+    ];
+
+    Widget navItem(String label, IconData icon, bool active, VoidCallback f) {
+      final c = active ? _gold : Colors.white;
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: f,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, color: c, size: 30),
+            const SizedBox(height: 2),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: c, fontSize: 13, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Container(
+              height: 3,
+              width: 54,
+              decoration: BoxDecoration(
+                color: active ? _gold : Colors.transparent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF071A55),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF0B2A80), Color(0xFF071A55), Color(0xFF050F3A)],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: Row(children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+                Expanded(
+                  child: Image.asset('assets/menu_logo.png',
+                      height: 74,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Text('LUDO PRESTIGE',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: _gold, fontSize: 24, fontWeight: FontWeight.w900))),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 30),
+                  onPressed: () => pushMenuAction(context),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.account_circle_outlined, color: _gold, size: 32),
+                  onPressed: () => _go(context, (_) => const MyDetailsScreen()),
+                ),
+              ]),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                children: [
+                  GestureDetector(
+                    onLongPress: () => _adminEgg(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(22),
+                        color: const Color(0xFF0A1440).withOpacity(0.9),
+                        border: Border.all(color: _gold, width: 2),
+                      ),
+                      child: user == null
+                          ? Text(tr('Connecte-toi pour voir ton solde', 'Sign in to see your balance'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white, fontSize: 16))
+                          : Row(children: [
+                              const Icon(Icons.savings_rounded, color: _gold, size: 46),
+                              Expanded(
+                                child: Column(children: [
+                                  Text(tr('Mon solde', 'My balance'),
+                                      style: const TextStyle(color: Colors.white, fontSize: 15)),
+                                  StreamBuilder<int>(
+                                    stream: Wallet.watch(user.uid),
+                                    builder: (context, snap) => Text(Wallet.format(snap.data ?? 0),
+                                        style: const TextStyle(
+                                            color: Color(0xFFFFD54F), fontSize: 30, fontWeight: FontWeight.w900)),
+                                  ),
+                                ]),
+                              ),
+                              Container(width: 1.5, height: 46, color: _gold.withOpacity(0.7)),
+                              const SizedBox(width: 10),
+                              Column(mainAxisSize: MainAxisSize.min, children: [
+                                const Icon(Icons.workspace_premium_rounded, color: _gold, size: 28),
+                                const Text('VIP',
+                                    style: TextStyle(color: _gold, fontSize: 16, fontWeight: FontWeight.w900)),
+                              ]),
+                            ]),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                    Expanded(
+                      flex: 5,
+                      child: Image.asset('assets/menu_board.png',
+                          height: 120,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.centerLeft,
+                          errorBuilder: (_, __, ___) => const SizedBox(height: 120)),
+                    ),
+                    Expanded(
+                      flex: 4,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(tr('Jouez, Gagnez,\nAmusez-vous !', 'Play, Win,\nHave fun!'),
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 20,
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w900)),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  GridView.count(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 2.15,
+                    children: tiles,
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              decoration: const BoxDecoration(
+                color: Color(0xFF071A55),
+                border: Border(top: BorderSide(color: Color(0x88FFC21A), width: 1.4)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    navItem(tr('Accueil', 'Home'), Icons.home_rounded, true, () => Navigator.of(context).pop()),
+                    navItem(tr('Mes Jeux', 'My games'), Icons.emoji_events_rounded, false, () {
+                      Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => _GamesPage(onLocal: () => home._openLocal(context), requireLogin: home._requireLogin),
+                      ));
+                    }),
+                    navItem(tr('Aide', 'Help'), Icons.headset_mic_rounded, false,
+                        () => _go(context, (_) => const HelpScreen())),
+                    navItem(tr('Paramètres', 'Settings'), Icons.settings_rounded, false, () => _settings(context)),
+                  ]),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -4191,6 +4248,11 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   int _randomFace() {
     final pw = players[currentPlayer].pawns;
     if (pw.isNotEmpty && pw.every((p) => p == -1) && random.nextDouble() < 0.4) return 6;
+    // Au finish : dernier pion dans le couloir final -> le chiffre exact sort 55 % du temps.
+    final left = pw.where((p) => p != 56).toList();
+    if (left.length == 1 && left.first >= 51 && left.first < 56 && random.nextDouble() < 0.55) {
+      return 56 - left.first;
+    }
     return random.nextInt(6) + 1;
   }
 
@@ -5879,8 +5941,18 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   Widget buildBoard(double size) {
-    // Le cadre du plateau prend la couleur du joueur dont c'est le tour.
+    // Le plateau est incliné en 3D ; la lueur du cadre prend la couleur du joueur dont c'est le tour.
     final turnColor = players[currentPlayer].color;
+    return Transform(
+      alignment: Alignment.center,
+      transform: Matrix4.identity()
+        ..setEntry(3, 2, 0.0011)
+        ..rotateX(-0.38),
+      child: _board3dBody(size, turnColor),
+    );
+  }
+
+  Widget _board3dBody(double size, Color turnColor) {
     return Container(
       key: boardKey,
       width: size,
@@ -5888,17 +5960,20 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: turnColor, width: 5),
+        border: Border.all(color: const Color(0xFFFFC21A), width: 6),
         boxShadow: [
+          // épaisseur du plateau (tranche dorée)
+          const BoxShadow(color: Color(0xFF8A5A00), offset: Offset(0, 14)),
+          const BoxShadow(color: Color(0xFFB07A00), offset: Offset(0, 8)),
           BoxShadow(
-            color: turnColor.withOpacity(0.65),
-            blurRadius: 18,
-            spreadRadius: 1,
+            color: turnColor.withOpacity(0.7),
+            blurRadius: 22,
+            spreadRadius: 3,
           ),
           BoxShadow(
             color: Colors.black.withOpacity(0.5),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
+            blurRadius: 24,
+            offset: const Offset(0, 22),
           ),
         ],
       ),
@@ -5916,7 +5991,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
                     child: RotatedBox(
                       quarterTurns: _rot,
                       child: CustomPaint(
-                      painter: BoardPainter(
+                      painter: Board3DPainter(
                         colors: players.map((p) => p.color).toList(),
                         lights: players.map((p) => p.lightColor).toList(),
                         track: track,
