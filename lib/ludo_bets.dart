@@ -417,12 +417,17 @@ class _LudoBetsButtonState extends State<LudoBetsButton> {
   Widget build(BuildContext context) {
     final pending = _pendingForMe.length;
     return Stack(clipBehavior: Clip.none, children: [
-      IconButton(
-        tooltip: tr('Paris', 'Bets'),
-        padding: const EdgeInsets.all(6),
-        constraints: const BoxConstraints(),
-        onPressed: _openList,
-        icon: const Icon(Icons.sports_mma, color: Color(0xFFFFC21A)),
+      InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _openList,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('⚔️', style: TextStyle(fontSize: 24, height: 1.1)),
+            Text(tr('Duel', 'Duel'),
+                style: const TextStyle(color: Color(0xFFFFC21A), fontSize: 10, fontWeight: FontWeight.w900, height: 1)),
+          ]),
+        ),
       ),
       if (pending > 0)
         Positioned(
