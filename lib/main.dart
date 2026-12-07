@@ -1150,9 +1150,6 @@ class _HomeShellState extends State<_HomeShell> {
       Padding(
         padding: const EdgeInsets.fromLTRB(11, 0, 11, 0),
         child: Row(children: [
-          _miniTile(Icons.emoji_events_rounded, const Color(0xFFF5A300), tr('Classement', 'Ranking'),
-              tr('Tournois', 'Tournaments'),
-              () => _h._requireLogin(context, (_) => const TournamentsScreen())),
           _miniTile(Icons.shopping_cart_rounded, const Color(0xFF1B3FBF), tr('Boutique', 'Shop'),
               tr('Vies et dés', 'Lives & dice'),
               () => _h._requireLogin(context, (_) => const ShopScreen())),
@@ -1162,7 +1159,6 @@ class _HomeShellState extends State<_HomeShell> {
         ]),
       ),
       if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 0), child: ResumeBanner()),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _h._tournamentBanner(context)),
       const SizedBox(height: 10),
     ];
     return LayoutBuilder(builder: (context, box) {
