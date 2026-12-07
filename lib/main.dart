@@ -5020,7 +5020,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 40; // vitesse des pions (ms par case)
+  int stepMs = 52; // vitesse des pions (ms par case)
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -6623,7 +6623,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   void showSettings() {
-    const speeds = <String, int>{'Lente': 110, 'Normale': 58, 'Rapide': 32};
+    const speeds = <String, int>{'Lente': 125, 'Normale': 72, 'Rapide': 52};
 
     showModalBottomSheet<void>(
       context: context,
