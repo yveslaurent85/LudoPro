@@ -2388,9 +2388,9 @@ class _DamierHubState extends State<_DamierHub> {
 
   bool get _stakesOk => stake == 0 || (stake > 0 && stakeOpp > 0);
 
-  Future<void> _create() async {
+  Future<String?> _create() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null || busy || !_stakesOk) return;
+    if (user == null || busy || !_stakesOk) return null;
     setState(() {
       busy = true;
       error = null;
@@ -2402,7 +2402,7 @@ class _DamierHubState extends State<_DamierHub> {
               'Solde insuffisant : il te faut au moins ${Wallet.format(stake)}.',
               'Insufficient balance: you need at least ${Wallet.format(stake)}.'));
         }
-        return;
+        return null;
       }
       final ref = _dRooms.doc(newGameId());
       final init = DamierGame(hSeat: hSeat, hN: hSeat >= 0 ? hN : 0);
@@ -2442,9 +2442,9 @@ class _DamierHubState extends State<_DamierHub> {
           await Wallet.leaveGame(ref.id);
         } catch (_) {}
         if (mounted) setState(() => error = Wallet.errorText(e));
-        return;
+        return null;
       }
-      if (mounted) _open(ref.id);
+      return ref.id;
     } catch (_) {
       if (mounted) {
         setState(() => error = tr(
@@ -2453,6 +2453,7 @@ class _DamierHubState extends State<_DamierHub> {
             'Could not create the game. Check the Firestore rules '
                 '("damier" collection).'));
       }
+      return null;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -2751,6 +2752,431 @@ class _DamierHubState extends State<_DamierHub> {
     );
   }
 
+  // ---- Assistant « Créer une nouvelle partie » (feuille en 4 étapes) ----
+  Future<void> _openCreateSheet() async {
+    int step = 0;
+    bool hMode = hSeat >= 0;
+    const green = Color(0xFF1B8A4A);
+    const blue = Color(0xFF1565E6);
+    const ink = Color(0xFF111827);
+    const grey = Color(0xFF6B7280);
+    const line = Color(0xFFD5DAE3);
+
+    setState(() => error = null);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          void upd(VoidCallback f) {
+            setState(f);
+            setS(() {});
+          }
+
+          Widget head(IconData icon, String t) => Padding(
+                padding: const EdgeInsets.fromLTRB(2, 4, 2, 12),
+                child: Row(children: [
+                  Icon(icon, color: blue, size: 28),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(t,
+                        style: const TextStyle(
+                            color: blue, fontSize: 24, fontWeight: FontWeight.w800)),
+                  ),
+                ]),
+              );
+
+          Widget lbl(String t) => Padding(
+                padding: const EdgeInsets.only(top: 14, bottom: 8),
+                child: Text(t,
+                    style: const TextStyle(
+                        color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
+              );
+
+          Widget dark(Widget child) => Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0B2FA6),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: child,
+              );
+
+          Widget drop<T>(T value, List<DropdownMenuItem<T>> items, ValueChanged<T?> on) =>
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: line, width: 1.6),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<T>(
+                    isExpanded: true,
+                    value: value,
+                    items: items,
+                    onChanged: on,
+                    style: const TextStyle(color: ink, fontSize: 17),
+                    dropdownColor: Colors.white,
+                    iconEnabledColor: ink,
+                  ),
+                ),
+              );
+
+          Widget chips(List<int> vals, int cur, String unit, ValueChanged<int> on) => Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final v in vals)
+                    ChoiceChip(
+                      label: Text('$v $unit'),
+                      selected: cur == v,
+                      selectedColor: const Color(0xFFBFE8CF),
+                      onSelected: (_) => on(v),
+                    ),
+                ],
+              );
+
+          Widget modeCard(IconData icon, String t, String sub, bool sel, VoidCallback on) =>
+              GestureDetector(
+                onTap: on,
+                child: Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: sel ? green : line, width: sel ? 2.4 : 1.4),
+                  ),
+                  child: Row(children: [
+                    Icon(sel ? Icons.check_circle_outline : icon,
+                        color: sel ? green : grey, size: 44),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(t,
+                            style: const TextStyle(
+                                color: ink, fontSize: 19, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(sub, style: const TextStyle(color: grey, fontSize: 15)),
+                      ]),
+                    ),
+                    if (sel) const Icon(Icons.check_circle, color: green, size: 30),
+                  ]),
+                ),
+              );
+
+          Widget panel(Color border, Color bg, List<Widget> kids) => Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: border, width: 1.6),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: kids),
+              );
+
+          Widget body;
+          if (step == 0) {
+            final pot = stake + stakeOpp;
+            final both = stake > 0 && stakeOpp > 0;
+            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              head(Icons.payments_outlined, tr('Mises', 'Stakes')),
+              panel(green, const Color(0xFFF1F8F4), [
+                StreamBuilder<int>(
+                  stream: Wallet.watch(uid),
+                  builder: (context, s) => Text(
+                    tr('Je parie · ton solde : ${Wallet.format(s.data ?? 0)}',
+                        "I bet · your balance: ${Wallet.format(s.data ?? 0)}"),
+                    style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                dark(StakeField(
+                  stake: stake,
+                  players: 2,
+                  onChanged: (v) => upd(() {
+                    stake = v;
+                    if (!oppEdited || stakeOpp <= 0) stakeOpp = v;
+                    if (v == 0) stakeOpp = 0;
+                  }),
+                )),
+                if (stake != 0) ...[
+                  lbl(tr("L'adversaire parie", 'Opponent bets')),
+                  dark(StakeField(
+                    stake: stakeOpp,
+                    players: 2,
+                    onChanged: (v) => upd(() {
+                      oppEdited = true;
+                      stakeOpp = v == 0 ? -1 : v;
+                    }),
+                  )),
+                ],
+                if (both) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDDEFE5),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(children: [
+                      Row(children: [
+                        const Icon(Icons.emoji_events_outlined, color: ink),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(tr('Pot total', 'Total pot'),
+                            style: const TextStyle(color: ink, fontSize: 17))),
+                        Text(Wallet.format(pot),
+                            style: const TextStyle(color: ink, fontSize: 17, fontWeight: FontWeight.w900)),
+                      ]),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        const Icon(Icons.info_outline, color: grey),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(
+                            tr('${Wallet.commissionPercent} % frais de plateforme',
+                                '${Wallet.commissionPercent}% platform fee'),
+                            style: const TextStyle(color: grey, fontSize: 16))),
+                        Text('-${Wallet.format(pot - Wallet.prize(pot))}',
+                            style: const TextStyle(color: grey, fontSize: 16)),
+                      ]),
+                      const Divider(height: 22),
+                      Row(children: [
+                        const Icon(Icons.workspace_premium_outlined, color: ink),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(tr('Gain gagnant', 'Winner gets'),
+                            style: const TextStyle(color: ink, fontSize: 17, fontWeight: FontWeight.w900))),
+                        Text(Wallet.format(Wallet.prize(pot)),
+                            style: const TextStyle(color: green, fontSize: 18, fontWeight: FontWeight.w900)),
+                      ]),
+                    ]),
+                  ),
+                ],
+              ]),
+            ]);
+          } else if (step == 1) {
+            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              head(Icons.timer_outlined, tr('Temps de jeu', 'Time control')),
+              lbl(tr('Mon temps', 'My time')),
+              chips([for (int m = 1; m <= 10; m++) m], timeMin, 'min', (v) => upd(() => timeMin = v)),
+              lbl(tr("Temps de l'adversaire", "Opponent's time")),
+              chips([for (int m = 1; m <= 10; m++) m], timeOpp, 'min', (v) => upd(() => timeOpp = v)),
+              lbl(tr('Bonus après chaque coup', 'Bonus after each move')),
+              chips([for (int b = 0; b <= 5; b++) b], incSec, 's', (v) => upd(() => incSec = v)),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: green,
+                title: Text(tr('Coups anticipés', 'Premoves'),
+                    style: const TextStyle(color: ink, fontWeight: FontWeight.w800)),
+                subtitle: Text(
+                    tr("Jouer son prochain coup pendant que l'adversaire réfléchit.",
+                        'Play your next move while the opponent is thinking.'),
+                    style: const TextStyle(color: grey)),
+                value: premove,
+                onChanged: (v) => upd(() => premove = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: green,
+                title: Text(tr('Partie privée', 'Private game'),
+                    style: const TextStyle(color: ink, fontWeight: FontWeight.w800)),
+                subtitle: Text(
+                    tr('Invisible dans la liste : on la rejoint avec un code.',
+                        'Hidden from the list: join with a code.'),
+                    style: const TextStyle(color: grey)),
+                value: privateRoom,
+                onChanged: (v) => upd(() => privateRoom = v),
+              ),
+            ]);
+          } else if (step == 2) {
+            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              head(Icons.tune, tr('Mode de jeu', 'Game mode')),
+              modeCard(Icons.check_circle_outline, tr('Partie normale', 'Normal game'),
+                  tr('Configuration standard avec 20 pions par joueur',
+                      'Standard setup with 20 pieces per player'),
+                  !hMode, () => upd(() {
+                        hMode = false;
+                        hSeat = -1;
+                      })),
+              modeCard(Icons.speed, tr('Partie avec handicap', 'Handicap game'),
+                  tr('Équilibrez la partie entre joueurs de niveaux différents',
+                      'Balance the game between players of different levels'),
+                  hMode, () => upd(() {
+                        hMode = true;
+                        if (hSeat < 0) hSeat = 1;
+                      })),
+            ]);
+          } else {
+            final freqItems = <DropdownMenuItem<int>>[
+              for (int i = 0; i < _kDrawFreqs.length; i++)
+                DropdownMenuItem<int>(
+                  value: i,
+                  child: Text(_kDrawFreqs[i][1] == 1
+                      ? tr('À chaque nul', 'Every draw')
+                      : '${_kDrawFreqs[i][0]} / ${_kDrawFreqs[i][1]}'),
+                ),
+            ];
+            int fIdx = _kDrawFreqs.indexWhere((f) => f[0] == drawNum && f[1] == drawDen);
+            if (fIdx < 0) fIdx = 0;
+            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              head(hMode ? Icons.speed : Icons.handshake_outlined,
+                  hMode ? tr('Configuration du handicap', 'Handicap setup') : tr('Règle du nul', 'Draw rule')),
+              if (hMode)
+                panel(const Color(0xFF26C6DA), const Color(0xFFF2FBFE), [
+                  Text(tr('Retirer des pions à', 'Remove pieces from'),
+                      style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  drop<int>(hSeat < 0 ? 1 : hSeat, [
+                    DropdownMenuItem(value: 0, child: Text(tr('Moi', 'Me'))),
+                    DropdownMenuItem(value: 1, child: Text(tr('Mon adversaire', 'My opponent'))),
+                  ], (v) => upd(() => hSeat = v ?? 1)),
+                  lbl(tr('Nombre de pions en moins', 'Number of pieces fewer')),
+                  drop<int>(hN, [
+                    for (int n = 1; n <= 8; n++) DropdownMenuItem(value: n, child: Text('−$n')),
+                  ], (v) => upd(() => hN = v ?? 2)),
+                ]),
+              panel(const Color(0xFF5C8DF0), const Color(0xFFF3F6FD), [
+                Row(children: [
+                  const Icon(Icons.emoji_events_outlined, color: ink),
+                  const SizedBox(width: 8),
+                  Text(tr('En cas de match nul', 'On a draw'),
+                      style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
+                ]),
+                const SizedBox(height: 8),
+                drop<int>(drawSeat, [
+                  DropdownMenuItem(value: -1, child: Text(tr('Personne (mises rendues)', 'Nobody (stakes refunded)'))),
+                  DropdownMenuItem(value: 0, child: Text(tr('Je gagne', 'I win'))),
+                  DropdownMenuItem(value: 1, child: Text(tr('Mon adversaire gagne', 'My opponent wins'))),
+                ], (v) => upd(() => drawSeat = v ?? -1)),
+                if (drawSeat >= 0) ...[
+                  lbl(tr('Fréquence du nul', 'Draw frequency')),
+                  drop<int>(fIdx, freqItems, (v) => upd(() {
+                        final f = _kDrawFreqs[v ?? 0];
+                        drawNum = f[0];
+                        drawDen = f[1];
+                      })),
+                ],
+              ]),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(error!,
+                      style: const TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.w700)),
+                ),
+            ]);
+          }
+
+          final last = step == 3;
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.92,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: Column(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 8, 12),
+                  child: Row(children: [
+                    const Icon(Icons.add_circle_outline, color: ink, size: 32),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(tr('Créer une nouvelle partie', 'Create a new game'),
+                          style: const TextStyle(color: ink, fontSize: 24, fontWeight: FontWeight.w800)),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                      icon: const Icon(Icons.close, color: grey, size: 28),
+                    ),
+                  ]),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                    child: body,
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+                  child: Row(children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 54,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: green,
+                            side: const BorderSide(color: Color(0xFF1FB57A), width: 2),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  if (step == 0) {
+                                    Navigator.of(sheetCtx).pop();
+                                  } else {
+                                    setS(() => step--);
+                                  }
+                                },
+                          icon: const Icon(Icons.arrow_back),
+                          label: Text(tr('Précédent', 'Back'),
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: SizedBox(
+                        height: 54,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: last ? green : const Color(0xFF3B82F6),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: busy || (step == 0 && !_stakesOk)
+                              ? null
+                              : () async {
+                                  if (!last) {
+                                    setS(() => step++);
+                                    return;
+                                  }
+                                  final f = _create();
+                                  setS(() {});
+                                  final id = await f;
+                                  if (!mounted) return;
+                                  setS(() {});
+                                  if (id != null) {
+                                    Navigator.of(sheetCtx).pop();
+                                    _open(id);
+                                  }
+                                },
+                          icon: Icon(last ? Icons.check_circle_outline : Icons.arrow_forward),
+                          label: Text(
+                              last
+                                  ? (busy ? tr('Patiente...', 'Please wait...') : tr('Créer la partie', 'Create the game'))
+                                  : tr('Suivant', 'Next'),
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return _DShell(
@@ -2764,7 +3190,7 @@ class _DamierHubState extends State<_DamierHub> {
         children: [
           const JackpotBanner(),
           if (!creating) ...[
-            lobbyCreateButton(() => setState(() => creating = true)),
+            lobbyCreateButton(_openCreateSheet),
           _dLabel(tr('Rejoindre avec un code', 'Join with a code')),
           Row(
             children: [
@@ -2810,134 +3236,6 @@ class _DamierHubState extends State<_DamierHub> {
             _openList(),
             lobbySectionTitle(tr('👀 Parties en cours', '👀 Games in progress')),
             _liveList(),
-          ] else ...[
-            lobbyBackButton(() => setState(() => creating = false)),
-          _dLabel(tr('Créer une partie', 'Create a game')),
-          StreamBuilder<int>(
-            stream: Wallet.watch(uid),
-            builder: (context, s) => Text(
-              tr(
-                'Ma mise · ton solde : ${Wallet.format(s.data ?? 0)}',
-                "My stake · your balance: ${Wallet.format(s.data ?? 0)}",
-              ),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          StakeField(
-            stake: stake,
-            players: 2,
-            onChanged: (v) => setState(() {
-              stake = v;
-              if (!oppEdited || stakeOpp <= 0) stakeOpp = v;
-              if (v == 0) stakeOpp = 0;
-            }),
-          ),
-          if (stake != 0) ...[
-            const SizedBox(height: 10),
-            _dLabel(tr("Mise de l'adversaire", "Opponent's stake")),
-            const SizedBox(height: 6),
-            StakeField(
-              stake: stakeOpp,
-              players: 2,
-              onChanged: (v) => setState(() {
-                oppEdited = true;
-                // L'adversaire ne peut pas jouer gratuitement si ma mise est payante.
-                stakeOpp = v == 0 ? -1 : v;
-              }),
-            ),
-            if (stake > 0 && stakeOpp > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  tr(
-                    'Cagnotte : ${Wallet.format(stake + stakeOpp)} • gain du vainqueur : ${Wallet.format(Wallet.prize(stake + stakeOpp))}',
-                    'Pot: ${Wallet.format(stake + stakeOpp)} • winner gets: ${Wallet.format(Wallet.prize(stake + stakeOpp))}',
-                  ),
-                  style: const TextStyle(color: _dGoldSoft, fontSize: 12),
-                ),
-              ),
-          ],
-          _dClockPicker(
-            timeMin: timeMin,
-            timeOpp: timeOpp,
-            incSec: incSec,
-            onMin: (v) => setState(() => timeMin = v),
-            onOpp: (v) => setState(() => timeOpp = v),
-            onInc: (v) => setState(() => incSec = v),
-          ),
-          _dRulesPicker(
-            hSeat: hSeat,
-            hN: hN,
-            drawSeat: drawSeat,
-            drawNum: drawNum,
-            drawDen: drawDen,
-            onHSeat: (v) => setState(() => hSeat = v),
-            onHN: (v) => setState(() => hN = v),
-            onDrawSeat: (v) => setState(() => drawSeat = v),
-            onFreq: (n, d) => setState(() {
-              drawNum = n;
-              drawDen = d;
-            }),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            activeColor: _dGold,
-            title: Text(tr('Coups anticipés', 'Premoves'),
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.w800)),
-            subtitle: Text(
-              tr(
-                  "Pendant que l'adversaire réfléchit, on peut jouer son prochain coup à l'avance. Il est annulé si l'adversaire capture ou si le coup n'est plus possible.",
-                  "While the opponent is thinking, you can play your next move in advance. It is cancelled if the opponent captures or the move is no longer legal."),
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
-            ),
-            value: premove,
-            onChanged: (v) => setState(() => premove = v),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            activeColor: _dGold,
-            title: Text(tr('Partie privée', 'Private game'),
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.w800)),
-            subtitle: Text(
-              tr('Invisible dans la liste : on la rejoint avec un code',
-                  'Hidden from the list: join with a code'),
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
-            ),
-            value: privateRoom,
-            onChanged: (v) => setState(() => privateRoom = v),
-          ),
-          SizedBox(
-            height: 50,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF22B14C),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: (busy || !_stakesOk) ? null : _create,
-              child: Text(busy
-                  ? tr('Patiente...', 'Please wait...')
-                  : tr('Créer la partie', 'Create the game')),
-            ),
-          ),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                error!,
-                style: const TextStyle(
-                  color: Color(0xFFFF8A80),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
           ],
         ],
       ),
