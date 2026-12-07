@@ -36,7 +36,6 @@ import 'painters.dart';
 import 'rejouer.dart';
 import 'promo_screen.dart';
 import 'share_game.dart';
-import 'shop.dart';
 import 'backdrop.dart';
 import 'damier.dart';
 import 'dice_ui.dart';
@@ -1150,9 +1149,6 @@ class _HomeShellState extends State<_HomeShell> {
       Padding(
         padding: const EdgeInsets.fromLTRB(11, 0, 11, 0),
         child: Row(children: [
-          _miniTile(Icons.shopping_cart_rounded, const Color(0xFF1B3FBF), tr('Boutique', 'Shop'),
-              tr('Vies et dés', 'Lives & dice'),
-              () => _h._requireLogin(context, (_) => const ShopScreen())),
           _miniTile(Icons.handshake_rounded, const Color(0xFF1B3FBF), tr('Parrainage', 'Referral'),
               tr('Bonus', 'Bonus'),
               () => _h._requireLogin(context, (_) => const PromoScreen())),
@@ -1231,8 +1227,6 @@ class _HomeShellState extends State<_HomeShell> {
             (_) => const WithdrawScreen()),
         _walletRow(Icons.swap_horiz, tr('Transférer', 'Transfer'), tr('Envoyer à un joueur', 'Send to a player'),
             (_) => const TransferScreen()),
-        _walletRow(Icons.storefront, tr('Boutique', 'Shop'), tr('Vies et dés personnalisés', 'Lives and custom dice'),
-            (_) => const ShopScreen()),
         _walletRow(Icons.receipt_long, tr('Historique', 'History'), tr('Dépôts, retraits, gains', 'Deposits, withdrawals, wins'),
             (_) => const TxHistoryScreen()),
         _walletRow(Icons.card_giftcard, tr('Bonus et parrainage', 'Bonus and referral'), tr('Code promo, lien de parrainage', 'Promo code, referral link'),
@@ -1496,8 +1490,6 @@ class _MenuPage extends StatelessWidget {
       _tile(tr('Tournois', 'Tournaments'), Icons.emoji_events_rounded,
           const [Color(0xFF3DBE4A), Color(0xFF1B7A2A)], () => _go(context, (_) => const TournamentsScreen()),
           iconColor: const Color(0xFFFFD54F)),
-      _tile(tr('Boutique', 'Shop'), Icons.shopping_cart_outlined, const [Color(0xFFFFA726), Color(0xFFD25A00)],
-          () => _go(context, (_) => const ShopScreen())),
       _tile(tr('Communauté', 'Community'), Icons.groups_rounded, const [Color(0xFF26C6DA), Color(0xFF0288A8)],
           () => _go(context, (_) => const MyCityScreen())),
       _tile(tr('Statistiques', 'Statistics'), Icons.bar_chart_rounded, const [Color(0xFFB03BD6), Color(0xFF6A1B9A)],

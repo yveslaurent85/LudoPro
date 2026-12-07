@@ -34,7 +34,7 @@ void showRulesDialog(BuildContext context, String title, String text) {
 const String kLudoRules =
     'But : amener tous tes pions jusqu\'à l\'arrivée (56 cases à parcourir) '
     'avant les autres.\n\n'
-    'Départ : il faut un 6 pour sortir un pion de la base. Quand tous tes pions sont à la base, le 6 sort plus souvent (2 chances sur 5) (sauf avec les '
+    'Départ : il faut un 6 pour sortir un pion de la base. Quand tous tes pions sont à la base, le 6 sort plus souvent (2 chances sur 5). Au finish, quand il ne te reste qu\'un pion dans le couloir final, le chiffre exact pour arriver sort plus souvent : tu finis en 4 lancers au plus dans presque tous les cas (sauf avec les '
     'options « Position 54 » ou « Départ sur la case de départ », où les '
     'pions sont déjà sur le plateau).\n\n'
     'Déplacement : on avance son pion du nombre indiqué par le dé. À '
@@ -55,45 +55,11 @@ const String kLudoRules =
     'Un joueur déconnecté perd aussi une vie à chaque tour joué à sa place.\n\n'
     'Forfait : quand tu n\'as plus aucune vie, tu es déclaré forfait : tes '
     'pions sortent du jeu, tu perds ta mise et la partie continue sans toi. '
-    'Il est impossible de regagner des vies pendant une partie.\n\n'
-    'Boutique : tu peux acheter des vies supplémentaires : 1 vie pour 50 FCFA, '
-    '3 vies pour 100 FCFA, 5 vies pour 150 FCFA. Les vies achetées sont à toi '
-    'pour toujours : elles s\'ajoutent à tes 5 vies de départ dans toutes tes '
-    'parties (par exemple, 5 vies achetées = 10 vies par partie).\n\n'
-    'Dés personnalisés : la boutique propose aussi des dés de couleur à '
-    '50 FCFA le dé, à toi pour toujours. Le dé que tu choisis est celui que '
-    'tes adversaires voient quand tu lances.';
-
-/// Règles propres au LUDO AFRICAIN (en plus du règlement du Ludo).
-const String kLudoAfricainExtra =
-    'LUDO AFRICAIN — règles particulières\n\n'
-    '1. Sortie de la base : comme au Ludo King, il faut un 6 pour sortir un pion.\n\n'
-    '2. Deux lancers à la base : quand TOUS tes pions sont à la base, tu as 2 '
-    'lancers à ton tour (au lieu d\'un seul) pour essayer de sortir un pion. '
-    'Si le 1er lancer n\'est pas un 6, tu lances une 2e fois. Si aucun des deux '
-    'n\'est un 6, le tour passe au joueur suivant. Un 6 te fait sortir un pion '
-    'et te donne un nouveau lancer, comme d\'habitude.\n\n'
-    '3. Double 1 : si, avec tous tes pions à la base, tu fais 1 au 1er lancer '
-    'puis 1 au 2e lancer, tu gagnes la partie directement. La partie s\'arrête '
-    'tout de suite et tu reçois la cagnotte (moins la commission de Ludo Prestige), '
-    'comme un vainqueur normal.\n\n'
-    '4. Rejeu en position 54 : après une victoire par double 1, une nouvelle '
-    'partie démarre automatiquement avec les mêmes joueurs, en position 54 '
-    '(2 pions chacun, déjà sur le plateau près du centre). Chaque joueur '
-    'repaie la même mise : une nouvelle cagnotte est créée. Si un joueur n\'a '
-    'pas assez de solde, le rejeu est annulé.\n\n'
-    '5. Fin de la série : si le joueur du double 1 gagne encore la partie en '
-    'position 54, on rejoue en position 54 (mise débitée à nouveau). Dès '
-    'qu\'un AUTRE joueur gagne une partie en position 54, la partie suivante '
-    'est une partie normale avec les réglages de départ de la salle. Dans une '
-    'partie normale, un nouveau double 1 relance la série.\n\n'
-    'Les vies, la boutique et le forfait (voir plus haut) s\'appliquent aussi '
-    'au Ludo Africain. Le Ludo King garde le règlement classique, sans les '
-    'règles 2 à 5.';
+    'Il est impossible de regagner des vies pendant une partie.';
 
 /// Règlement du Ludo selon la version choisie.
 String ludoRulesFor(String variant) =>
-    variant == 'africain' ? '$kLudoRules\n\n$kLudoAfricainExtra' : kLudoRules;
+    kLudoRules;
 
 const String kDeuxDesRules =
     'But : faire le plus grand total avec tes dés.\n\n'
@@ -249,7 +215,7 @@ String rulesTitle(String key) {
 String rulesBody(String key) {
   switch (key) {
     case 'ludo':
-      return 'LUDO KING\n\n$kLudoRules\n\n————————\n\n$kLudoAfricainExtra';
+      return 'LUDO PRESTIGE\n\n$kLudoRules';
     case 'deuxdes':
       return kDeuxDesRules;
     case 'tiah':
