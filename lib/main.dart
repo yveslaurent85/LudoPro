@@ -860,7 +860,10 @@ class _HomeShellState extends State<_HomeShell> {
                               fontSize: 17,
                               fontWeight: FontWeight.w900,
                               shadows: [Shadow(color: Colors.black38, blurRadius: 4, offset: Offset(0, 1))])),
-                      GestureDetector(
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: GestureDetector(
                         onTap: () => Navigator.of(context)
                             .push(MaterialPageRoute<void>(builder: (_) => const DepositScreen())),
                         child: Container(
@@ -888,11 +891,18 @@ class _HomeShellState extends State<_HomeShell> {
                           ]),
                         ),
                       ),
+                      ),
                     ]),
             ),
-            Container(
-              decoration: BoxDecoration(color: Colors.white.withOpacity(0.92), borderRadius: BorderRadius.circular(20)),
-              child: const LanguageSwitcher(),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 130),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Container(
+                  decoration: BoxDecoration(color: Colors.white.withOpacity(0.92), borderRadius: BorderRadius.circular(20)),
+                  child: const LanguageSwitcher(),
+                ),
+              ),
             ),
             const SizedBox(width: 8),
             Material(
@@ -1919,7 +1929,7 @@ class _GamesGrid extends StatelessWidget {
   /// Accueil : remplit la hauteur disponible, sans défilement.
   final bool fit;
 
-  /// 'home' : Ludo et Dés, Cartes, Paris ; 'ludodes' : Ludo + Deux dés ; 'cartes' : jeux de cartes.
+  /// 'home' : Ludo et Dés, Cartes, Paris, Damier ; 'ludodes' : Ludo + Deux dés ; 'cartes' : jeux de cartes.
   final String section;
 
   final VoidCallback onLocal;
@@ -2057,7 +2067,13 @@ class _GamesGrid extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 10),
-        Expanded(child: t[2]),
+        Expanded(
+          child: Row(children: [
+            Expanded(child: t[2]),
+            const SizedBox(width: 10),
+            Expanded(child: t[3]),
+          ]),
+        ),
       ]);
     }
     return LayoutBuilder(builder: (context, box) {
