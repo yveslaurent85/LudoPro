@@ -3077,7 +3077,7 @@ class _DamierHubState extends State<_DamierHub> {
 
           final last = step == 3;
           return SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.92,
+            height: MediaQuery.of(ctx).size.height * 0.80,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: Column(children: [

@@ -1952,13 +1952,6 @@ class _GamesGrid extends StatelessWidget {
           subtitle: tr('Lance deux dés, défie les autres', 'Roll two dice, challenge others'),
           onTap: () => requireLogin(context, (_) => const DeuxDesPage()),
         ),
-        _GameTile(
-          color: const Color(0xFF6D4C41),
-          icon: Icons.grid_on_rounded,
-          title: 'Damier',
-          subtitle: tr('Dames 10x10 · présentiel ou en ligne', 'Draughts 10x10 · face to face or online'),
-          onTap: () => requireLogin(context, (_) => const DamierPage()),
-        ),
         ];
       case 'cartes':
         return [
@@ -2039,6 +2032,13 @@ class _GamesGrid extends StatelessWidget {
           subtitle: tr('Sports · Courses', 'Sports · Races'),
           badge: tr('NOUVEAU', 'NEW'),
           onTap: () => requireLogin(context, (_) => const ParisParDerrierePage()),
+        ),
+        _GameTile(
+          color: const Color(0xFF6D4C41),
+          icon: Icons.grid_on_rounded,
+          title: 'Damier',
+          subtitle: tr('Dames 10x10 · présentiel ou en ligne', 'Draughts 10x10 · face to face or online'),
+          onTap: () => requireLogin(context, (_) => const DamierPage()),
         ),
         ];
     }
