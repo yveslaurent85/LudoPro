@@ -4332,7 +4332,8 @@ async function adminCashierLog({ uid, data, env }) {
       byUid: String(d.uid || ''),
       role: String(d.role || ''),
       kind: String(d.kind || ''),
-      player: String(d.playerName || ''),
+      player: String(d.playerName || '') + (d.phone ? ` · ${String(d.phone)}` : ''),
+      phone: String(d.phone || ''),
       amount: intOr(d.amount, 0),
       action: String(d.action || ''),
       at: typeof d.createdAt === 'string' ? d.createdAt : null,
@@ -5121,7 +5122,7 @@ async function smsCreditDeposit(env, depId, smsId) {
     tx.write(`manualDeposits/${depId}`, { set: { status: 'credited', closedBy: 'sms-gateway', closedByRole: 'auto' }, serverTime: ['closedAt'] });
     tx.write(`cashierLog/${newId()}`, {
       create: true,
-      set: { uid: 'sms-gateway', role: 'auto', byName: 'SMS MTN', kind: 'deposit', reqId: depId, playerUid: String(d.uid || ''), playerName: String(d.name || ''), amount: intOr(d.amount, 0), action: 'credited' },
+      set: { uid: 'sms-gateway', role: 'auto', byName: 'SMS MTN', kind: 'deposit', reqId: depId, playerUid: String(d.uid || ''), playerName: String(d.name || ''), phone: String(d.phone || ''), amount: intOr(d.amount, 0), action: 'credited' },
       serverTime: ['createdAt'],
     });
     if (smsId) tx.write(`smsInbox/${smsId}`, { set: { status: 'matched', depositId: depId } });
@@ -5271,6 +5272,17 @@ async function payoutNext(request, env) {
   return asText ? txt('NONE') : json({ ok: true, job: null });
 }
 
+/** Route /sms/payout-last : texte « RETRAIT nom numéro montant » du dernier retrait réclamé (pour le journal MacroDroid). */
+async function payoutLast(request, env) {
+  if (!gatewayAuthOk(request, env)) return json({ error: 'Refusé.' }, 403);
+  const txt = (t) => new Response(t, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const claimed = await queryDocs(env, 'manualWithdrawals', eqFilter('auto', 'claimed'), 50).catch(() => []);
+  claimed.sort((a, b) => String(b.claimedAt || '').localeCompare(String(a.claimedAt || '')));
+  const c = claimed[0];
+  if (!c) return txt('RETRAIT aucun');
+  return txt(`RETRAIT ${String(c.name || '?')} ${String(c.phone || '')} ${intOr(c.amount, 0)} FCFA`);
+}
+
 /** SMS de confirmation d'un envoi MTN : même montant et même numéro qu'un retrait « claimed ». */
 function smsParseSent(text) {
   const t = String(text || '').replace(/\s+/g, ' ');
@@ -5300,7 +5312,7 @@ async function smsPayoutConfirm(env, body, smsId) {
       tx.write(`manualWithdrawals/${c.id}`, { set: { status: 'paid', auto: 'done', closedBy: 'sms-gateway', closedByRole: 'auto', txId: s.txId }, serverTime: ['closedAt'] });
       tx.write(`cashierLog/${newId()}`, {
         create: true,
-        set: { uid: 'sms-gateway', role: 'auto', byName: 'Retrait MTN auto', kind: 'withdrawal', reqId: c.id, playerUid: String(d.uid || ''), playerName: String(d.name || ''), amount: intOr(d.amount, 0), action: 'paid' },
+        set: { uid: 'sms-gateway', role: 'auto', byName: 'Retrait MTN auto', kind: 'withdrawal', reqId: c.id, playerUid: String(d.uid || ''), playerName: String(d.name || ''), phone: String(d.phone || ''), amount: intOr(d.amount, 0), action: 'paid' },
         serverTime: ['createdAt'],
       });
       if (smsId) tx.write(`smsInbox/${smsId}`, { set: { status: 'payout', withdrawalId: c.id } });
@@ -5377,6 +5389,7 @@ async function adminManualDecideCore({ uid, data, env }) {
         reqId: id,
         playerUid: String(d.uid || ''),
         playerName: String(d.name || ''),
+        phone: String(d.phone || ''),
         amount: intOr(d.amount, 0),
         action: status,
       },
@@ -11236,6 +11249,7 @@ export default {
     if (p0 === 'backup/dump') return backupDump(request, env);
     if (p0 === 'sms/mtn') return smsGateway(request, env);
     if (p0 === 'sms/payout-next') return payoutNext(request, env);
+    if (p0 === 'sms/payout-last') return payoutLast(request, env);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (request.method !== 'POST') {
