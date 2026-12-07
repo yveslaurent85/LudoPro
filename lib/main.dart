@@ -1149,42 +1149,55 @@ class _HomeShellState extends State<_HomeShell> {
         ),
       );
 
+  /// Tuile d'accueil dessinée (image nette) : appuyer ouvre le jeu.
+  Widget _imgTile(String name, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Image.asset('assets/$name.png',
+            width: double.infinity, fit: BoxFit.fitWidth, filterQuality: FilterQuality.high),
+      );
+
   Widget _homeTab() {
-    final head = <Widget>[
-      const UpdateChecker(),
-      const WhatsAppInvite(),
-      Stack(children: [
-        Padding(padding: const EdgeInsets.only(top: 52), child: _heroLogo()),
-        Positioned(top: 0, left: 0, right: 0, child: _topBar()),
-      ]),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(11, 0, 11, 0),
-        child: Row(children: [
-          _miniTile(Icons.handshake_rounded, const Color(0xFF1B3FBF), tr('Parrainage', 'Referral'),
-              tr('Bonus', 'Bonus'),
-              () => _h._requireLogin(context, (_) => const PromoScreen())),
-        ]),
-      ),
-      if (firebaseReady) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 0), child: ResumeBanner()),
-      const SizedBox(height: 10),
-    ];
+    final grid = _GamesGrid(onLocal: () => _h._openLocal(context), requireLogin: _h._requireLogin);
     return LayoutBuilder(builder: (context, box) {
-      if (box.maxHeight < 820) {
-        // très petit écran : on garde le défilement
-        return ListView(padding: EdgeInsets.zero, children: [...head, _games(), _footer(), const SizedBox(height: 70)]);
-      }
-      // Tout s'affiche d'un coup : les jeux prennent la place restante.
-      return Column(children: [
-        ...head,
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _GamesGrid(onLocal: () => _h._openLocal(context), requireLogin: _h._requireLogin, fit: true),
+      return SingleChildScrollView(
+        physics: const ClampingScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: IntrinsicHeight(
+            child: Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              const UpdateChecker(),
+              const WhatsAppInvite(),
+              Stack(children: [
+                Padding(padding: const EdgeInsets.only(top: 52), child: _heroLogo()),
+                Positioned(top: 0, left: 0, right: 0, child: _topBar()),
+              ]),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Column(children: [
+                  _imgTile('home_parrainage', () => _h._requireLogin(context, (_) => const PromoScreen())),
+                  const SizedBox(height: 8),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: _imgTile('home_t_ludo', () => grid.tapHome(context, 0))),
+                    const SizedBox(width: 8),
+                    Expanded(child: _imgTile('home_t_cartes', () => grid.tapHome(context, 1))),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: _imgTile('home_t_paris', () => grid.tapHome(context, 2))),
+                    const SizedBox(width: 8),
+                    Expanded(child: _imgTile('home_t_damier', () => grid.tapHome(context, 3))),
+                  ]),
+                  const SizedBox(height: 8),
+                  _imgTile('home_whatsapp', () => openWhatsAppGroup(context)),
+                  if (firebaseReady)
+                    const Padding(padding: EdgeInsets.only(top: 8), child: ResumeBanner()),
+                ]),
+              ),
+              const SizedBox(height: 90),
+            ]),
           ),
         ),
-        _footer(),
-        const SizedBox(height: 90),
-      ]);
+      );
     });
   }
 
@@ -1939,6 +1952,12 @@ class _GamesGrid extends StatelessWidget {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
+
+  /// Accueil : ouvre la tuile n° [i] (0 Ludo, 1 Cartes, 2 Paris, 3 Damier).
+  void tapHome(BuildContext context, int i) {
+    final t = _tiles(context)[i];
+    if (t is _GameTile) t.onTap?.call();
+  }
 
   List<Widget> _tiles(BuildContext context) {
     switch (section) {
