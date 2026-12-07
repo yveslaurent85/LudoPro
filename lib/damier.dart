@@ -327,7 +327,20 @@ class DamierGame {
     for (final x in hist) {
       if (x == h) same++;
     }
-    if (same >= 3) {
+    // Un roi contre un roi : aucun des deux ne peut gagner → nul immédiat.
+    final c0 = count(0), c1 = count(1);
+    bool lonelyKings = false;
+    if (c0 == 1 && c1 == 1) {
+      lonelyKings = true;
+      for (final p in board) {
+        if (p != 0 && !DamierEngine.isKing(p)) lonelyKings = false;
+      }
+    }
+    if (lonelyKings) {
+      over = true;
+      winners = [0, 1];
+      reason = 'material';
+    } else if (same >= 3) {
       over = true;
       winners = [0, 1];
       reason = 'repeat';
@@ -1457,6 +1470,8 @@ class _DResultPanel extends StatelessWidget {
             '25 king moves without a capture.');
       case 'cap':
         return tr('Limite de 300 coups atteinte.', '300-move limit reached.');
+      case 'material':
+        return tr('Un roi contre un roi : nul.', 'King against king: draw.');
       case 'agree':
         return tr('Nul accepté par les deux joueurs.', 'Draw agreed by both players.');
     }
@@ -2348,6 +2363,7 @@ class _DamierHubState extends State<_DamierHub> {
   bool premove = false; // coups anticipés autorisés
   int timeMin = 5; // mon temps de réflexion (minutes)
   int timeOpp = 5; // temps de l'adversaire (minutes)
+  bool sameTime = true; // même temps pour les deux joueurs (par défaut)
   int incSec = 2; // secondes ajoutées après chaque coup
   int hSeat = -1; // qui joue avec des pions en moins (-1 personne, 0 moi, 1 adversaire)
   int hN = 2; // nombre de pions en moins
@@ -2973,9 +2989,29 @@ class _DamierHubState extends State<_DamierHub> {
             body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               head(Icons.timer_outlined, tr('Temps de jeu', 'Time control')),
               lbl(tr('Mon temps', 'My time')),
-              chips([for (int m = 1; m <= 10; m++) m], timeMin, 'min', (v) => upd(() => timeMin = v)),
-              lbl(tr("Temps de l'adversaire", "Opponent's time")),
-              chips([for (int m = 1; m <= 10; m++) m], timeOpp, 'min', (v) => upd(() => timeOpp = v)),
+              chips([for (int m = 1; m <= 10; m++) m], timeMin, 'min', (v) => upd(() {
+                    timeMin = v;
+                    if (sameTime) timeOpp = v;
+                  })),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: green,
+                title: Text(tr("Même temps pour l'adversaire", 'Same time for the opponent'),
+                    style: const TextStyle(color: ink, fontWeight: FontWeight.w800)),
+                subtitle: Text(
+                    tr('Activé : les deux joueurs ont le même temps. Désactive pour régler un temps différent.',
+                        'On: both players get the same time. Turn off to set a different one.'),
+                    style: const TextStyle(color: grey)),
+                value: sameTime,
+                onChanged: (v) => upd(() {
+                  sameTime = v;
+                  if (v) timeOpp = timeMin;
+                }),
+              ),
+              if (!sameTime) ...[
+                lbl(tr("Temps de l'adversaire", "Opponent's time")),
+                chips([for (int m = 1; m <= 10; m++) m], timeOpp, 'min', (v) => upd(() => timeOpp = v)),
+              ],
               lbl(tr('Bonus après chaque coup', 'Bonus after each move')),
               chips([for (int b = 0; b <= 5; b++) b], incSec, 's', (v) => upd(() => incSec = v)),
               const SizedBox(height: 10),
@@ -3903,7 +3939,7 @@ class _DamierRoomState extends State<_DamierRoom> {
         if (d['status'] == 'waiting') return _waiting(d, players, user.uid);
 
         final g = DamierGame.fromDoc(d);
-        if (g.moveN != _seenMove) {
+        if (g.moveN > _seenMove || (_seenMove > g.moveN + 50)) {
           _seenMove = g.moveN;
           _stamp = DateTime.now();
           _left = kDamierTurnSecs;
