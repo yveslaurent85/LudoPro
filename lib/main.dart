@@ -38,6 +38,7 @@ import 'promo_screen.dart';
 import 'share_game.dart';
 import 'backdrop.dart';
 import 'damier.dart';
+import 'shop.dart' show diceSkinColor;
 import 'dice_ui.dart';
 import 'ludo_bets.dart';
 import 'local_alerts.dart';
