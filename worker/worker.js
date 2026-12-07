@@ -4769,6 +4769,9 @@ const MTN_USSD_TEMPLATE = '*126*4*{code}*{amount}#';
 const MANUAL_DEPOSIT_MIN = 100;
 const MANUAL_DEPOSIT_MAX = 250000;
 const MANUAL_WITHDRAW_MIN = 500;
+const WITHDRAW_FEE_PERCENT = 2; // frais de retrait : crédités à la caisse admin (retirable dès HOUSE_WITHDRAW_MIN)
+const withdrawFee = (a) => Math.max(1, Math.ceil((a * WITHDRAW_FEE_PERCENT) / 100));
+const netOf = (d) => Math.max(0, intOr(d.net, intOr(d.amount, 0))); // montant réellement envoyé
 const MANUAL_WITHDRAW_MAX = 250000;
 const MANUAL_MAX_PENDING_DEPOSITS = 5;
 const MANUAL_MAX_PENDING_WITHDRAWALS = 3;
@@ -4790,6 +4793,8 @@ function manualPublic(d) {
   return {
     id: d.id,
     amount: intOr(d.amount, 0),
+    fee: intOr(d.fee, 0),
+    net: netOf(d),
     phone: typeof d.phone === 'string' ? d.phone : '',
     txRef: typeof d.txRef === 'string' ? d.txRef : '',
     operator: d.operator === 'mtn' ? 'mtn' : 'orange',
@@ -4913,7 +4918,7 @@ async function manualDepositRequest({ uid, data, env }) {
       serverTime: ['createdAt'],
     });
   });
-  if (operator === 'mtn') later(env, smsTryDeposit(env, id));
+  later(env, smsTryDeposit(env, id));
   const depText = `⬇️ Recharge à confirmer (${operator === 'mtn' ? 'MTN MoMo' : 'Orange Money'})\n${amount} FCFA · ${phone}\nTransaction : ${txRef}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   // ntfy attendu (même chemin que l'alerte « recharge validée », qui fonctionne) ; autres canaux en arrière-plan.
   await ntfyTx(env, uid, 'inbox_tray', depText);
@@ -4944,6 +4949,8 @@ async function manualWithdrawRequest({ uid, data, env }) {
     throw new HttpError('failed-precondition', 'Tu as déjà des retraits en attente.');
   }
   const tokens = amount * TOKENS_PER_XAF;
+  const fee = withdrawFee(amount);
+  const net = amount - fee;
   const id = newId();
   // Retrait MTN automatique : numéro MTN, montant sous le plafond, interrupteur MTN_PAYOUT_AUTO = on.
   const autoOn = await mtnPayoutAutoAllowed(env, phone, amount);
@@ -4956,7 +4963,7 @@ async function manualWithdrawRequest({ uid, data, env }) {
     tx.write(`manualWithdrawals/${id}`, {
       create: true,
       set: {
-        uid, name: typeof me.pseudo === 'string' ? me.pseudo : '', amount, tokens, phone, status: 'pending',
+        uid, name: typeof me.pseudo === 'string' ? me.pseudo : '', amount, fee, net, tokens, phone, status: 'pending',
         ...(autoOn ? { operator: 'mtn', auto: 'queued', autoMode: true } : {}),
       },
       serverTime: ['createdAt'],
@@ -4964,11 +4971,11 @@ async function manualWithdrawRequest({ uid, data, env }) {
     return balanceOf(me) - tokens;
   });
   const witText = autoOn
-    ? `🤖 Retrait MTN automatique en file : ${amount} FCFA vers ${phone}`
-    : `⬆️ Retrait à payer\n${amount} FCFA vers ${phone}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
+    ? `🤖 Retrait MTN automatique en file : ${net} FCFA vers ${phone} (frais ${fee})`
+    : `⬆️ Retrait à payer\n${net} FCFA vers ${phone} (frais ${fee} déjà retenus)\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   await ntfyTx(env, uid, 'outbox_tray', witText);
   later(env, notifyAdmin(env, witText, { skipNtfy: true }));
-  return { id, balance };
+  return { id, balance, fee, net };
 }
 
 /** Mes dernières demandes de recharge et de retrait. */
@@ -4989,6 +4996,7 @@ async function adminManualList({ uid, env }) {
   await accessToken(env);
   const row = (kind) => (d) => ({
     ...manualPublic(d),
+    ...(kind === 'withdrawal' ? { amount: netOf(d), gross: intOr(d.amount, 0) } : {}),
     kind,
     uid: d.uid,
     name: typeof d.name === 'string' ? d.name : '',
@@ -5067,7 +5075,8 @@ async function adminResetBalances({ uid, data, env }) {
 // smsInbox/{hash} : { from, body, status: matched | unmatched | ignored, depositId? }
 
 const SMS_AUTO_MAX = 50000;
-const SMS_SENDER_RE = /mobilemoney|momo|mtn/i;
+const SMS_SENDER_RE = /mobilemoney|momo|mtn|orange|\bOM\b/i;
+const SMS_OPERATORS = ['mtn', 'orange'];
 
 function smsNorm(s) {
   return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -5078,6 +5087,20 @@ function smsNorm(s) {
  *  Your new balance: 129 XAF. Fee was 1 XAF. Financial Transaction Id: 20084194607. External Transaction Id: -. » */
 function smsParse(text) {
   const t = String(text || '').replace(/\s+/g, ' ');
+  // Orange Money : « Succes du paiement du commercant abonne de 696999101 NOM a 659738933 NOM. Les details sont les suivants:
+  // montant de la transaction: 500 FCFA, ID de transaction: SM261124.1651.C58752, frais: 0 FCFA … »
+  if (/succ[eè]s du paiement/i.test(t)) {
+    const oa = t.match(/montant de la transaction\s*:?\s*([\d][\d\s.,]*?)\s*(?:XAF|FCFA|F\s?CFA)/i);
+    let oamount = -1;
+    if (oa) {
+      const raw = oa[1].trim();
+      const dec = raw.match(/^(\d+)[.,]\d{1,2}$/);
+      oamount = dec ? parseInt(dec[1], 10) : parseInt(raw.replace(/[\s.,]/g, ''), 10);
+    }
+    const ox = t.match(/ID de transaction\s*:?\s*([A-Z0-9.]{6,30})/i);
+    const op = t.match(/abonn[ée]\s+de\s+(\+?\d{9,13})/i);
+    return { amount: oamount, txId: ox ? ox[1].replace(/\.$/, '') : '', phone: op ? op[1].replace(/\D/g, '') : '' };
+  }
   const a = t.match(/(?:you have received|vous avez re[çc]u)\s+([\d][\d\s.,]*)\s*(?:XAF|FCFA|F\s?CFA)/i);
   let amount = -1;
   if (a) {
@@ -5107,9 +5130,9 @@ function smsMatches(smsText, dep) {
 async function smsCreditDeposit(env, depId, smsId) {
   const cap = intOr(env.SMS_AUTO_MAX, SMS_AUTO_MAX);
   const pre = await readDoc(env, `manualDeposits/${depId}`);
-  if (!pre || pre.status !== 'pending' || pre.operator !== 'mtn') return false;
+  if (!pre || pre.status !== 'pending' || !SMS_OPERATORS.includes(pre.operator)) return false;
   if (intOr(pre.amount, 0) > cap) {
-    await notifyAdmin(env, `📩 SMS MTN reçu pour ${pre.amount} FCFA (${pre.name || ''}) : au-dessus du plafond automatique, à valider à la main.`).catch(() => {});
+    await notifyAdmin(env, `📩 SMS ${pre.operator === 'orange' ? 'Orange' : 'MTN'} reçu pour ${pre.amount} FCFA (${pre.name || ''}) : au-dessus du plafond automatique, à valider à la main.`).catch(() => {});
     return false;
   }
   const firstFlag = pre.uid ? await isFirstDeposit(env, pre.uid) : false;
@@ -5122,14 +5145,14 @@ async function smsCreditDeposit(env, depId, smsId) {
     tx.write(`manualDeposits/${depId}`, { set: { status: 'credited', closedBy: 'sms-gateway', closedByRole: 'auto' }, serverTime: ['closedAt'] });
     tx.write(`cashierLog/${newId()}`, {
       create: true,
-      set: { uid: 'sms-gateway', role: 'auto', byName: 'SMS MTN', kind: 'deposit', reqId: depId, playerUid: String(d.uid || ''), playerName: String(d.name || ''), phone: String(d.phone || ''), amount: intOr(d.amount, 0), action: 'credited' },
+      set: { uid: 'sms-gateway', role: 'auto', byName: d.operator === 'orange' ? 'SMS Orange' : 'SMS MTN', kind: 'deposit', reqId: depId, playerUid: String(d.uid || ''), playerName: String(d.name || ''), phone: String(d.phone || ''), amount: intOr(d.amount, 0), action: 'credited' },
       serverTime: ['createdAt'],
     });
     if (smsId) tx.write(`smsInbox/${smsId}`, { set: { status: 'matched', depositId: depId } });
     return true;
   });
   if (ok) {
-    await ntfyTx(env, pre.uid, 'white_check_mark', `💰 Recharge MTN créditée automatiquement : +${fcfaText(pre.amount)}`).catch(() => {});
+    await ntfyTx(env, pre.uid, 'white_check_mark', `💰 Recharge ${pre.operator === 'orange' ? 'Orange' : 'MTN'} créditée automatiquement : +${fcfaText(pre.amount)}`).catch(() => {});
     try { await pushToUser(env, pre.uid, '💰 Recharge créditée', `+${pre.amount} FCFA ont été ajoutés à ton solde.`); } catch (_) {}
   }
   return ok;
@@ -5138,7 +5161,7 @@ async function smsCreditDeposit(env, depId, smsId) {
 /** Une recharge vient d'être déclarée : le SMS est-il déjà arrivé ? */
 async function smsTryDeposit(env, depId) {
   const dep = await readDoc(env, `manualDeposits/${depId}`);
-  if (!dep || dep.status !== 'pending' || dep.operator !== 'mtn') return false;
+  if (!dep || dep.status !== 'pending' || !SMS_OPERATORS.includes(dep.operator)) return false;
   const inbox = await queryDocs(env, 'smsInbox', eqFilter('status', 'unmatched'), 100).catch(() => []);
   for (const s of inbox) {
     if (smsMatches(s.body, dep)) return smsCreditDeposit(env, depId, s.id);
@@ -5179,7 +5202,7 @@ async function smsGateway(request, env) {
   const pend = await queryDocs(env, 'manualDeposits', eqFilter('status', 'pending'), 200);
   let credited = false;
   for (const dep of pend) {
-    if (dep.operator === 'mtn' && smsMatches(body, dep)) {
+    if (SMS_OPERATORS.includes(dep.operator) && smsMatches(body, dep)) {
       credited = await smsCreditDeposit(env, dep.id, id);
       if (credited) break;
     }
@@ -5257,7 +5280,7 @@ async function payoutNext(request, env) {
       const d = await tx.get(`manualWithdrawals/${q.id}`);
       if (!d || d.status !== 'pending' || d.auto !== 'queued') return null;
       tx.write(`manualWithdrawals/${q.id}`, { set: { auto: 'claimed' }, serverTime: ['claimedAt'] });
-      return { id: q.id, phone: String(d.phone || ''), amount: intOr(d.amount, 0) };
+      return { id: q.id, phone: String(d.phone || ''), amount: netOf(d) };
     });
     if (job) {
       const p9 = job.phone.replace(/\D/g, '').slice(-9);
@@ -5280,7 +5303,7 @@ async function payoutLast(request, env) {
   claimed.sort((a, b) => String(b.claimedAt || '').localeCompare(String(a.claimedAt || '')));
   const c = claimed[0];
   if (!c) return txt('RETRAIT aucun');
-  return txt(`RETRAIT ${String(c.name || '?')} ${String(c.phone || '')} ${intOr(c.amount, 0)} FCFA`);
+  return txt(`RETRAIT ${String(c.name || '?')} ${String(c.phone || '')} ${netOf(c)} FCFA`);
 }
 
 /** SMS de confirmation d'un envoi MTN : même montant et même numéro qu'un retrait « claimed ». */
@@ -5305,10 +5328,11 @@ async function smsPayoutConfirm(env, body, smsId) {
   const last9 = (v) => String(v || '').replace(/\D/g, '').slice(-9);
   const claimed = await queryDocs(env, 'manualWithdrawals', eqFilter('auto', 'claimed'), 50).catch(() => []);
   for (const c of claimed) {
-    if (c.status !== 'pending' || intOr(c.amount, -1) !== s.amount || last9(c.phone) !== last9(s.phone)) continue;
+    if (c.status !== 'pending' || netOf(c) !== s.amount || last9(c.phone) !== last9(s.phone)) continue;
     const ok = await runTx(env, async (tx) => {
       const d = await tx.get(`manualWithdrawals/${c.id}`);
       if (!d || d.status !== 'pending' || d.auto !== 'claimed') return false;
+      await houseAdd(tx, intOr(d.fee, 0));
       tx.write(`manualWithdrawals/${c.id}`, { set: { status: 'paid', auto: 'done', closedBy: 'sms-gateway', closedByRole: 'auto', txId: s.txId }, serverTime: ['closedAt'] });
       tx.write(`cashierLog/${newId()}`, {
         create: true,
@@ -5375,6 +5399,7 @@ async function adminManualDecideCore({ uid, data, env }) {
       }
     } else {
       status = approve ? 'paid' : 'rejected';
+      if (approve) await houseAdd(tx, intOr(d.fee, 0));
       if (!approve) tx.write(`users/${d.uid}`, { incr: { balance: tokens } }); // remboursé
     }
     tx.write(path, { set: { status, closedBy: uid, closedByRole: role }, serverTime: ['closedAt'] });
