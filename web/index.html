@@ -57,7 +57,7 @@
     #katika-fs:hover { opacity: 1; }
     #katika-fs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     #katika-mu {
-      position: fixed; top: 6px; left: 58px; z-index: 2147483000;
+      position: fixed; top: calc(env(safe-area-inset-top, 0px) + 70px); right: 18px; left: auto; z-index: 2147483000;
       width: 40px; height: 40px; border-radius: 50%; border: 2px solid #FFC21A;
       background: rgba(6, 26, 102, 0.9); color: #FFC21A; cursor: pointer; padding: 0;
       display: flex; align-items: center; justify-content: center; opacity: 1;
