@@ -46,15 +46,7 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
   }
 
   Future<void> _load() async {
-    try {
-      final sp = await Wallet.sebpayInfo();
-      if (mounted && sp['enabled'] == true) {
-        setState(() {
-          sebpayOn = true;
-          auto = true;
-        });
-      }
-    } catch (_) {}
+    // Retrait « International » (SebPay) masqué : seul le retrait Local Cameroun est proposé.
     try {
       final info = await Wallet.manualInfo();
       if (mounted) {
@@ -96,8 +88,8 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
       return;
     }
     if (!RegExp(r'^(237)?6\d{8}$').hasMatch(phone)) {
-      setState(() => error = tr('Numéro Orange Money invalide (ex : 690000000).',
-          'Invalid Orange Money number (e.g. 690000000).'));
+      setState(() => error = tr('Numéro Mobile Money invalide (ex : 690000000).',
+          'Invalid Mobile Money number (e.g. 690000000).'));
       return;
     }
     final ok = await showDialog<bool>(
@@ -267,7 +259,7 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
                     else ...[
                     _card([
                       Text(
-                        tr('Retirer vers Orange Money', 'Withdraw to Orange Money'),
+                        tr('Retirer vers Orange Money ou MTN MoMo', 'Withdraw to Orange Money or MTN MoMo'),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 16,
@@ -325,8 +317,8 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
                         keyboardType: TextInputType.phone,
                         style: const TextStyle(color: Colors.white),
                         decoration: _dec(
-                            tr('Ton numéro Orange Money (ex : 690000000)',
-                                'Your Orange Money number (e.g. 690000000)'),
+                            tr('Ton numéro Orange Money ou MTN MoMo (ex : 690000000)',
+                                'Your Orange Money or MTN MoMo number (e.g. 690000000)'),
                             Icons.phone_android),
                       ),
                       if (error != null)
