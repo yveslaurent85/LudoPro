@@ -425,6 +425,7 @@ class _DamierBoardViewState extends State<DamierBoardView>
 
   int _sel = -1;
   List<int> _steps = [];
+  bool _skipAnim = false; // mon propre coup : pas d'animation (affichage immédiat)
 
   @override
   void initState() {
@@ -463,7 +464,9 @@ class _DamierBoardViewState extends State<DamierBoardView>
     }
     _sel = -1;
     _steps = [];
-    final oneStep = widget.moveN == old.moveN + 1 && !_animating;
+    final mine = _skipAnim;
+    _skipAnim = false;
+    final oneStep = widget.moveN == old.moveN + 1 && !_animating && !mine;
     if (_animating) _anim.stop();
     if (oneStep && widget.lastPath.isNotEmpty && widget.lastFrom >= 0) {
       _animBoard = List<int>.from(_prev);
@@ -473,7 +476,7 @@ class _DamierBoardViewState extends State<DamierBoardView>
       _animPath = List<int>.from(widget.lastPath);
       _animCaps = List<int>.from(widget.lastCaps);
       _animating = true;
-      final ms = min(1800, 220 * _animPath.length + 120);
+      final ms = min(1000, 140 * _animPath.length + 60);
       _anim.duration = Duration(milliseconds: ms);
       _anim.forward(from: 0);
       HapticFeedback.selectionClick();
@@ -547,6 +550,7 @@ class _DamierBoardViewState extends State<DamierBoardView>
         _sel = -1;
         _steps = [];
       });
+      _skipAnim = true;
       widget.onMove(done);
     } else {
       setState(() => _steps = steps);
@@ -1193,7 +1197,7 @@ String _dRulesText() => tr(
           'same piece cannot be jumped twice.\n'
           'You lose if you cannot move (no pieces left or blocked).\n'
           'Draw: same position 3 times, 25 king moves without a capture or '
-          'a man move, or 300 moves.',
+          'a man move, or 300 moves. A draw can also be offered and accepted.',
     );
 
 void _dShowRules(BuildContext context) {
@@ -1453,6 +1457,8 @@ class _DResultPanel extends StatelessWidget {
             '25 king moves without a capture.');
       case 'cap':
         return tr('Limite de 300 coups atteinte.', '300-move limit reached.');
+      case 'agree':
+        return tr('Nul accepté par les deux joueurs.', 'Draw agreed by both players.');
     }
     return '';
   }
@@ -2371,12 +2377,13 @@ class _DamierHubState extends State<_DamierHub> {
     super.dispose();
   }
 
-  void _open(String id, {bool spectate = false}) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+  Future<void> _open(String id, {bool spectate = false}) async {
+    final r = await Navigator.of(context).push<Object?>(
+      MaterialPageRoute<Object?>(
         builder: (_) => _DamierRoom(roomId: id, spectate: spectate),
       ),
     );
+    if (r == 'rematch' && mounted && !spectate) _openCreateSheet();
   }
 
   Future<int> _myBalance() async {
@@ -2807,7 +2814,7 @@ class _DamierHubState extends State<_DamierHub> {
                 child: child,
               );
 
-          Widget drop<T>(T value, List<DropdownMenuItem<T>> items, ValueChanged<T?> on) =>
+          Widget drop<T>(T value, List<DropdownMenuItem<T>> items, ValueChanged<T?>? on) =>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
@@ -3021,8 +3028,9 @@ class _DamierHubState extends State<_DamierHub> {
                 DropdownMenuItem<int>(
                   value: i,
                   child: Text(_kDrawFreqs[i][1] == 1
-                      ? tr('À chaque nul', 'Every draw')
-                      : '${_kDrawFreqs[i][0]} / ${_kDrawFreqs[i][1]}'),
+                      ? tr('À chaque nul (1/1)', 'Every draw (1/1)')
+                      : tr('${_kDrawFreqs[i][0]}/${_kDrawFreqs[i][1]} · ${_kDrawFreqs[i][0]} chance${_kDrawFreqs[i][0] > 1 ? 's' : ''} sur ${_kDrawFreqs[i][1]}',
+                          '${_kDrawFreqs[i][0]}/${_kDrawFreqs[i][1]} · ${_kDrawFreqs[i][0]} chance${_kDrawFreqs[i][0] > 1 ? 's' : ''} in ${_kDrawFreqs[i][1]}')),
                 ),
             ];
             int fIdx = _kDrawFreqs.indexWhere((f) => f[0] == drawNum && f[1] == drawDen);
@@ -3041,7 +3049,7 @@ class _DamierHubState extends State<_DamierHub> {
                   ], (v) => upd(() => hSeat = v ?? 1)),
                   lbl(tr('Nombre de pions en moins', 'Number of pieces fewer')),
                   drop<int>(hN, [
-                    for (int n = 1; n <= 8; n++) DropdownMenuItem(value: n, child: Text('−$n')),
+                    for (int n = 0; n <= 8; n++) DropdownMenuItem(value: n, child: Text(n == 0 ? '0' : '−$n')),
                   ], (v) => upd(() => hN = v ?? 2)),
                 ]),
               panel(const Color(0xFF5C8DF0), const Color(0xFFF3F6FD), [
@@ -3057,14 +3065,24 @@ class _DamierHubState extends State<_DamierHub> {
                   DropdownMenuItem(value: 0, child: Text(tr('Je gagne', 'I win'))),
                   DropdownMenuItem(value: 1, child: Text(tr('Mon adversaire gagne', 'My opponent wins'))),
                 ], (v) => upd(() => drawSeat = v ?? -1)),
-                if (drawSeat >= 0) ...[
-                  lbl(tr('Fréquence du nul', 'Draw frequency')),
-                  drop<int>(fIdx, freqItems, (v) => upd(() {
-                        final f = _kDrawFreqs[v ?? 0];
-                        drawNum = f[0];
-                        drawDen = f[1];
-                      })),
-                ],
+                lbl(tr('Fréquence du nul', 'Draw frequency')),
+                drop<int>(fIdx, freqItems, drawSeat < 0
+                    ? null
+                    : (v) => upd(() {
+                          final f = _kDrawFreqs[v ?? 0];
+                          drawNum = f[0];
+                          drawDen = f[1];
+                        })),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                      drawSeat < 0
+                          ? tr('Choisis qui gagne en cas de nul pour régler la fréquence.',
+                              'Choose who wins on a draw to set the frequency.')
+                          : tr('Avec « 1/2 », la règle du nul s\'applique une partie sur deux.',
+                              'With "1/2", the draw rule applies one game in two.'),
+                      style: const TextStyle(color: grey, fontSize: 13)),
+                ),
               ]),
               if (error != null)
                 Padding(
@@ -3519,12 +3537,84 @@ class _DamierRoomState extends State<_DamierRoom> {
         }
         tx.update(_ref, {
           ...g.toDoc(),
+          'drawOffer': -1,
           'miss': miss,
           'mv': mvLog.length > 600 ? mvLog.sublist(mvLog.length - 600) : mvLog,
           if (clock != null) 'clockMs': clock,
           if (g.over) 'status': 'finished',
         });
       });
+    } catch (_) {}
+  }
+
+  /// Coup d'un joueur : affichage immédiat (écriture locale instantanée de Firestore),
+  /// sans attendre l'aller-retour d'une transaction. Repli sur _play en cas d'échec.
+  Future<void> _playFast(int seat, DMove move, int expectMove, int elapsedMs) async {
+    final d = _last;
+    if (d == null || d['over'] == true || d['status'] != 'playing') return;
+    final g = DamierGame.fromDoc(d);
+    if (g.cur != seat || g.moveN != expectMove) return;
+    DMove? chosen;
+    for (final m in g.legal) {
+      if (m.sameAs(move)) {
+        chosen = m;
+        break;
+      }
+    }
+    if (chosen == null) return;
+    final miss = _dIntsOf(d['miss'], [0, 0]);
+    while (miss.length < 2) {
+      miss.add(0);
+    }
+    miss[seat] = 0;
+    final firstMove = g.moveN < 2;
+    final mvLog = ((d['mv'] as List?) ?? const []).map((e) => '$e').toList()
+      ..add([chosen.from, ...chosen.path].join('>'));
+    g.play(chosen);
+    final clock = _clockOf(d);
+    if (clock != null && !firstMove) {
+      final inc = ((d['incSec'] as num?)?.toInt() ?? 0) * 1000;
+      final used = min(max(0, elapsedMs), max(0, clock[seat] - 1));
+      clock[seat] = max(1000, clock[seat] - used + inc);
+    }
+    try {
+      await _ref.update({
+        ...g.toDoc(),
+        'drawOffer': -1,
+        'miss': miss,
+        'mv': mvLog.length > 600 ? mvLog.sublist(mvLog.length - 600) : mvLog,
+        if (clock != null) 'clockMs': clock,
+        if (g.over) 'status': 'finished',
+      });
+    } catch (_) {
+      await _play(seat, move, expectMove, elapsedMs: elapsedMs);
+    }
+  }
+
+  // --- Nul : proposition, acceptation, refus --------------------------------
+  Future<void> _offerDraw(int seat) async {
+    try {
+      await _ref.update({'drawOffer': seat});
+    } catch (_) {}
+  }
+
+  Future<void> _answerDraw(bool accept, int moveN) async {
+    try {
+      if (accept) {
+        await _ref.update({
+          'over': true,
+          'status': 'finished',
+          'winners': [0, 1],
+          'reason': 'agree',
+          'drawOffer': -1,
+          'lastFrom': -1,
+          'lastPath': <int>[],
+          'lastCaps': <int>[],
+          'moveN': moveN + 1,
+        });
+      } else {
+        await _ref.update({'drawOffer': -1, 'drawRefusedAt': moveN});
+      }
     } catch (_) {}
   }
 
@@ -3895,7 +3985,7 @@ class _DamierRoomState extends State<_DamierRoom> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             if (play != null) {
-              _play(seat, play, mv);
+              _playFast(seat, play, mv, 0);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(tr('Coup anticipé annulé.', 'Premove cancelled.')),
@@ -3912,6 +4002,25 @@ class _DamierRoomState extends State<_DamierRoom> {
             !busy;
         final preLegal =
             canPre ? DamierEngine.legal(g.board, seat) : const <DMove>[];
+
+        // --- Nul : alerte, décompte et proposition -----------------------------
+        final offer = (d['drawOffer'] as num?)?.toInt() ?? -1;
+        final refusedAt = (d['drawRefusedAt'] as num?)?.toInt() ?? -100;
+        final h0 = DamierEngine.hash(g.board, g.cur);
+        final repeats = g.hist.where((x) => x == h0).length;
+        final quietMoves = ((kDamierQuietPlies - g.quiet) / 2).ceil();
+        final drawNear = !over && !busy && d['status'] == 'playing' && (g.quiet >= 20 || repeats >= 2);
+        final canOffer = drawNear && seat >= 0 && offer < 0 && g.moveN - refusedAt >= 10;
+        String? drawMsg;
+        if (drawNear) {
+          if (repeats >= 2) {
+            drawMsg = tr('⏳ Position répétée $repeats fois : nul à la 3e répétition.',
+                '⏳ Position repeated $repeats times: draw on the 3rd.');
+          } else {
+            drawMsg = tr('⏳ Partie vers le nul : encore $quietMoves coups sans prise avant nul.',
+                '⏳ Heading for a draw: $quietMoves moves left without a capture.');
+          }
+        }
 
         final tl = clock != null
             ? (g.moveN < 2
@@ -3988,6 +4097,52 @@ class _DamierRoomState extends State<_DamierRoom> {
                             : [_fmtClock(remain(0)), _fmtClock(remain(1))],
                       ),
                     ),
+                    if (drawMsg != null && offer < 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                        child: Text(drawMsg,
+                            style: const TextStyle(
+                                color: Color(0xFFFFE082), fontSize: 13, fontWeight: FontWeight.w800)),
+                      ),
+                    if (offer >= 0 && !over && seat >= 0)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          color: Colors.black38,
+                          border: Border.all(color: _dGold, width: 1.4),
+                        ),
+                        child: offer == seat
+                            ? Text(tr('🤝 Nul proposé : en attente de la réponse de l\'adversaire…',
+                                '🤝 Draw offered: waiting for the opponent…'),
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))
+                            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(tr('🤝 ${names[offer]} propose le nul.', '🤝 ${names[offer]} offers a draw.'),
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                                const SizedBox(height: 6),
+                                Row(children: [
+                                  Expanded(
+                                    child: ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFF22B14C), foregroundColor: Colors.white),
+                                      onPressed: () => _answerDraw(true, g.moveN),
+                                      child: Text(tr('Accepter', 'Accept')),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                          foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+                                      onPressed: () => _answerDraw(false, g.moveN),
+                                      child: Text(tr('Refuser', 'Decline')),
+                                    ),
+                                  ),
+                                ]),
+                              ]),
+                      ),
                     if (camWarn.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
@@ -4036,10 +4191,8 @@ class _DamierRoomState extends State<_DamierRoom> {
                               setState(() => _queued = m);
                               return;
                             }
-                            _play(seat, m, g.moveN,
-                                elapsedMs: DateTime.now()
-                                    .difference(_stamp)
-                                    .inMilliseconds);
+                            _playFast(seat, m, g.moveN,
+                                DateTime.now().difference(_stamp).inMilliseconds);
                           },
                           moveN: g.moveN,
                           lastFrom: g.lastFrom,
@@ -4066,6 +4219,14 @@ class _DamierRoomState extends State<_DamierRoom> {
                               ),
                             ),
                           ),
+                          if (canOffer)
+                            TextButton(
+                              onPressed: () => _offerDraw(seat),
+                              child: Text(
+                                tr('Proposer le nul', 'Offer draw'),
+                                style: const TextStyle(color: Color(0xFFFFE082), fontWeight: FontWeight.w800),
+                              ),
+                            ),
                           if (!over && seat >= 0)
                             TextButton(
                               onPressed: () => _forfeit(seat),
@@ -4102,14 +4263,31 @@ class _DamierRoomState extends State<_DamierRoom> {
                             jackpot: _jackpotShown,
                             extra: Padding(
                               padding: const EdgeInsets.only(top: 10),
-                              child: ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF22B14C),
-                                  foregroundColor: Colors.white,
+                              child: Row(children: [
+                                if (seat >= 0 && !widget.spectate)
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFFFFC21A),
+                                        foregroundColor: const Color(0xFF1A1200),
+                                      ),
+                                      onPressed: () => Navigator.of(context).pop('rematch'),
+                                      icon: const Icon(Icons.replay),
+                                      label: Text(tr('Rejouer', 'Play again')),
+                                    ),
+                                  ),
+                                if (seat >= 0 && !widget.spectate) const SizedBox(width: 10),
+                                Expanded(
+                                  child: ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF22B14C),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    onPressed: () => Navigator.of(context).pop(),
+                                    child: Text(tr('Terminer', 'Finish')),
+                                  ),
                                 ),
-                                onPressed: () => Navigator.of(context).pop(),
-                                child: Text(tr('Terminer', 'Finish')),
-                              ),
+                              ]),
                             ),
                           ),
                         ),

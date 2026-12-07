@@ -77,6 +77,9 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
   }
 
   int get _amount => int.tryParse(amountCtrl.text.trim()) ?? 0;
+  // Frais de retrait : 2 % (arrondi au FCFA supérieur), retenus sur le montant demandé.
+  int get _fee => _amount <= 0 ? 0 : ((_amount * 2 + 99) ~/ 100).clamp(1, _amount);
+  int get _net => _amount - _fee;
 
   Future<void> _send() async {
     if (sending) return;
@@ -97,10 +100,12 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
       builder: (ctx) => AlertDialog(
         title: Text(tr('Confirmer le retrait ?', 'Confirm withdrawal?')),
         content: Text(tr(
-            '${_fmt(_amount)} FCFA seront retirés de ton solde et envoyés au '
-                '$phone dès que l\'administrateur aura traité ta demande.',
-            '${_fmt(_amount)} FCFA will be taken from your balance and sent to '
-                '$phone once the administrator has processed your request.')),
+            '${_fmt(_amount)} FCFA seront retirés de ton solde.\n'
+                'Frais de retrait (2 %) : ${_fmt(_fee)} FCFA\n'
+                'Tu recevras : ${_fmt(_net)} FCFA sur le $phone dès que l\'administrateur aura traité ta demande.',
+            '${_fmt(_amount)} FCFA will be taken from your balance.\n'
+                'Withdrawal fee (2%): ${_fmt(_fee)} FCFA\n'
+                'You will receive: ${_fmt(_net)} FCFA on $phone once the administrator has processed your request.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -268,10 +273,10 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        tr('Le montant est retiré de ton solde tout de suite. '
+                        tr('Le montant est retiré de ton solde tout de suite, avec 2 % de frais de retrait. '
                             'Tu es payé dès que l\'administrateur traite ta demande ; '
                             'si elle est refusée, tu es remboursé.',
-                            'The amount is taken from your balance right away. '
+                            'The amount is taken from your balance right away, with a 2% withdrawal fee. '
                             'You are paid once the administrator processes your '
                             'request; if rejected, you are refunded.'),
                         style: const TextStyle(
@@ -300,6 +305,31 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
                           ),
                         ),
                       ),
+                      if (_amount >= minAmount)
+                        Container(
+                          margin: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.black26,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: Column(children: [
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                              Text(tr('Frais de retrait (2 %)', 'Withdrawal fee (2%)'),
+                                  style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                              Text('− ${_fmt(_fee)} FCFA',
+                                  style: const TextStyle(color: Color(0xFFFF8A80), fontWeight: FontWeight.w800)),
+                            ]),
+                            const SizedBox(height: 4),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                              Text(tr('Tu recevras', 'You will receive'),
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                              Text('${_fmt(_net)} FCFA',
+                                  style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 16)),
+                            ]),
+                          ]),
+                        ),
                       const SizedBox(height: 6),
                       Text(
                         tr('Minimum : ${_fmt(minAmount)} FCFA   ·   Maximum : ${_fmt(maxAmount)} FCFA',
@@ -395,7 +425,8 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${_fmt((d['amount'] as num?)?.toInt() ?? 0)} FCFA · ${d['phone']}',
+                                  '${_fmt((d['amount'] as num?)?.toInt() ?? 0)} FCFA'
+                                  '${((d['fee'] as num?)?.toInt() ?? 0) > 0 ? ' (frais ${_fmt((d['fee'] as num).toInt())})' : ''} · ${d['phone']}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
