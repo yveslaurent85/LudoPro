@@ -370,7 +370,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
   bool doorSafe = true;
   bool starSafe = true;
   bool startOut = false; // pions déjà dehors au départ (pas besoin de 6)
-  String variant = 'king'; // 'king' = Ludo King, 'africain' = Ludo Africain
+  String variant = 'king'; // toujours 'king' (Ludo Prestige) : le Ludo Africain est supprimé
   bool startDoor = false; // pions sur la case de départ (pas besoin de 6)
   int autoSecs = 10; // délai du pilotage automatique (5, 10 ou 15 s)
   bool privateRoom = false;
@@ -1068,31 +1068,6 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
               ),
               if (!optionsStep && !creating) const OnlineNowStrip(game: 'ludo'),
               if (optionsStep) ...[
-              _sectionTitle(tr('Version du Ludo', 'Ludo version')),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final v in const [
-                    ['king', 'Ludo King'],
-                    ['africain', 'Ludo Africain'],
-                  ])
-                    ChoiceChip(
-                      label: Text(v[1]),
-                      selected: variant == v[0],
-                      onSelected: (_) => setState(() => variant = v[0]),
-                    ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 6, bottom: 10),
-                child: Text(
-                  variant == 'africain'
-                      ? tr('Ludo Africain : tous les pions à la base = 2 lancers pour sortir. Un double 1 gagne la partie directement, puis rejeu en position 54. Voir le règlement.',
-                          'African Ludo: with all pawns in base you get 2 throws to get out. Two 1s in a row win the game outright, then a replay from position 54. See the rules.')
-                      : tr('Ludo King : le règlement classique de Ludo Prestige.', 'Ludo King: the classic Ludo Prestige rules.'),
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ),
               _sectionTitle('Options de jeu'),
               _switchRow(
                 'Protection des portes',
@@ -1597,7 +1572,14 @@ class OnlineGameRoom extends StatelessWidget {
       body: KatikaBackdrop(
         vivid: true,
         child: SafeArea(
-          child: SingleChildScrollView(
+          // Tout tient à l'écran, sans défilement : le contenu est réduit si besoin.
+          child: LayoutBuilder(
+            builder: (context, box) => FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+            width: box.maxWidth,
+            child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1674,7 +1656,7 @@ class OnlineGameRoom extends StatelessWidget {
                     '${teamOn ? ' • 2 contre 2' : ''}'
                     '${d['startOut'] == true ? ' • position 54' : ''}'
                     '${d['startDoor'] == true ? ' • départ case départ' : ''}'
-                    '${d['variant'] == 'africain' ? ' • Ludo Africain' : ' • Ludo King'}',
+                    ' • Ludo Prestige',
                     '${players.length}/$max players • $pawns pawn${pawns > 1 ? 's' : ''} each'
                     '${teamOn ? ' • 2 vs 2' : ''}'
                     '${d['startOut'] == true ? ' • position 54' : ''}'
@@ -1771,7 +1753,7 @@ class OnlineGameRoom extends StatelessWidget {
                   Center(
                     child: Column(
                       children: [
-                        const PotChest(size: 170),
+                        const PotChest(size: 190),
                         Transform.translate(
                           offset: const Offset(0, -14),
                           child: PotBadge(amount: Wallet.format(pot)),
@@ -1780,6 +1762,9 @@ class OnlineGameRoom extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+            ),
+            ),
             ),
           ),
         ),

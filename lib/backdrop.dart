@@ -168,51 +168,155 @@ class _BackdropPainter extends CustomPainter {
   bool shouldRepaint(covariant _BackdropPainter old) => old.vivid != vivid;
 }
 
-/// Coffre de cagnotte (pièces d'or dans un coffre violet).
+/// Coffre de cagnotte : belle caisse ornée, à demi ouverte, pleine de jetons d'or.
 class PotChest extends StatelessWidget {
   final double size;
   const PotChest({super.key, this.size = 150});
   @override
   Widget build(BuildContext context) =>
-      CustomPaint(size: Size(size, size * 0.85), painter: _ChestPainter());
+      CustomPaint(size: Size(size, size * 0.92), painter: _ChestPainter());
 }
 
 class _ChestPainter extends CustomPainter {
+  static const _goldHi = Color(0xFFFFF3B0);
+  static const _gold = Color(0xFFFFC21A);
+  static const _goldLo = Color(0xFFB86E00);
+
+  Paint _g(Rect r, List<Color> cs, {Alignment b = Alignment.topCenter, Alignment e = Alignment.bottomCenter}) =>
+      Paint()..shader = LinearGradient(begin: b, end: e, colors: cs).createShader(r);
+
+  void _coin(Canvas c, Offset p, double r) {
+    final rx = r, ry = r * 0.72;
+    // tranche
+    c.drawOval(Rect.fromCenter(center: p.translate(0, r * 0.16), width: rx * 2, height: ry * 2),
+        Paint()..color = const Color(0xFF8A4F00));
+    final face = Rect.fromCenter(center: p, width: rx * 2, height: ry * 2);
+    c.drawOval(face, _g(face, const [_goldHi, _gold, _goldLo], b: Alignment.topLeft, e: Alignment.bottomRight));
+    c.drawOval(face.deflate(r * 0.2),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = r * 0.12..color = const Color(0xFFD98300).withOpacity(0.8));
+    c.drawOval(face, Paint()..style = PaintingStyle.stroke..strokeWidth = r * 0.07..color = const Color(0xFF9A5A00));
+    c.drawCircle(p.translate(-rx * 0.35, -ry * 0.35), r * 0.12, Paint()..color = Colors.white.withOpacity(0.8));
+  }
+
+  void _spark(Canvas c, Offset p, double r) {
+    final path = Path()
+      ..moveTo(p.dx, p.dy - r)
+      ..quadraticBezierTo(p.dx, p.dy, p.dx + r, p.dy)
+      ..quadraticBezierTo(p.dx, p.dy, p.dx, p.dy + r)
+      ..quadraticBezierTo(p.dx, p.dy, p.dx - r, p.dy)
+      ..quadraticBezierTo(p.dx, p.dy, p.dx, p.dy - r);
+    c.drawPath(path, Paint()..color = Colors.white.withOpacity(0.95));
+  }
+
   @override
   void paint(Canvas c, Size s) {
     final w = s.width, h = s.height;
-    // pièces qui débordent
-    final gold = Paint()
-      ..shader = const LinearGradient(colors: [Color(0xFFFFF1A0), Color(0xFFFFC21A), Color(0xFFD98300)])
-          .createShader(Rect.fromLTWH(0, 0, w, h));
-    final rnd = Random(7);
-    for (int i = 0; i < 16; i++) {
-      final cx = w * (0.18 + 0.64 * rnd.nextDouble());
-      final cy = h * (0.2 + 0.22 * rnd.nextDouble());
-      c.drawCircle(Offset(cx, cy), w * 0.07, gold);
-      c.drawCircle(Offset(cx, cy), w * 0.07,
-          Paint()..style = PaintingStyle.stroke..strokeWidth = 1.5..color = const Color(0xFF9A5A00));
+    // halo doré
+    c.drawCircle(Offset(w * 0.5, h * 0.42), w * 0.55,
+        Paint()..shader = RadialGradient(colors: [_gold.withOpacity(0.45), _gold.withOpacity(0)]).createShader(Rect.fromCircle(center: Offset(w * 0.5, h * 0.42), radius: w * 0.55)));
+    // ombre au sol
+    c.drawOval(Rect.fromLTWH(w * 0.02, h * 0.9, w * 0.96, h * 0.1), Paint()..color = Colors.black.withOpacity(0.25));
+
+    // --- Couvercle ouvert (vu de l'intérieur : doublure rouge) ---
+    final lid = Path()
+      ..moveTo(w * 0.10, h * 0.45)
+      ..lineTo(w * 0.17, h * 0.12)
+      ..quadraticBezierTo(w * 0.5, -h * 0.02, w * 0.83, h * 0.12)
+      ..lineTo(w * 0.90, h * 0.45)
+      ..close();
+    c.drawPath(lid, _g(Rect.fromLTWH(0, 0, w, h * 0.45), const [Color(0xFF5A3410), Color(0xFF8B5A2B)]));
+    final inner = Path()
+      ..moveTo(w * 0.15, h * 0.43)
+      ..lineTo(w * 0.21, h * 0.15)
+      ..quadraticBezierTo(w * 0.5, h * 0.03, w * 0.79, h * 0.15)
+      ..lineTo(w * 0.85, h * 0.43)
+      ..close();
+    c.drawPath(inner, _g(Rect.fromLTWH(0, 0, w, h * 0.45), const [Color(0xFFB3122A), Color(0xFF6E0B1B)]));
+    // capitonnage : losanges
+    c.save();
+    c.clipPath(inner);
+    final q = Paint()..color = Colors.black.withOpacity(0.16)..strokeWidth = 1.2;
+    for (double x = -w * 0.2; x < w * 1.2; x += w * 0.11) {
+      c.drawLine(Offset(x, h * 0.04), Offset(x + w * 0.2, h * 0.46), q);
+      c.drawLine(Offset(x + w * 0.2, h * 0.04), Offset(x, h * 0.46), q);
     }
-    // couvercle ouvert
-    final lid = RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.08, h * 0.08, w * 0.84, h * 0.3), Radius.circular(w * 0.1));
-    c.drawRRect(lid, Paint()..color = const Color(0xFF5B2FD0));
-    c.drawRRect(lid, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = const Color(0xFF3A1B9A));
-    // corps
-    final body = RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.06, h * 0.38, w * 0.88, h * 0.55), Radius.circular(w * 0.07));
-    c.drawRRect(body, Paint()..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF7A4BFF), Color(0xFF4A22B8)]).createShader(Rect.fromLTWH(0, h * 0.38, w, h * 0.55)));
-    c.drawRRect(body, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = const Color(0xFF3A1B9A));
-    // bandes dorées
-    for (final x in [0.2, 0.8]) {
-      c.drawRect(Rect.fromLTWH(w * (x - 0.04), h * 0.38, w * 0.08, h * 0.55), gold);
+    c.restore();
+    c.drawPath(inner, Paint()..style = PaintingStyle.stroke..strokeWidth = w * 0.022..color = _gold);
+    c.drawPath(lid, Paint()..style = PaintingStyle.stroke..strokeWidth = w * 0.014..color = const Color(0xFF3A200A));
+    // ferrures dorées du couvercle
+    for (final x in [0.3, 0.7]) {
+      final t = (x - 0.5);
+      c.drawLine(Offset(w * (0.5 + t * 0.78), h * 0.1), Offset(w * (0.5 + t * 0.90), h * 0.44),
+          Paint()..color = _gold.withOpacity(0.9)..strokeWidth = w * 0.03);
     }
-    // plaque XAF
-    final plate = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(w * 0.5, h * 0.64), width: w * 0.36, height: h * 0.2), Radius.circular(8));
-    c.drawRRect(plate, gold);
+
+    // --- Intérieur du coffre + tas de jetons ---
+    final mouth = Rect.fromLTWH(w * 0.12, h * 0.40, w * 0.76, h * 0.12);
+    c.drawOval(mouth, Paint()..color = const Color(0xFF2A1405));
+    final rnd = Random(11);
+    final rows = [
+      [0.30, 0.16, 3],
+      [0.35, 0.22, 4],
+      [0.40, 0.28, 5],
+      [0.45, 0.30, 6],
+      [0.50, 0.30, 6],
+    ];
+    for (final r in rows) {
+      final y = h * (r[0] as double);
+      final span = w * (r[1] as double) * 2.0;
+      final n = r[2] as int;
+      for (int i = 0; i < n; i++) {
+        final t = n == 1 ? 0.5 : i / (n - 1);
+        final x = w * 0.5 - span / 2 + span * t + (rnd.nextDouble() - 0.5) * w * 0.03;
+        _coin(c, Offset(x, y + (rnd.nextDouble() - 0.5) * h * 0.012), w * 0.085);
+      }
+    }
+    _coin(c, Offset(w * 0.5, h * 0.255), w * 0.085);
+    _coin(c, Offset(w * 0.44, h * 0.22), w * 0.075);
+
+    // --- Corps du coffre ---
+    final body = RRect.fromRectAndCorners(Rect.fromLTWH(w * 0.06, h * 0.50, w * 0.88, h * 0.41),
+        bottomLeft: Radius.circular(w * 0.05), bottomRight: Radius.circular(w * 0.05),
+        topLeft: Radius.circular(w * 0.02), topRight: Radius.circular(w * 0.02));
+    c.drawRRect(body, _g(body.outerRect, const [Color(0xFF9A6330), Color(0xFF6B4018), Color(0xFF4A2A0E)]));
+    // planches
+    final pl = Paint()..color = Colors.black.withOpacity(0.28)..strokeWidth = 1.6;
+    for (final y in [0.62, 0.75]) {
+      c.drawLine(Offset(w * 0.07, h * y), Offset(w * 0.93, h * y), pl);
+    }
+    // liseré doré du haut et du bas
+    c.drawRect(Rect.fromLTWH(w * 0.05, h * 0.495, w * 0.9, h * 0.04), _g(Rect.fromLTWH(0, h * 0.495, w, h * 0.04), const [_goldHi, _gold, _goldLo]));
+    c.drawRect(Rect.fromLTWH(w * 0.05, h * 0.87, w * 0.9, h * 0.04), _g(Rect.fromLTWH(0, h * 0.87, w, h * 0.04), const [_gold, _goldLo]));
+    // bandes verticales + rivets
+    for (final x in [0.16, 0.84]) {
+      final r = Rect.fromLTWH(w * (x - 0.04), h * 0.50, w * 0.08, h * 0.41);
+      c.drawRect(r, _g(r, const [_goldHi, _gold, _goldLo], b: Alignment.centerLeft, e: Alignment.centerRight));
+      for (final y in [0.57, 0.67, 0.77, 0.85]) {
+        c.drawCircle(Offset(w * x, h * y), w * 0.014, Paint()..color = const Color(0xFF8A4F00));
+        c.drawCircle(Offset(w * x - 1, h * y - 1), w * 0.007, Paint()..color = _goldHi);
+      }
+    }
+    c.drawRRect(body, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = const Color(0xFF2E1706));
+
+    // serrure ornée
+    final plate = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(w * 0.5, h * 0.67), width: w * 0.3, height: h * 0.25), Radius.circular(w * 0.05));
+    c.drawRRect(plate, _g(plate.outerRect, const [_goldHi, _gold, _goldLo], b: Alignment.topLeft, e: Alignment.bottomRight));
+    c.drawRRect(plate, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = const Color(0xFF7A4600));
+    c.drawCircle(Offset(w * 0.5, h * 0.62), w * 0.035,
+        Paint()..shader = const RadialGradient(colors: [Color(0xFFFF6B7A), Color(0xFFB3122A)]).createShader(Rect.fromCircle(center: Offset(w * 0.5, h * 0.62), radius: w * 0.035)));
     final tp = TextPainter(
-      text: TextSpan(text: 'XAF', style: TextStyle(fontSize: w * 0.12, fontWeight: FontWeight.w900, color: const Color(0xFF5B2FD0))),
+      text: TextSpan(text: 'XAF', style: TextStyle(fontSize: w * 0.085, fontWeight: FontWeight.w900, color: const Color(0xFF5A2E00))),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(c, Offset(w * 0.5 - tp.width / 2, h * 0.64 - tp.height / 2));
+    tp.paint(c, Offset(w * 0.5 - tp.width / 2, h * 0.705 - tp.height / 2));
+
+    // jetons posés devant + éclats
+    _coin(c, Offset(w * 0.17, h * 0.935), w * 0.07);
+    _coin(c, Offset(w * 0.27, h * 0.955), w * 0.06);
+    _coin(c, Offset(w * 0.83, h * 0.94), w * 0.07);
+    _spark(c, Offset(w * 0.27, h * 0.2), w * 0.035);
+    _spark(c, Offset(w * 0.72, h * 0.26), w * 0.028);
+    _spark(c, Offset(w * 0.5, h * 0.1), w * 0.022);
   }
 
   @override
