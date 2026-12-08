@@ -9,7 +9,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart' hide Text;
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
 import 'cashier_screen.dart';
 import 'tx_history_screen.dart';
@@ -1502,6 +1502,8 @@ class _MenuPage extends StatelessWidget {
                       mode: LaunchMode.externalApplication);
                 } catch (_) {}
               }),
+              row(Icons.qr_code_2_rounded, tr('Installer l\'application (QR code)', 'Install the app (QR code)'),
+                  const Color(0xFFFFD54F), () => page((_) => const InstallQrScreen())),
               if (user != null)
                 row(Icons.location_city, tr('Ma ville', 'My city'), const Color(0xFF4DB6AC),
                     () => page((_) => const MyCityScreen())),
@@ -5094,7 +5096,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 120; // vitesse des pions (ms par case) : le pion glisse case par case
+  int stepMs = 150; // vitesse des pions (ms par case) : le pion glisse case par case
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -6697,7 +6699,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   void showSettings() {
-    const speeds = <String, int>{'Lente': 170, 'Normale': 120, 'Rapide': 85};
+    const speeds = <String, int>{'Lente': 200, 'Normale': 150, 'Rapide': 105};
 
     showModalBottomSheet<void>(
       context: context,
@@ -7294,6 +7296,89 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
               ),
             if (gameOver) buildEndPanel(),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Écran « Installer l'application » : un QR code à scanner avec un autre téléphone
+/// ouvre l'appli (PWA) et propose de l'installer.
+class InstallQrScreen extends StatelessWidget {
+  const InstallQrScreen({super.key});
+  static const _url = 'https://katikagames.com/jouer/app.html';
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B2FA6),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0B2FA6),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Text(tr('Installer l\'application', 'Install the app'),
+            style: const TextStyle(fontWeight: FontWeight.w900)),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: 340,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(tr('Scanne pour jouer', 'Scan to play'),
+                      style: const TextStyle(
+                          color: Color(0xFFFFD54F), fontSize: 26, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(color: const Color(0xFFFFC21A), width: 4),
+                      boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 16, offset: Offset(0, 8))],
+                    ),
+                    child: Image.asset('assets/qr_install.png',
+                        width: 280, height: 280, filterQuality: FilterQuality.none, fit: BoxFit.contain),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    tr('Ouvre l\'appareil photo d\'un téléphone et vise ce code : l\'appli s\'ouvre et tu peux l\'installer.',
+                        'Open a phone camera and point it at this code: the app opens and you can install it.'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    tr('Android : Chrome > Menu > Installer l\'application\niPhone : Safari > Partager > Sur l\'écran d\'accueil',
+                        'Android: Chrome > Menu > Install app\niPhone: Safari > Share > Add to Home Screen'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFFFC21A),
+                      foregroundColor: const Color(0xFF1A1200),
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                    ),
+                    onPressed: () {
+                      Clipboard.setData(const ClipboardData(text: _url));
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text(tr('Lien copié', 'Link copied'))));
+                    },
+                    icon: const Icon(Icons.copy),
+                    label: Text(tr('Copier le lien', 'Copy link'),
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ]),
+              ),
+            ),
+          ),
         ),
       ),
     );
