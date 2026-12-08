@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B2FA6">
+<title>Installer Ludo Prestige</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/Icon-192.png">
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(#0B2FA6,#061a66);font-family:system-ui,Arial,sans-serif;color:#fff;text-align:center}
+.c{max-width:360px;padding:24px}
+img{width:110px;height:110px;border-radius:26px;box-shadow:0 8px 20px #0006}
+h1{font-size:26px;margin:16px 0 6px}
+p{opacity:.9;line-height:1.4}
+button,a.b{display:inline-block;margin-top:14px;background:#FFC21A;color:#1a1200;border:0;border-radius:40px;padding:16px 34px;font-size:19px;font-weight:800;text-decoration:none;box-shadow:0 6px 0 #b8860b}
+.s{display:none;background:#ffffff1f;border-radius:16px;padding:14px;margin-top:16px;text-align:left;font-size:15px}
+</style></head><body><div class="c">
+<img src="icons/Icon-192.png" alt="">
+<h1>Ludo Prestige</h1>
+<p>Installe l'application sur ton téléphone en un clic.</p>
+<button id="inst">Installer l'application</button>
+<div class="s" id="ios"><b>iPhone :</b> touche <b>Partager</b> (carré avec flèche) puis <b>Sur l'écran d'accueil</b>.</div>
+<div class="s" id="man"><b>Android :</b> touche le menu <b>⋮</b> de Chrome puis <b>Installer l'application</b>.</div>
+<p><a class="b" id="open" href="./">Jouer maintenant</a></p>
+</div>
+<script>
+var ev=null,btn=document.getElementById('inst');
+var ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+var standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+if(standalone){location.replace('./');}
+try{if('serviceWorker' in navigator)navigator.serviceWorker.register('flutter_service_worker.js');}catch(e){}
+addEventListener('beforeinstallprompt',function(e){e.preventDefault();ev=e;});
+if(ios){btn.style.display='none';document.getElementById('ios').style.display='block';}
+btn.onclick=function(){
+  if(ev){ev.prompt();ev.userChoice.then(function(){ev=null;});}
+  else{document.getElementById('man').style.display='block';}
+};
+addEventListener('appinstalled',function(){location.replace('./');});
+</script></body></html>
