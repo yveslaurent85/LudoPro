@@ -1153,13 +1153,24 @@ class _HomeShellState extends State<_HomeShell> {
   Widget _imgTile(String name, VoidCallback onTap) => GestureDetector(
         onTap: onTap,
         child: Image.asset('assets/$name.png',
-            width: double.infinity, fit: BoxFit.fitWidth, filterQuality: FilterQuality.high),
+            width: double.infinity,
+            fit: BoxFit.fitWidth,
+            filterQuality: FilterQuality.high,
+            errorBuilder: (_, __, ___) => const SizedBox(height: 110)),
       );
 
   Widget _homeTab() {
     final grid = _GamesGrid(onLocal: () => _h._openLocal(context), requireLogin: _h._requireLogin);
     return LayoutBuilder(builder: (context, box) {
-      return SingleChildScrollView(
+      return Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF0A2AA0), Color(0xFF0B1F7A), Color(0xFF071350)],
+          ),
+        ),
+        child: SingleChildScrollView(
         physics: const ClampingScrollPhysics(),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: box.maxHeight),
@@ -1197,6 +1208,7 @@ class _HomeShellState extends State<_HomeShell> {
             ]),
           ),
         ),
+        ),
       );
     });
   }
@@ -1207,9 +1219,30 @@ class _HomeShellState extends State<_HomeShell> {
       children: [
         _topBar(),
         _sectionTitle(tr('Jeux', 'Games')),
-        _games(),
+        _imgGames(),
         _footer(),
       ],
+    );
+  }
+
+  /// Les 4 jeux en tuiles dessinées (même rendu que l'accueil).
+  Widget _imgGames() {
+    final grid = _GamesGrid(onLocal: () => _h._openLocal(context), requireLogin: _h._requireLogin);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Column(children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: _imgTile('home_t_ludo', () => grid.tapHome(context, 0))),
+          const SizedBox(width: 8),
+          Expanded(child: _imgTile('home_t_cartes', () => grid.tapHome(context, 1))),
+        ]),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: _imgTile('home_t_paris', () => grid.tapHome(context, 2))),
+          const SizedBox(width: 8),
+          Expanded(child: _imgTile('home_t_damier', () => grid.tapHome(context, 3))),
+        ]),
+      ]),
     );
   }
 
@@ -2073,8 +2106,30 @@ class _GamesGrid extends StatelessWidget {
     }
   }
 
+  Widget _art(BuildContext context, String name, String infoKey, int i) {
+    final t = _tiles(context)[i];
+    return Stack(children: [
+      GestureDetector(
+        onTap: () => t is _GameTile ? t.onTap?.call() : null,
+        child: Image.asset('assets/$name.png',
+            width: double.infinity,
+            fit: BoxFit.fitWidth,
+            filterQuality: FilterQuality.high,
+            errorBuilder: (_, __, ___) => const SizedBox(height: 110)),
+      ),
+      Positioned(top: 10, left: 10, child: GameInfoButton(gameKey: infoKey, size: 26)),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (section == 'ludodes') {
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: _art(context, 'game_t_ludo', 'ludo', 0)),
+        const SizedBox(width: 8),
+        Expanded(child: _art(context, 'game_t_deuxdes', 'deuxdes', 1)),
+      ]);
+    }
     if (fit && section == 'home') {
       final t = _tiles(context);
       return Column(children: [
