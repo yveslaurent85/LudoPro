@@ -282,7 +282,7 @@ class RollCube extends StatefulWidget {
 
 class _RollCubeState extends State<RollCube> with SingleTickerProviderStateMixin {
   static const double _omega = 46.0; // rad/s en rotation libre
-  static const double _settleSec = 0.14;
+  static const double _settleSec = 0.30; // le dé culbute puis se pose vite
   late final Ticker _tick;
   final Random _rnd = Random();
   late final _M _m0;

@@ -5094,7 +5094,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   Timer? _autoTimer;
   String _lastSig = '';
   int _idle = 0;
-  int stepMs = 52; // vitesse des pions (ms par case)
+  int stepMs = 120; // vitesse des pions (ms par case) : le pion glisse case par case
   DateTime? _lastBack; // dernier appui sur « retour » (double retour pour aller à l'accueil)
 
   // Animation d'arrivée à la maison
@@ -5859,8 +5859,8 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
 
       return AnimatedPositioned(
         key: ValueKey('pawn_${e.p}_${e.i}'),
-        duration: Duration(milliseconds: min(140, stepMs)),
-        curve: Curves.easeOut,
+        duration: Duration(milliseconds: (stepMs * 0.92).round().clamp(40, 200)),
+        curve: Curves.easeInOut,
         left: e.center[1] * c - w / 2 + dx,
         top: e.center[0] * c - h * 0.65,
         width: w,
@@ -6697,7 +6697,7 @@ class _LudoGameState extends State<LudoGame> with TickerProviderStateMixin {
   }
 
   void showSettings() {
-    const speeds = <String, int>{'Lente': 125, 'Normale': 72, 'Rapide': 52};
+    const speeds = <String, int>{'Lente': 170, 'Normale': 120, 'Rapide': 85};
 
     showModalBottomSheet<void>(
       context: context,
