@@ -32,28 +32,36 @@ class _BackdropPainter extends CustomPainter {
 
   void _coin(Canvas c, Offset p, double r, {double a = 1}) {
     final rect = Rect.fromCircle(center: p, radius: r);
+    final lo = vivid ? const Color(0xFFB86E00) : const Color(0xFF1F418F);
+    // ombre + tranche (épaisseur du jeton)
+    c.drawOval(Rect.fromCenter(center: p.translate(0, r * 0.3), width: r * 2.1, height: r * 0.7),
+        Paint()..color = Colors.black.withOpacity(0.18 * a));
+    c.drawCircle(p.translate(0, r * 0.16), r, Paint()..color = lo.withOpacity(a));
     final body = Paint()
       ..shader = (vivid
               ? const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [Color(0xFFFFF1A0), Color(0xFFFFC21A), Color(0xFFD98300)])
+                  colors: [Color(0xFFFFF7C2), Color(0xFFFFC21A), Color(0xFFD98300)])
               : const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [Color(0xFF8EB6FF), Color(0xFF4C80E6), Color(0xFF2A55B8)]))
+                  colors: [Color(0xFFB4CFFF), Color(0xFF4C80E6), Color(0xFF2A55B8)]))
           .createShader(rect);
-    c.drawCircle(p.translate(0, r * 0.12), r, Paint()..color = Colors.black.withOpacity(0.16 * a));
     c.drawCircle(p, r, body);
+    c.drawCircle(p, r, Paint()..style = PaintingStyle.stroke..strokeWidth = r * 0.08..color = lo.withOpacity(0.9 * a));
     c.drawCircle(
         p,
-        r * 0.78,
+        r * 0.76,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = r * 0.1
-          ..color = Colors.white.withOpacity(0.35));
+          ..color = Colors.white.withOpacity(0.4));
+    // reflet
+    c.drawArc(Rect.fromCircle(center: p, radius: r * 0.88), pi * 1.05, pi * 0.5, false,
+        Paint()..style = PaintingStyle.stroke..strokeWidth = r * 0.14..strokeCap = StrokeCap.round..color = Colors.white.withOpacity(0.7 * a));
     final tp = TextPainter(
-      text: TextSpan(text: '♛', style: TextStyle(fontSize: r * 1.0, color: Colors.white.withOpacity(0.75))),
+      text: TextSpan(text: '♛', style: TextStyle(fontSize: r * 1.0, color: Colors.white.withOpacity(0.85))),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(c, p - Offset(tp.width / 2, tp.height / 2));
@@ -61,42 +69,81 @@ class _BackdropPainter extends CustomPainter {
 
   void _pawn(Canvas c, Offset base, double h, Color col, {double a = 1}) {
     final w = h * 0.62;
-    c.drawOval(Rect.fromCenter(center: base.translate(0, 2), width: w * 1.2, height: h * 0.12),
-        Paint()..color = Colors.black.withOpacity(0.18 * a));
+    final hi = Color.lerp(col, Colors.white, 0.55)!.withOpacity(a);
+    final mid = col.withOpacity(a);
+    final lo = Color.lerp(col, Colors.black, 0.45)!.withOpacity(a);
+    // ombre au sol
+    c.drawOval(Rect.fromCenter(center: base.translate(w * 0.08, 3), width: w * 1.5, height: h * 0.14),
+        Paint()..color = Colors.black.withOpacity(0.22 * a));
+    // socle
+    final foot = Rect.fromCenter(center: base.translate(0, -h * 0.03), width: w * 1.05, height: h * 0.12);
+    c.drawOval(foot, Paint()..shader = LinearGradient(colors: [hi, mid, lo]).createShader(foot));
+    // corps conique (dégradé horizontal = volume)
     final body = Path()
-      ..moveTo(base.dx - w / 2, base.dy)
-      ..quadraticBezierTo(base.dx - w * 0.42, base.dy - h * 0.18, base.dx - w * 0.2, base.dy - h * 0.34)
-      ..quadraticBezierTo(base.dx - w * 0.12, base.dy - h * 0.55, base.dx - w * 0.2, base.dy - h * 0.62)
-      ..lineTo(base.dx + w * 0.2, base.dy - h * 0.62)
-      ..quadraticBezierTo(base.dx + w * 0.12, base.dy - h * 0.55, base.dx + w * 0.2, base.dy - h * 0.34)
-      ..quadraticBezierTo(base.dx + w * 0.42, base.dy - h * 0.18, base.dx + w / 2, base.dy)
+      ..moveTo(base.dx - w * 0.5, base.dy - h * 0.04)
+      ..quadraticBezierTo(base.dx - w * 0.38, base.dy - h * 0.2, base.dx - w * 0.17, base.dy - h * 0.46)
+      ..lineTo(base.dx + w * 0.17, base.dy - h * 0.46)
+      ..quadraticBezierTo(base.dx + w * 0.38, base.dy - h * 0.2, base.dx + w * 0.5, base.dy - h * 0.04)
       ..close();
-    final shade = Paint()
-      ..shader = LinearGradient(colors: [
-        Color.lerp(col, Colors.white, 0.35)!.withOpacity(a),
-        col.withOpacity(a),
-        Color.lerp(col, Colors.black, 0.35)!.withOpacity(a),
-      ]).createShader(Rect.fromLTWH(base.dx - w / 2, base.dy - h, w, h));
-    c.drawPath(body, shade);
-    final head = Offset(base.dx, base.dy - h * 0.78);
-    c.drawCircle(head, h * 0.2, shade);
-    c.drawCircle(head.translate(-h * 0.06, -h * 0.07), h * 0.05, Paint()..color = Colors.white.withOpacity(0.55 * a));
+    final bb = Rect.fromLTWH(base.dx - w / 2, base.dy - h * 0.5, w, h * 0.5);
+    c.drawPath(
+        body,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [lo, mid, hi, mid, lo],
+            stops: const [0.0, 0.3, 0.45, 0.7, 1.0],
+          ).createShader(bb));
+    // collerette
+    final ring = Rect.fromCenter(center: base.translate(0, -h * 0.47), width: w * 0.62, height: h * 0.1);
+    c.drawOval(ring, Paint()..shader = LinearGradient(colors: [lo, hi, lo]).createShader(ring));
+    // tête sphérique
+    final hc = base.translate(0, -h * 0.66);
+    final hr = h * 0.2;
+    c.drawCircle(
+        hc,
+        hr,
+        Paint()
+          ..shader = RadialGradient(center: const Alignment(-0.4, -0.45), radius: 1.0, colors: [hi, mid, lo])
+              .createShader(Rect.fromCircle(center: hc, radius: hr)));
+    c.drawCircle(hc.translate(-hr * 0.38, -hr * 0.42), hr * 0.2, Paint()..color = Colors.white.withOpacity(0.85 * a));
   }
 
   void _dice(Canvas c, Offset p, double s, double rot) {
     c.save();
     c.translate(p.dx, p.dy);
     c.rotate(rot);
-    final r = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: s, height: s), Radius.circular(s * 0.2));
-    c.drawRRect(r.shift(Offset(0, s * 0.08)), Paint()..color = Colors.black.withOpacity(0.2));
-    c.drawRRect(
-        r,
-        Paint()
-          ..shader = const LinearGradient(colors: [Colors.white, Color(0xFFD7E1F7)])
-              .createShader(Rect.fromCenter(center: Offset.zero, width: s, height: s)));
-    final dot = Paint()..color = const Color(0xFF2A55B8);
+    final f = s * 0.8; // face avant
+    final dx = s * 0.3, dy = s * 0.26; // profondeur
+    final x0 = -f / 2 - dx / 2, y0 = -f / 2 + dy / 2;
+    c.drawOval(Rect.fromCenter(center: Offset(dx * 0.4, f / 2 + dy * 0.6), width: f * 1.5, height: s * 0.22),
+        Paint()..color = Colors.black.withOpacity(0.2));
+    final front = RRect.fromRectAndRadius(Rect.fromLTWH(x0, y0, f, f), Radius.circular(s * 0.12));
+    final top = Path()
+      ..moveTo(x0 + s * 0.06, y0)
+      ..lineTo(x0 + dx + s * 0.06, y0 - dy)
+      ..lineTo(x0 + f + dx - s * 0.06, y0 - dy)
+      ..lineTo(x0 + f - s * 0.06, y0)
+      ..close();
+    final side = Path()
+      ..moveTo(x0 + f, y0 + s * 0.06)
+      ..lineTo(x0 + f + dx, y0 - dy + s * 0.06)
+      ..lineTo(x0 + f + dx, y0 + f - dy - s * 0.06)
+      ..lineTo(x0 + f, y0 + f - s * 0.06)
+      ..close();
+    c.drawPath(side, Paint()..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFC3D2F2), Color(0xFF8FA6D8)]).createShader(Rect.fromLTWH(x0 + f, y0 - dy, dx, f)));
+    c.drawPath(top, Paint()..color = Colors.white);
+    c.drawRRect(front, Paint()..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white, Color(0xFFD3DEF5)]).createShader(Rect.fromLTWH(x0, y0, f, f)));
+    final edge = Paint()..style = PaintingStyle.stroke..strokeWidth = 1.2..color = const Color(0xFF8FA6D8);
+    c.drawRRect(front, edge);
+    c.drawPath(top, edge);
+    c.drawPath(side, edge);
+    final dot = Paint()..color = const Color(0xFF1B3C94);
     for (final o in const [Offset(-1, -1), Offset(1, -1), Offset(0, 0), Offset(-1, 1), Offset(1, 1)]) {
-      c.drawCircle(Offset(o.dx * s * 0.26, o.dy * s * 0.26), s * 0.07, dot);
+      final q = Offset(x0 + f / 2 + o.dx * f * 0.26, y0 + f / 2 + o.dy * f * 0.26);
+      c.drawCircle(q, f * 0.075, dot);
+      c.drawCircle(q.translate(-f * 0.02, -f * 0.025), f * 0.025, Paint()..color = Colors.white.withOpacity(0.5));
     }
     c.restore();
   }
@@ -432,15 +479,29 @@ class _RingPainter extends CustomPainter {
   _RingPainter(this.frac, this.spin);
   @override
   void paint(Canvas c, Size s) {
-    final r = Rect.fromCircle(center: s.center(Offset.zero), radius: s.width / 2 - 6);
-    c.drawCircle(r.center, r.width / 2, Paint()..color = Colors.white.withOpacity(0.14));
-    c.drawCircle(r.center, r.width / 2,
-        Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = Colors.white.withOpacity(0.25));
-    c.drawArc(r, -pi / 2, 2 * pi * frac, false,
-        Paint()..style = PaintingStyle.stroke..strokeWidth = 6..strokeCap = StrokeCap.round..color = const Color(0xFFFFC21A));
-    // petit point qui tourne
+    final ctr = s.center(Offset.zero);
+    final R = s.width / 2 - 6;
+    // ombre portée
+    c.drawCircle(ctr.translate(0, 6), R, Paint()..color = Colors.black.withOpacity(0.25)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
+    // lunette métallique dorée
+    final outer = Rect.fromCircle(center: ctr, radius: R);
+    c.drawCircle(ctr, R, Paint()..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFFFF3B0), Color(0xFFFFC21A), Color(0xFFB86E00)]).createShader(outer));
+    // cuvette intérieure (verre bleu)
+    final inner = Rect.fromCircle(center: ctr, radius: R - 9);
+    c.drawCircle(ctr, R - 9, Paint()..shader = const RadialGradient(center: Alignment(-0.3, -0.5), radius: 1.1, colors: [Color(0xFF5E8FFF), Color(0xFF2347C0), Color(0xFF142A80)]).createShader(inner));
+    c.drawCircle(ctr, R - 9, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = const Color(0xFF7A4600).withOpacity(0.7));
+    // progression
+    final arc = Rect.fromCircle(center: ctr, radius: R - 17);
+    c.drawArc(arc, -pi / 2, 2 * pi, false, Paint()..style = PaintingStyle.stroke..strokeWidth = 6..color = Colors.white.withOpacity(0.15));
+    c.drawArc(arc, -pi / 2, 2 * pi * frac, false,
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 7..strokeCap = StrokeCap.round..color = const Color(0xFFFFD34D)..maskFilter = const MaskFilter.blur(BlurStyle.solid, 2));
+    // reflet de verre
+    c.drawArc(Rect.fromCircle(center: ctr, radius: R - 13), pi * 1.1, pi * 0.45, false,
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 5..strokeCap = StrokeCap.round..color = Colors.white.withOpacity(0.45));
+    // petite perle qui tourne sur la lunette
     final a = spin * 2 * pi;
-    c.drawCircle(r.center + Offset(cos(a), sin(a)) * (r.width / 2 + 0), 4, Paint()..color = Colors.white);
+    final pp = ctr + Offset(cos(a), sin(a)) * (R - 4.5);
+    c.drawCircle(pp, 4, Paint()..color = Colors.white);
   }
 
   @override
@@ -486,9 +547,30 @@ class SeatAvatarState extends State<SeatAvatar> with SingleTickerProviderStateMi
                   height: 70,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: filled ? widget.color : Colors.white.withOpacity(0.35 + 0.3 * _c.value),
-                    border: Border.all(color: const Color(0xFFFFC21A), width: 3),
-                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))],
+                    gradient: filled
+                        ? RadialGradient(
+                            center: const Alignment(-0.4, -0.5),
+                            radius: 1.0,
+                            colors: [
+                              Color.lerp(widget.color, Colors.white, 0.5)!,
+                              widget.color,
+                              Color.lerp(widget.color, Colors.black, 0.4)!,
+                            ],
+                          )
+                        : RadialGradient(
+                            center: const Alignment(-0.4, -0.5),
+                            radius: 1.0,
+                            colors: [
+                              Colors.white.withOpacity(0.7 + 0.2 * _c.value),
+                              Colors.white.withOpacity(0.35 + 0.3 * _c.value),
+                              const Color(0xFF7FA0E8).withOpacity(0.6),
+                            ],
+                          ),
+                    border: Border.all(color: const Color(0xFFFFC21A), width: 3.5),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 5)),
+                      BoxShadow(color: Color(0x66FFE082), blurRadius: 4, spreadRadius: -1),
+                    ],
                   ),
                   alignment: Alignment.center,
                   child: filled

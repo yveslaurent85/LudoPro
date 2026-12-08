@@ -1337,9 +1337,17 @@ class OnlineGameRoom extends StatelessWidget {
       margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: Colors.black26,
-        border: Border.all(color: const Color(0xFFFFC21A), width: 1.5),
+        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF3A63D8), Color(0xFF1B3FA8)],
+        ),
+        border: Border.all(color: const Color(0xFFFFC21A), width: 2),
+        boxShadow: const [
+          BoxShadow(color: Color(0xFF0E2272), offset: Offset(0, 5)),
+          BoxShadow(color: Colors.black38, blurRadius: 10, offset: Offset(0, 8)),
+        ],
       ),
       child: Row(
         children: [
