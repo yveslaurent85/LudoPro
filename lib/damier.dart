@@ -266,6 +266,87 @@ class DamierEngine {
   }
 }
 
+/// Cerveau du bot de Damier : alpha-bêta + approfondissement itératif, évaluation matériel / avancement.
+class _DBot {
+  _DBot(this.me, this.limitMs) : _sw = Stopwatch()..start();
+
+  final int me;
+  final int limitMs;
+  final Stopwatch _sw;
+  bool _timeUp = false;
+  int _nodes = 0;
+
+  double _eval(List<int> b) {
+    double s = 0;
+    for (int i = 0; i < 100; i++) {
+      final p = b[i];
+      if (p == 0) continue;
+      final o = DamierEngine.owner(p);
+      final sign = o == me ? 1.0 : -1.0;
+      final r = i ~/ 10, c = i % 10;
+      double v;
+      if (DamierEngine.isKing(p)) {
+        v = 320.0 + (c >= 2 && c <= 7 ? 4 : 0);
+      } else {
+        final adv = o == 0 ? (9 - r) : r;
+        v = 100.0 + adv * 4 + (((o == 0 && r == 9) || (o == 1 && r == 0)) ? 6 : 0) + ((c >= 2 && c <= 7 && r >= 3 && r <= 6) ? 3 : 0);
+      }
+      s += sign * v;
+    }
+    return s;
+  }
+
+  double _search(List<int> b, int side, int depth, double alpha, double beta) {
+    _nodes++;
+    if ((_nodes & 127) == 0 && _sw.elapsedMilliseconds > limitMs) _timeUp = true;
+    if (_timeUp) return 0;
+    final mv = DamierEngine.legal(b, side);
+    if (mv.isEmpty) return side == me ? -100000.0 - depth : 100000.0 + depth;
+    if (depth <= 0 && (mv.first.caps.isEmpty || depth < -6)) return _eval(b);
+    if (side == me) {
+      double best = -1e9;
+      for (final m in mv) {
+        final v = _search(DamierEngine.apply(b, m), 1 - side, depth - 1, alpha, beta);
+        if (_timeUp) return 0;
+        if (v > best) best = v;
+        if (best > alpha) alpha = best;
+        if (alpha >= beta) break;
+      }
+      return best;
+    }
+    double best = 1e9;
+    for (final m in mv) {
+      final v = _search(DamierEngine.apply(b, m), 1 - side, depth - 1, alpha, beta);
+      if (_timeUp) return 0;
+      if (v < best) best = v;
+      if (best < beta) beta = best;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+
+  DMove choose(List<int> board, List<DMove> legal) {
+    DMove best = legal.first;
+    final rnd = Random();
+    for (int depth = 2; depth <= 12; depth++) {
+      DMove? bm;
+      double bs = -1e9;
+      for (final m in legal) {
+        final v = _search(DamierEngine.apply(board, m), 1 - me, depth - 1, -1e9, 1e9) + rnd.nextDouble() * 0.01;
+        if (_timeUp) break;
+        if (v > bs) {
+          bs = v;
+          bm = m;
+        }
+      }
+      if (_timeUp || bm == null) break;
+      best = bm;
+      if (bs > 90000) break;
+    }
+    return best;
+  }
+}
+
 class DamierGame {
   DamierGame({int hSeat = -1, int hN = 0})
       : board = DamierEngine.initialH(hSeat, hN) {
@@ -3473,7 +3554,7 @@ class _DamierRoomState extends State<_DamierRoom> {
       if (other < pl.length && pl[other]['bot'] == true) {
         _botBusy = true;
         Future<void>.delayed(const Duration(milliseconds: 2500), () async {
-          final accept = g.count(other) <= g.count(off) && Random().nextInt(100) < 60;
+          final accept = g.count(other) <= g.count(off);
           await _answerDraw(accept, g.moveN);
           _botBusy = false;
         });
@@ -3495,48 +3576,13 @@ class _DamierRoomState extends State<_DamierRoom> {
     _play(seat, mv, g.moveN, elapsedMs: 1500 + Random().nextInt(2500)).whenComplete(() => _botBusy = false);
   }
 
-  /// Coup du bot : prise maximale obligatoire déjà imposée par les règles ; sinon il évalue
-  /// chaque coup (matériel, pièces exposées à une prise) et se trompe volontairement 1 fois sur 4.
+  /// Coup du bot : recherche alpha-bêta en profondeur croissante (≈0,7 s), sans aucune erreur volontaire.
   DMove? _botPick(Map<String, dynamic> d, int seat) {
-    final legal = DamierGame.fromDoc(d).legal;
+    final g = DamierGame.fromDoc(d);
+    final legal = g.legal;
     if (legal.isEmpty) return null;
     if (legal.length == 1) return legal.first;
-    final rnd = Random();
-    if (rnd.nextInt(100) < 25) return legal[rnd.nextInt(legal.length)];
-    double material(List<int> b, int who) {
-      double s = 0;
-      for (final p in b) {
-        if (p == 0) continue;
-        s += (DamierEngine.owner(p) == who ? 1 : -1) * (DamierEngine.isKing(p) ? 2.5 : 1);
-      }
-      return s;
-    }
-    DMove best = legal.first;
-    double bs = -1e9;
-    for (final m in legal) {
-      final t = DamierGame.fromDoc(d);
-      DMove? mm;
-      for (final x in t.legal) {
-        if (x.sameAs(m)) {
-          mm = x;
-          break;
-        }
-      }
-      if (mm == null || !t.play(mm)) continue;
-      double sc = material(t.board, seat) * 10;
-      if (t.over) {
-        sc += t.winners.length == 1 && t.winners.first == seat ? 1000 : 0;
-      } else {
-        final opp = t.legal;
-        if (opp.isNotEmpty) sc -= opp.first.caps.length * 9;
-      }
-      sc += rnd.nextDouble();
-      if (sc > bs) {
-        bs = sc;
-        best = m;
-      }
-    }
-    return best;
+    return _DBot(seat, 700).choose(g.board, legal);
   }
 
   void _tick() {
