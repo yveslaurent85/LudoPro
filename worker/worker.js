@@ -7258,7 +7258,7 @@ function tcTake(draw, disc, n) {
 
 const tcEvt = (d, e) => [...(Array.isArray(d.evt) ? d.evt : []), e].slice(-6);
 
-function tcPlay(d, uid, card, suit, announced) {
+function tcPlayRaw(d, uid, card, suit, announced) {
   const seq = d.seq || [];
   const hand = [...((d.hands && d.hands[uid]) || [])];
   const idx = hand.indexOf(card);
@@ -7323,8 +7323,28 @@ function tcPlay(d, uid, card, suit, announced) {
   return patch;
 }
 
+/** Dernière carte jouable : si le joueur dont c'est le tour n'a plus qu'une carte et qu'elle peut se poser, elle est jouée toute seule. */
+function tcFin(d, patch) {
+  let cur = { ...d, ...patch };
+  let out = { ...patch };
+  for (let k = 0; k < 3; k++) {
+    if (cur.over === true) break;
+    const seq = cur.seq || [];
+    const u = seq[intOr(cur.turnIdx, 0)];
+    if (!u) break;
+    const h = (cur.hands && cur.hands[u]) || [];
+    if (h.length !== 1 || !tcCanPlay(cur, h[0])) break;
+    const q = tcPlayRaw(cur, u, h[0], 0, true);
+    out = { ...out, ...q };
+    cur = { ...cur, ...q };
+  }
+  return out;
+}
+const tcPlay = (d, uid, card, suit, announced) => tcFin(d, tcPlayRaw(d, uid, card, suit, announced));
+const tcDraw = (d, uid, auto) => tcFin(d, tcDrawRaw(d, uid, auto));
+
 /** Pioche : pénalité cumulée si elle existe (le tour est perdu), sinon 1 carte (pioche volontaire). */
-function tcDraw(d, uid, auto) {
+function tcDrawRaw(d, uid, auto) {
   const seq = d.seq || [];
   const pen = intOr(d.pen, 0);
   const n = pen > 0 ? pen : 1;
@@ -7349,7 +7369,7 @@ function tcAuto(d, uid) {
   const seq = d.seq || [];
   const miss = { ...(d.miss || {}) };
   miss[uid] = intOr(miss[uid], 0) + 1;
-  const patch = tcDraw(d, uid, true);
+  const patch = tcDrawRaw(d, uid, true);
   patch.miss = miss;
   patch.evt = [...(patch.evt || []), { u: uid, k: 'late', n: miss[uid] }].slice(-6);
   if (miss[uid] >= 3) {
@@ -7364,7 +7384,7 @@ function tcAuto(d, uid) {
       patch.turnIdx = Math.max(0, rest.indexOf(nextUid));
     }
   }
-  return patch;
+  return tcFin(d, patch);
 }
 
 /** Fin de manche : gagnants et prochain distributeur. */
