@@ -6724,7 +6724,8 @@ function fapTooClose(locs, uid, loc) {
   return false;
 }
 const FAP_CLOSE_MSG = 'Tu es trop près d\'un autre joueur de cette table (minimum 150 m entre deux joueurs).';
-const cardsTurnMs = (d) => (d && (d.game === 'fapfap' || d.game === 'anticote') ? FAP_TURN_MS : CARDS_TURN_MS);
+const TCHEK_TURN_MS = 20000; // Tchek Games : 20 s par coup
+const cardsTurnMs = (d) => (d && d.game === 'tchek' ? TCHEK_TURN_MS : d && (d.game === 'fapfap' || d.game === 'anticote') ? FAP_TURN_MS : CARDS_TURN_MS);
 const cardSuit = (c) => c % 4;
 
 /** Combinaison gagnante d'une main de 5 cartes (ou null).
@@ -7225,7 +7226,7 @@ function tcDealFields(from, deck) {
 function tcCanPlay(d, c) {
   const pen = intOr(d.pen, 0);
   if (pen > 0) return tcIsJoker(c) || tcRank(c) === 7;
-  if (!tcIsJoker(c) && tcRank(c) === 11) return true; // le J passe sur toutes les familles
+  if (!tcIsJoker(c) && (tcRank(c) === 11 || tcRank(c) === 2)) return true; // le J et le 2 passent sur tout
   if (tcIsJoker(c)) return (c === 0 ? 'r' : 'b') === d.curColor;
   const s = tcSuit(c);
   if (intOr(d.curSuit, -1) >= 0) return s === d.curSuit || tcRank(c) === intOr(d.curRank, 0);
@@ -7268,13 +7269,20 @@ function tcPlay(d, uid, card, suit, announced) {
   const rank = tcRank(card);
   if (rank === 11 && !tcIsJoker(card) && !(suit >= 0 && suit <= 3)) throw new HttpError('invalid-argument', 'Choisis une famille.');
   hand.splice(idx, 1);
-  const disc = [...(d.disc || []), card];
+  let disc = [...(d.disc || []), card];
   let pen = intOr(d.pen, 0);
   let skip = 0;
   let curSuit;
   let curRank;
   let curColor;
-  if (tcIsJoker(card)) {
+  if (!tcIsJoker(card) && rank === 2) {
+    // Le 2 : passe-partout, il se glisse SOUS la carte du dessus qui reste celle à suivre.
+    const old = d.disc || [];
+    disc = old.length ? [...old.slice(0, -1), card, old[old.length - 1]] : [card];
+    curSuit = intOr(d.curSuit, -1);
+    curRank = intOr(d.curRank, 0);
+    curColor = d.curColor || tcSuitColor(curSuit);
+  } else if (tcIsJoker(card)) {
     pen += 4;
     curSuit = -1;
     curRank = 0;
@@ -7288,19 +7296,24 @@ function tcPlay(d, uid, card, suit, announced) {
   }
   const hands = { ...(d.hands || {}), [uid]: hand };
   let evt = tcEvt(d, { u: uid, k: 'play', c: card, s: curSuit });
-  const patch = { hands, disc, pen, curSuit, curRank, curColor, turnAt: Date.now() };
+  const patch = { hands, disc, pen, curSuit, curRank, curColor, turnAt: Date.now(), miss: { ...(d.miss || {}), [uid]: 0 } };
+  let draw = d.draw || [];
   if (hand.length === 0) {
+    if (rank === 1 && !tcIsJoker(card) && seq.length <= 2) {
+      // Finir sur un As quand il ne reste que 2 joueurs : on repioche une carte et la main passe.
+      const t = tcTake(draw, disc, 1);
+      hand.push(...t.got);
+      patch.draw = t.draw;
+      patch.disc = t.disc;
+      patch.evt = [...evt, { u: uid, k: 'aceDraw' }].slice(-6);
+      patch.turnIdx = (intOr(d.turnIdx, 0) + 1) % seq.length;
+      return patch;
+    }
     Object.assign(patch, { over: true, finishedMs: Date.now(), winnerUids: [uid], nextDealerUid: uid, evt });
     return patch;
   }
-  let draw = d.draw || [];
-  if (hand.length === 1 && announced !== true) {
-    const t = tcTake(draw, disc, 1);
-    hand.push(...t.got);
-    draw = t.draw;
-    patch.disc = t.disc;
-    evt = [...evt, { u: uid, k: 'noTchek' }].slice(-6);
-  } else if (hand.length === 1) {
+  if (hand.length === 1) {
+    // CHECK ! : automatique, tout le monde le voit (plus d'annonce à faire).
     evt = [...evt, { u: uid, k: 'tchek' }].slice(-6);
   }
   patch.draw = draw;
@@ -7311,7 +7324,7 @@ function tcPlay(d, uid, card, suit, announced) {
 }
 
 /** Pioche : pénalité cumulée si elle existe (le tour est perdu), sinon 1 carte (pioche volontaire). */
-function tcDraw(d, uid) {
+function tcDraw(d, uid, auto) {
   const seq = d.seq || [];
   const pen = intOr(d.pen, 0);
   const n = pen > 0 ? pen : 1;
@@ -7326,24 +7339,32 @@ function tcDraw(d, uid) {
     evt: tcEvt(d, { u: uid, k: pen > 0 ? 'pen' : 'draw', n: t.got.length }),
     turnIdx: (intOr(d.turnIdx, 0) + 1) % seq.length,
     turnAt: Date.now(),
+    ...(auto ? {} : { miss: { ...(d.miss || {}), [uid]: 0 } }),
   };
 }
 
-/** Joueur inactif : il pose une carte jouable (ou pioche). */
+/** Joueur inactif (20 s écoulées) : le jeu pioche pour lui (ou prend la pénalité) et la main passe.
+ *  3 retards de suite : il perd la partie. */
 function tcAuto(d, uid) {
-  const hand = (d.hands && d.hands[uid]) || [];
-  if (intOr(d.pen, 0) > 0) return tcDraw(d, uid);
-  const legal = tcLegal(d, hand);
-  if (!legal.length) return tcDraw(d, uid);
-  const plain = legal.filter((c) => !tcIsJoker(c) && ![1, 7, 11].includes(tcRank(c)));
-  const c = (plain.length ? plain : legal)[0];
-  let suit = -1;
-  if (tcRank(c) === 11 && !tcIsJoker(c)) {
-    const cnt = [0, 0, 0, 0];
-    for (const x of hand) if (!tcIsJoker(x) && x !== c) cnt[tcSuit(x)]++;
-    suit = cnt.indexOf(Math.max(...cnt));
+  const seq = d.seq || [];
+  const miss = { ...(d.miss || {}) };
+  miss[uid] = intOr(miss[uid], 0) + 1;
+  const patch = tcDraw(d, uid, true);
+  patch.miss = miss;
+  patch.evt = [...(patch.evt || []), { u: uid, k: 'late', n: miss[uid] }].slice(-6);
+  if (miss[uid] >= 3) {
+    const rest = seq.filter((u) => u !== uid);
+    patch.evt = [...patch.evt, { u: uid, k: 'out' }].slice(-6);
+    patch.act = rest;
+    if (rest.length <= 1) {
+      Object.assign(patch, { over: true, finishedMs: Date.now(), winnerUids: rest, nextDealerUid: rest[0] || uid });
+    } else {
+      const nextUid = seq[patch.turnIdx % seq.length];
+      patch.seq = rest;
+      patch.turnIdx = Math.max(0, rest.indexOf(nextUid));
+    }
   }
-  return tcPlay(d, uid, c, suit, true);
+  return patch;
 }
 
 /** Fin de manche : gagnants et prochain distributeur. */
@@ -7460,7 +7481,8 @@ function cardsView(id, g, uid) {
       const hand = (g.hands && g.hands[p.uid]) || [];
       row.count = hand.length;
       if (over && hand.length) row.cards = hand;
-      row.out = false;
+      row.miss = intOr(g.miss && g.miss[p.uid], 0);
+      row.out = Array.isArray(g.act) && !g.act.includes(p.uid);
     } else if (g.game === 'anticote') {
       const hand = (g.hands && g.hands[p.uid]) || [];
       row.count = hand.length;
