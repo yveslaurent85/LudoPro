@@ -13,7 +13,6 @@ import 'balance_dialog.dart';
 import 'tournaments_screen.dart';
 import 'game_chat.dart';
 import 'lang.dart';
-import 'kvp_widgets.dart';
 import 'share_menu.dart';
 import 'lobby_widgets.dart';
 import 'main.dart';
@@ -263,87 +262,6 @@ class DamierEngine {
       h = (h * 31 + p + 2) & 0x7fffffff;
     }
     return (h * 2 + cur) & 0x7fffffff;
-  }
-}
-
-/// Cerveau du bot de Damier : alpha-bêta + approfondissement itératif, évaluation matériel / avancement.
-class _DBot {
-  _DBot(this.me, this.limitMs) : _sw = Stopwatch()..start();
-
-  final int me;
-  final int limitMs;
-  final Stopwatch _sw;
-  bool _timeUp = false;
-  int _nodes = 0;
-
-  double _eval(List<int> b) {
-    double s = 0;
-    for (int i = 0; i < 100; i++) {
-      final p = b[i];
-      if (p == 0) continue;
-      final o = DamierEngine.owner(p);
-      final sign = o == me ? 1.0 : -1.0;
-      final r = i ~/ 10, c = i % 10;
-      double v;
-      if (DamierEngine.isKing(p)) {
-        v = 320.0 + (c >= 2 && c <= 7 ? 4 : 0);
-      } else {
-        final adv = o == 0 ? (9 - r) : r;
-        v = 100.0 + adv * 4 + (((o == 0 && r == 9) || (o == 1 && r == 0)) ? 6 : 0) + ((c >= 2 && c <= 7 && r >= 3 && r <= 6) ? 3 : 0);
-      }
-      s += sign * v;
-    }
-    return s;
-  }
-
-  double _search(List<int> b, int side, int depth, double alpha, double beta) {
-    _nodes++;
-    if ((_nodes & 127) == 0 && _sw.elapsedMilliseconds > limitMs) _timeUp = true;
-    if (_timeUp) return 0;
-    final mv = DamierEngine.legal(b, side);
-    if (mv.isEmpty) return side == me ? -100000.0 - depth : 100000.0 + depth;
-    if (depth <= 0 && (mv.first.caps.isEmpty || depth < -6)) return _eval(b);
-    if (side == me) {
-      double best = -1e9;
-      for (final m in mv) {
-        final v = _search(DamierEngine.apply(b, m), 1 - side, depth - 1, alpha, beta);
-        if (_timeUp) return 0;
-        if (v > best) best = v;
-        if (best > alpha) alpha = best;
-        if (alpha >= beta) break;
-      }
-      return best;
-    }
-    double best = 1e9;
-    for (final m in mv) {
-      final v = _search(DamierEngine.apply(b, m), 1 - side, depth - 1, alpha, beta);
-      if (_timeUp) return 0;
-      if (v < best) best = v;
-      if (best < beta) beta = best;
-      if (alpha >= beta) break;
-    }
-    return best;
-  }
-
-  DMove choose(List<int> board, List<DMove> legal) {
-    DMove best = legal.first;
-    final rnd = Random();
-    for (int depth = 2; depth <= 12; depth++) {
-      DMove? bm;
-      double bs = -1e9;
-      for (final m in legal) {
-        final v = _search(DamierEngine.apply(board, m), 1 - me, depth - 1, -1e9, 1e9) + rnd.nextDouble() * 0.01;
-        if (_timeUp) break;
-        if (v > bs) {
-          bs = v;
-          bm = m;
-        }
-      }
-      if (_timeUp || bm == null) break;
-      best = bm;
-      if (bs > 90000) break;
-    }
-    return best;
   }
 }
 
@@ -3534,62 +3452,10 @@ class _DamierRoomState extends State<_DamierRoom> {
     super.dispose();
   }
 
-  // --- Joueur virtuel (🤖 Bot) : le joueur humain assis à la table joue pour lui ----
-  String _botKey = '';
-  DateTime _botAt = DateTime.now();
-  bool _botBusy = false;
-
-  void _botTick(Map<String, dynamic> d) {
-    if (_botBusy) return;
-    final pl = _dPlayersOf(d);
-    final myUid = FirebaseAuth.instance.currentUser?.uid;
-    if (pl.indexWhere((p) => p['uid'] == myUid) < 0) return;
-    if (!pl.any((p) => p['bot'] == true)) return;
-    final g = DamierGame.fromDoc(d);
-    if (g.over) return;
-    // Proposition de nul faite au bot : il accepte seulement s'il n'est pas en meilleure position.
-    final off = (d['drawOffer'] as num?)?.toInt() ?? -1;
-    if (off >= 0 && off < pl.length) {
-      final other = 1 - off;
-      if (other < pl.length && pl[other]['bot'] == true) {
-        _botBusy = true;
-        Future<void>.delayed(const Duration(milliseconds: 2500), () async {
-          final accept = g.count(other) <= g.count(off);
-          await _answerDraw(accept, g.moveN);
-          _botBusy = false;
-        });
-      }
-      return;
-    }
-    final seat = g.cur;
-    if (seat >= pl.length || pl[seat]['bot'] != true) return;
-    final key = '${g.moveN}';
-    if (key != _botKey) {
-      _botKey = key;
-      _botAt = DateTime.now().add(Duration(milliseconds: 1200 + Random().nextInt(1800)));
-      return;
-    }
-    if (DateTime.now().isBefore(_botAt)) return;
-    final mv = _botPick(d, seat);
-    if (mv == null) return;
-    _botBusy = true;
-    _play(seat, mv, g.moveN, elapsedMs: 1500 + Random().nextInt(2500)).whenComplete(() => _botBusy = false);
-  }
-
-  /// Coup du bot : recherche alpha-bêta en profondeur croissante (≈0,7 s), sans aucune erreur volontaire.
-  DMove? _botPick(Map<String, dynamic> d, int seat) {
-    final g = DamierGame.fromDoc(d);
-    final legal = g.legal;
-    if (legal.isEmpty) return null;
-    if (legal.length == 1) return legal.first;
-    return _DBot(seat, 700).choose(g.board, legal);
-  }
-
   void _tick() {
     final d = _last;
     if (!mounted || d == null || widget.replay != null) return;
     if (d['status'] != 'playing' || d['over'] == true) return;
-    _botTick(d);
     final clock = _clockOf(d);
     if (clock != null) {
       final g0 = DamierGame.fromDoc(d);
@@ -3994,8 +3860,6 @@ class _DamierRoomState extends State<_DamierRoom> {
               ],
             ),
           ),
-          if (isHost && players.length < 2)
-            KvpFiller(col: 'damier', gameId: widget.roomId, createdAt: d['createdAt']),
           ShareMenuButton(collection: 'damier', gameId: widget.roomId),
           const SizedBox(height: 14),
           for (int i = 0; i < 2; i++)
