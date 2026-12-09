@@ -443,8 +443,16 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
   }
 
   Future<int> _myBalance() async {
-    final s =
-        await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    final doc = FirebaseFirestore.instance.collection('users').doc(uid);
+    // Cache d'abord (instantané) ; le serveur reste juge au moment de payer la mise.
+    DocumentSnapshot<Map<String, dynamic>>? s;
+    try {
+      s = await doc.get(const GetOptions(source: Source.cache));
+      if (!s.exists) s = null;
+    } catch (_) {
+      s = null;
+    }
+    s ??= await doc.get();
     final b = s.data()?['balance'];
     return b is num ? b.toInt() : 0;
   }
@@ -477,7 +485,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       // Position 54 : toujours 2 pions chacun.
       final pawns = startOut ? (pawnCount == 1 ? 1 : 2) : pawnCount;
       final ref = _games.doc(newGameId());
-      await ref.set({
+      final setF = ref.set({
         'hostUid': user.uid,
         'hostName': _displayName(user),
         'maxPlayers': numPlayers,
@@ -518,17 +526,19 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
         'writer': '',
         'rev': 0,
       });
-      try {
-        await Wallet.payStake(ref.id);
-      } catch (e) {
+      if (!mounted) return;
+      // La partie est visible tout de suite (écriture locale + serveur) : la salle
+      // s'ouvre sans attendre ; la mise est validée en parallèle.
+      final nav = Navigator.of(context);
+      final payF = setF.then((_) => Wallet.payStake(ref.id));
+      _openRoom(ref.id);
+      payF.then<void>((_) {}, onError: (Object e) async {
         try {
           await Wallet.leaveGame(ref.id);
         } catch (_) {}
+        nav.maybePop();
         if (mounted) setState(() => error = Wallet.errorText(e));
-        return;
-      }
-      if (!mounted) return;
-      _openRoom(ref.id);
+      });
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -541,7 +551,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
     }
   }
 
-  Future<void> _join(String id) async {
+  Future<void> _join(String id, {Map<String, dynamic>? known}) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || busy) return;
     setState(() {
@@ -552,11 +562,12 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       final ref = _games.doc(id);
       // La partie et mon solde sont lus en même temps (un seul temps d'attente).
       final balanceF = _myBalance();
-      final pre = await ref.get();
-      final stakeNeed = (pre.data()?['stake'] as num?)?.toInt() ?? 0;
-      final captNeed = (pre.data()?['capturePay'] as num?)?.toInt() ?? 0;
+      // Les infos de la partie viennent de la liste déjà affichée : pas d'attente.
+      final preData = known ?? (await ref.get()).data();
+      final stakeNeed = (preData?['stake'] as num?)?.toInt() ?? 0;
+      final captNeed = (preData?['capturePay'] as num?)?.toInt() ?? 0;
       final need = stakeNeed + captNeed;
-      if (pre.exists && need > 0 && await balanceF < need) {
+      if (preData != null && need > 0 && await balanceF < need) {
         if (mounted) {
           await showInsufficientBalance(
             context,
@@ -778,7 +789,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                       '$n/$max players • $pawns pawn${pawns > 1 ? 's' : ''}$team${_stakeText(d)}$when',
                     ),
                     'Rejoindre',
-                    busy ? null : () => _join(doc.id),
+                    busy ? null : () => _join(doc.id, known: d),
                   );
                 },
               ),

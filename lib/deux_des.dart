@@ -610,7 +610,7 @@ class _DiceTableState extends State<_DiceTable>
             ],
             const SizedBox(height: 8),
             const Text(
-              'Katika décharge les caisses',
+              'Ludo Prestige décharge les caisses',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 15,
@@ -1591,8 +1591,15 @@ class _OnlineHubState extends State<_OnlineHub> {
   }
 
   Future<int> _myBalance() async {
-    final s =
-        await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    final doc = FirebaseFirestore.instance.collection('users').doc(uid);
+    DocumentSnapshot<Map<String, dynamic>>? s;
+    try {
+      s = await doc.get(const GetOptions(source: Source.cache));
+      if (!s.exists) s = null;
+    } catch (_) {
+      s = null;
+    }
+    s ??= await doc.get();
     final b = s.data()?['balance'];
     return b is num ? b.toInt() : 0;
   }
@@ -1614,7 +1621,7 @@ class _OnlineHubState extends State<_OnlineHub> {
         return;
       }
       final ref = _rooms.doc(newGameId());
-      await ref.set({
+      final setF = ref.set({
         'hostUid': user.uid,
         'hostName': _userName(user),
         'maxPlayers': maxPlayers,
@@ -1640,16 +1647,17 @@ class _OnlineHubState extends State<_OnlineHub> {
         'rollN': 0,
         'createdAt': FieldValue.serverTimestamp(),
       });
-      try {
-        await Wallet.payStake(ref.id);
-      } catch (e) {
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      final payF = setF.then((_) => Wallet.payStake(ref.id));
+      payF.then<void>((_) {}, onError: (Object e) async {
         try {
           await Wallet.leaveGame(ref.id);
         } catch (_) {}
+        nav.maybePop();
         if (mounted) setState(() => error = Wallet.errorText(e));
-        return;
-      }
-      if (mounted) _open(ref.id);
+      });
+      _open(ref.id);
     } catch (_) {
       if (mounted) {
         setState(() => error = 'Impossible de créer la partie. Vérifie les '

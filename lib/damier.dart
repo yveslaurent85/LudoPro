@@ -2403,8 +2403,16 @@ class _DamierHubState extends State<_DamierHub> {
   }
 
   Future<int> _myBalance() async {
-    final s =
-        await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    final doc = FirebaseFirestore.instance.collection('users').doc(uid);
+    // Cache d'abord (instantané) ; le serveur reste juge au moment de payer la mise.
+    DocumentSnapshot<Map<String, dynamic>>? s;
+    try {
+      s = await doc.get(const GetOptions(source: Source.cache));
+      if (!s.exists) s = null;
+    } catch (_) {
+      s = null;
+    }
+    s ??= await doc.get();
     final b = s.data()?['balance'];
     return b is num ? b.toInt() : 0;
   }
@@ -2429,7 +2437,7 @@ class _DamierHubState extends State<_DamierHub> {
       }
       final ref = _dRooms.doc(newGameId());
       final init = DamierGame(hSeat: hSeat, hN: hSeat >= 0 ? hN : 0);
-      await ref.set({
+      final setF = ref.set({
         'hostUid': user.uid,
         'hostName': _dUserName(user),
         'maxPlayers': 2,
@@ -2458,15 +2466,16 @@ class _DamierHubState extends State<_DamierHub> {
         ...init.toDoc(),
         'createdAt': FieldValue.serverTimestamp(),
       });
-      try {
-        await Wallet.payStake(ref.id);
-      } catch (e) {
+      if (!mounted) return null;
+      final nav = Navigator.of(context);
+      final payF = setF.then((_) => Wallet.payStake(ref.id));
+      payF.then<void>((_) {}, onError: (Object e) async {
         try {
           await Wallet.leaveGame(ref.id);
         } catch (_) {}
+        nav.maybePop();
         if (mounted) setState(() => error = Wallet.errorText(e));
-        return null;
-      }
+      });
       return ref.id;
     } catch (_) {
       if (mounted) {
