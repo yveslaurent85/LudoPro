@@ -10666,7 +10666,7 @@ async function kvpConfig(env) {
     waitMaxSec: Math.max(Math.max(5, intOr(c.waitSec, 30)), intOr(c.waitMaxSec, 55)),
     stepSec: Math.max(5, intOr(c.stepSec, 20)),
     maxStake: Math.max(50, Math.min(50000, intOr(c.maxStake, 1000))),
-    blunderPct: Math.max(0, Math.min(100, intOr(c.blunderPct, 35))),
+    blunderPct: 0, // bots experts : aucune erreur volontaire, quel que soit l'ancien réglage
     maxBots: Math.min(5, Math.max(1, intOr(c.maxBots, 4))),
     games: Array.isArray(c.games) && c.games.length ? c.games.map(String) : ['games', 'deuxdes'],
   };
@@ -10951,9 +10951,12 @@ function kvpTchekPick(d, uid, blunder) {
   if (!legal.length) return tcDraw(d, uid);
   const special = (c) => tcIsJoker(c) || [1, 2, 7, 11].includes(tcRank(c));
   const plain = legal.filter((c) => !special(c));
+  // Expert : si un adversaire est à 1-2 cartes, on l'attaque (7, Lion, As) ; sinon on garde ses armes.
+  const threat = (d.seq || []).some((u) => u !== uid && ((d.hands && d.hands[u]) || []).length <= 2);
+  const weapons = legal.filter((x) => tcIsJoker(x) || tcRank(x) === 7 || tcRank(x) === 1);
   let c;
-  if (legal.length > 1 && Math.random() * 100 < blunder) c = legal[Math.floor(Math.random() * legal.length)];
-  else if (hand.length <= 2) c = legal[0];
+  if (hand.length <= 2) c = legal[0];
+  else if (threat && weapons.length) c = weapons[0];
   else c = (plain.length ? plain : legal)[0];
   let suit = -1;
   if (!tcIsJoker(c) && tcRank(c) === 11) {
