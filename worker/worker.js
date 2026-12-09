@@ -10600,7 +10600,7 @@ async function adminPlayersMap({ uid, env }) {
 
 /** Joueurs en ligne, visibles par tout joueur connecté : pseudos seulement (aucun numéro, solde ni ville).
  *  Les joueurs virtuels ne sont listés que pour les jeux où ils jouent (KVP_BOT_GAMES) : toujours en ligne, à part, avec « Bot ». */
-const KVP_BOT_GAMES = ['ludo', 'deuxdes', 'damier', 'tiah', 'boubayah', 'fapfap', 'anticote', 'tchek']; // jeux où les joueurs virtuels prennent part
+const KVP_BOT_GAMES = ['ludo', 'deuxdes', 'tiah', 'boubayah', 'fapfap', 'anticote', 'tchek']; // jeux où les joueurs virtuels prennent part
 
 async function onlinePlayers({ uid, data, env }) {
   if (!uid) throw new HttpError('unauthenticated', 'Connecte-toi.');
@@ -10693,7 +10693,7 @@ async function kvpProfiles(env) {
 /** Remplit une table incomplète avec des bots (après le délai d'attente). */
 async function kvpFillOne(env, col, gameId, { force = false } = {}) {
   const cfg = await kvpConfig(env);
-  if (!cfg.enabled || !(cfg.games.includes(col) || col === 'damier')) return { filled: 0, reason: 'off' };
+  if (!cfg.enabled || !cfg.games.includes(col)) return { filled: 0, reason: 'off' };
   const g0 = await readDoc(env, `${col}/${gameId}`);
   if (!g0 || g0.status !== 'waiting' || g0.over === true || g0.settled === true) return { filled: 0 };
   // Mise réelle uniquement, plafonnée (aucun bot au-dessus de maxStake), salle « différée » (mise prélevée au lancement).
@@ -10744,7 +10744,7 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
     if (pl.length >= cap || pl.length < 1) return false;
     const room = Math.min(picks.length, cap - pl.length);
     const use = picks.slice(0, room);
-    const botPlayers = use.map((p) => ({ uid: `bot_${p.id}`, name: col === 'damier' ? `${String(p.pseudo || 'Bot')} 🤖 Bot` : String(p.pseudo || 'Bot'), bot: true }));
+    const botPlayers = use.map((p) => ({ uid: `bot_${p.id}`, name: String(p.pseudo || 'Bot'), bot: true }));
     tx.write(`${col}/${gameId}`, {
       set: {
         players: [...pl, ...botPlayers],
@@ -10774,7 +10774,7 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
 /** Un joueur de la table demande le remplissage (appelé par l'appli après le délai). */
 async function kvpFill({ uid, data, env }) {
   const gameId = idOf(data);
-  const col = data.col === 'deuxdes' ? 'deuxdes' : data.col === 'damier' ? 'damier' : 'games';
+  const col = data.col === 'deuxdes' ? 'deuxdes' : 'games';
   const g = await readDoc(env, `${col}/${gameId}`);
   if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
   if (!(Array.isArray(g.uids) ? g.uids : []).includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
@@ -10786,8 +10786,8 @@ async function kvpFillTables(env) {
   const cfg = await kvpConfig(env);
   if (!cfg.enabled) return 0;
   let n = 0;
-  for (const col of [...new Set([...cfg.games, 'damier'])]) {
-    if (col !== 'games' && col !== 'deuxdes' && col !== 'damier') continue;
+  for (const col of cfg.games) {
+    if (col !== 'games' && col !== 'deuxdes') continue;
     const docs = await queryDocs(env, col, eqFilter('status', 'waiting'), 100).catch(() => []);
     for (const d of docs) {
       try {
