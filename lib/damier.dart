@@ -13,6 +13,7 @@ import 'balance_dialog.dart';
 import 'tournaments_screen.dart';
 import 'game_chat.dart';
 import 'lang.dart';
+import 'kvp_widgets.dart';
 import 'share_menu.dart';
 import 'lobby_widgets.dart';
 import 'main.dart';
@@ -3452,10 +3453,97 @@ class _DamierRoomState extends State<_DamierRoom> {
     super.dispose();
   }
 
+  // --- Joueur virtuel (🤖 Bot) : le joueur humain assis à la table joue pour lui ----
+  String _botKey = '';
+  DateTime _botAt = DateTime.now();
+  bool _botBusy = false;
+
+  void _botTick(Map<String, dynamic> d) {
+    if (_botBusy) return;
+    final pl = _dPlayersOf(d);
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (pl.indexWhere((p) => p['uid'] == myUid) < 0) return;
+    if (!pl.any((p) => p['bot'] == true)) return;
+    final g = DamierGame.fromDoc(d);
+    if (g.over) return;
+    // Proposition de nul faite au bot : il accepte seulement s'il n'est pas en meilleure position.
+    final off = (d['drawOffer'] as num?)?.toInt() ?? -1;
+    if (off >= 0 && off < pl.length) {
+      final other = 1 - off;
+      if (other < pl.length && pl[other]['bot'] == true) {
+        _botBusy = true;
+        Future<void>.delayed(const Duration(milliseconds: 2500), () async {
+          final accept = g.count(other) <= g.count(off) && Random().nextInt(100) < 60;
+          await _answerDraw(accept, g.moveN);
+          _botBusy = false;
+        });
+      }
+      return;
+    }
+    final seat = g.cur;
+    if (seat >= pl.length || pl[seat]['bot'] != true) return;
+    final key = '${g.moveN}';
+    if (key != _botKey) {
+      _botKey = key;
+      _botAt = DateTime.now().add(Duration(milliseconds: 1200 + Random().nextInt(1800)));
+      return;
+    }
+    if (DateTime.now().isBefore(_botAt)) return;
+    final mv = _botPick(d, seat);
+    if (mv == null) return;
+    _botBusy = true;
+    _play(seat, mv, g.moveN, elapsedMs: 1500 + Random().nextInt(2500)).whenComplete(() => _botBusy = false);
+  }
+
+  /// Coup du bot : prise maximale obligatoire déjà imposée par les règles ; sinon il évalue
+  /// chaque coup (matériel, pièces exposées à une prise) et se trompe volontairement 1 fois sur 4.
+  DMove? _botPick(Map<String, dynamic> d, int seat) {
+    final legal = DamierGame.fromDoc(d).legal;
+    if (legal.isEmpty) return null;
+    if (legal.length == 1) return legal.first;
+    final rnd = Random();
+    if (rnd.nextInt(100) < 25) return legal[rnd.nextInt(legal.length)];
+    double material(List<int> b, int who) {
+      double s = 0;
+      for (final p in b) {
+        if (p == 0) continue;
+        s += (DamierEngine.owner(p) == who ? 1 : -1) * (DamierEngine.isKing(p) ? 2.5 : 1);
+      }
+      return s;
+    }
+    DMove best = legal.first;
+    double bs = -1e9;
+    for (final m in legal) {
+      final t = DamierGame.fromDoc(d);
+      DMove? mm;
+      for (final x in t.legal) {
+        if (x.sameAs(m)) {
+          mm = x;
+          break;
+        }
+      }
+      if (mm == null || !t.play(mm)) continue;
+      double sc = material(t.board, seat) * 10;
+      if (t.over) {
+        sc += t.winners.length == 1 && t.winners.first == seat ? 1000 : 0;
+      } else {
+        final opp = t.legal;
+        if (opp.isNotEmpty) sc -= opp.first.caps.length * 9;
+      }
+      sc += rnd.nextDouble();
+      if (sc > bs) {
+        bs = sc;
+        best = m;
+      }
+    }
+    return best;
+  }
+
   void _tick() {
     final d = _last;
     if (!mounted || d == null || widget.replay != null) return;
     if (d['status'] != 'playing' || d['over'] == true) return;
+    _botTick(d);
     final clock = _clockOf(d);
     if (clock != null) {
       final g0 = DamierGame.fromDoc(d);
@@ -3860,6 +3948,8 @@ class _DamierRoomState extends State<_DamierRoom> {
               ],
             ),
           ),
+          if (isHost && players.length < 2)
+            KvpFiller(col: 'damier', gameId: widget.roomId, createdAt: d['createdAt']),
           ShareMenuButton(collection: 'damier', gameId: widget.roomId),
           const SizedBox(height: 14),
           for (int i = 0; i < 2; i++)
