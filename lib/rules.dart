@@ -163,23 +163,33 @@ String _rAntiCote() => tr(
 
 String _rTchek() => tr(
       'TCHEK GAMES (2 à 4 joueurs, en ligne uniquement)\n'
-          '• 54 cartes (2 jokers), 4 cartes chacun. Se débarrasser de toutes ses cartes en premier.\n'
-          '• On pose une carte de la même famille ou du même numéro que la dernière. Pioche volontaire possible (1 carte, le tour s\'arrête).\n'
-          '• AS : le suivant passe son tour. 7 : +2 cartes. Joker : +4 cartes (rouge sur carte rouge, noir sur carte noire). '
-          'Les pénalités se cumulent ; on riposte avec un 7 ou un joker, sinon on pioche tout et on perd son tour.\n'
-          '• J : se pose sur toutes les familles et permet de choisir librement la famille suivante.\n'
-          '• TCHEK : à annoncer en posant l\'avant-dernière carte, sinon +1 carte. La dernière carte peut être n\'importe laquelle.\n'
-          '• 10 secondes par tour. À 3 ou 4 joueurs : localisation obligatoire, 150 m minimum entre joueurs.\n'
+          '• But : chacun reçoit 4 cartes. Quand il ne te reste qu\'une carte, tout le monde voit « TCHEK ! » (c\'est automatique). Le premier qui pose sa dernière carte gagne : « GAMES ! ».\n'
+          '• Jouer : pose une carte de la famille demandée ou de la même valeur que la carte du dessus. Tu peux aussi piocher une carte quand tu veux : la main passe alors au suivant.\n'
+          '• Le sens : on joue dans le sens des aiguilles d\'une montre, le joueur suivant est à ta gauche.\n'
+          '• Le 2 : passe-partout. Il se pose sur n\'importe quelle carte, hors pénalité, et se glisse dessous : la carte du dessus reste celle à suivre.\n'
+          '• Le 7 : le joueur suivant pioche 2 cartes, sauf s\'il contre avec un 7 ou un Lion (de n\'importe quelle couleur) : les pénalités s\'additionnent.\n'
+          '• Le Lion (Joker) : le Lion rouge se pose sur une carte rouge (cœur, carreau), le Lion noir sur une carte noire (trèfle, pique). Il contre n\'importe quel 7 ou Lion. Le joueur suivant pioche 4 cartes, sauf s\'il contre ; ensuite, il faut jouer la couleur du Lion.\n'
+          '• Le Valet : il se pose sur tout et tu choisis la famille demandée.\n'
+          '• L\'As : le joueur suivant est sauté. À 2 joueurs, tu rejoues donc tout de suite. Finir sur un As : à 3 joueurs ou plus en jeu tu gagnes ; quand il n\'en reste que 2, tu dois repiocher une carte et la main passe.\n'
+          '• Le temps : chaque coup a 20 s. Temps écoulé : le jeu pioche pour toi (ou prend la pénalité) et la main passe. 3 fois de suite : tu perds la partie. Les autres voient tes retards.\n'
+          '• La pioche : quand elle est vide, toutes les cartes posées sauf celle du dessus sont mélangées et redeviennent la pioche.\n'
+          '• L\'argent : chacun mise la même somme. Le gagnant récupère sa mise plus celles des autres, moins la commission Katika.\n'
+          '• À 3 ou 4 joueurs : localisation obligatoire, 150 m minimum entre joueurs.\n'
           '• Défis : pendant la création de la table, deux joueurs peuvent se défier en misant entre eux. '
           'Le gagnant de la manche gagne son défi ; si un tiers gagne, celui qui a le moins de cartes à la fin gagne le défi.',
       'TCHEK GAMES (2-4 players, online only)\n'
-          '• 54 cards (2 jokers), 4 cards each. Be the first to get rid of all your cards.\n'
-          '• Play a card of the same suit or number as the last one. You may draw 1 card voluntarily (your turn ends).\n'
-          '• ACE: next player skips. 7: +2 cards. Joker: +4 cards (red on red, black on black). '
-          'Penalties stack; reply with a 7 or a joker, otherwise draw them all and lose your turn.\n'
-          '• J: can be played on any suit and lets you freely choose the next suit.\n'
-          '• TCHEK: call it when playing your second-to-last card, otherwise +1 card. Any card can be the last one.\n'
-          '• 10 seconds per turn. With 3-4 players: location required, 150 m minimum between players.\n'
+          '• Goal: everyone gets 4 cards. When you have one card left, everybody sees "TCHEK!" (automatic). The first to play their last card wins: "GAMES!".\n'
+          '• Playing: play a card of the requested suit or the same value as the top card. You may also draw a card whenever you want: the turn then passes.\n'
+          '• Direction: clockwise, the next player is on your left.\n'
+          '• The 2: wild card. It can be played on any card, outside a penalty, and slides underneath: the top card stays the one to follow.\n'
+          '• The 7: the next player draws 2 cards unless they counter with a 7 or a Lion (any colour): penalties add up.\n'
+          '• The Lion (Joker): the red Lion goes on a red card (hearts, diamonds), the black Lion on a black card (clubs, spades). It counters any 7 or Lion. The next player draws 4 cards unless they counter; then the Lion\'s colour must be played.\n'
+          '• The Jack: goes on anything and you choose the requested suit.\n'
+          '• The Ace: the next player is skipped. With 2 players you play again right away. Finishing on an Ace: with 3+ players in the game you win; with only 2 left you must draw a card and the turn passes.\n'
+          '• Time: each move has 20 s. When time runs out the game draws for you (or takes the penalty) and the turn passes. 3 times in a row: you lose the game. Others can see your delays.\n'
+          '• Draw pile: when empty, all played cards except the top one are shuffled and become the draw pile.\n'
+          '• Money: everyone stakes the same amount. The winner gets their stake plus the others\', minus the Katika commission.\n'
+          '• With 3-4 players: location required, 150 m minimum between players.\n'
           '• Challenges: while the table is being created, two players can bet against each other. '
           'The round winner wins his challenge; if a third player wins, the one with the fewest cards left wins it.',
     );
@@ -236,8 +246,91 @@ String rulesBody(String key) {
 
 /// Ouvre la fenêtre « Infos » d'un jeu (clés : ludo, deuxdes,
 /// tiah, boubayah, fapfap, anticote, tchek, cartes).
-void showGameInfo(BuildContext context, String key) =>
-    showRulesDialog(context, rulesTitle(key), rulesBody(key));
+void showGameInfo(BuildContext context, String key) => key == 'tchek'
+    ? showStyledRules(context, rulesTitle(key), rulesBody(key))
+    : showRulesDialog(context, rulesTitle(key), rulesBody(key));
+
+/// Règles présentées en fiche claire : titres en gras, paragraphes aérés, bouton « Compris ».
+/// Le texte attendu : une première ligne de titre, puis des lignes « • Titre : texte ».
+void showStyledRules(BuildContext context, String title, String text) {
+  final lines = text.split('\n').where((l) => l.trim().isNotEmpty).toList();
+  final intro = lines.isNotEmpty && !lines.first.startsWith('•') ? lines.removeAt(0) : '';
+  final sections = <Widget>[];
+  for (final l in lines) {
+    var t = l.replaceFirst(RegExp(r'^•\s*'), '');
+    String head = '';
+    final k = t.indexOf(' : ');
+    final k2 = t.indexOf(': ');
+    final cut = k >= 0 && k < 40 ? k : (k2 >= 0 && k2 < 40 ? k2 : -1);
+    if (cut > 0) {
+      head = t.substring(0, cut).trim();
+      t = t.substring(t.indexOf(':', cut) + 1).trim();
+    }
+    sections.add(Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (head.isNotEmpty)
+          Text(head,
+              style: const TextStyle(
+                  color: Color(0xFF0E1330), fontSize: 20, fontWeight: FontWeight.w900, height: 1.2)),
+        if (head.isNotEmpty) const SizedBox(height: 4),
+        Text(t, style: const TextStyle(color: Color(0xFF2B3044), fontSize: 16.5, height: 1.4)),
+      ]),
+    ));
+  }
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (ctx) => SizedBox(
+      height: MediaQuery.of(ctx).size.height * 0.88,
+      child: Column(children: [
+        const SizedBox(height: 10),
+        Container(
+            width: 44,
+            height: 5,
+            decoration: BoxDecoration(color: const Color(0xFFD5DCE8), borderRadius: BorderRadius.circular(3))),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(22, 18, 22, 8),
+            children: [
+              Text(title,
+                  style: const TextStyle(
+                      color: Color(0xFF0E1330), fontSize: 30, fontWeight: FontWeight.w900, height: 1.1)),
+              if (intro.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(intro, style: const TextStyle(color: Color(0xFF5B647A), fontSize: 14)),
+              ],
+              const SizedBox(height: 18),
+              ...sections,
+            ],
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 6, 22, 14),
+            child: GestureDetector(
+              onTap: () => Navigator.of(ctx).pop(),
+              child: Container(
+                height: 58,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  gradient: const LinearGradient(colors: [Color(0xFF26C281), Color(0xFF4A8DF8)]),
+                  boxShadow: const [BoxShadow(color: Color(0x5526C281), blurRadius: 14, offset: Offset(0, 6))],
+                ),
+                child: Text(tr('Compris', 'Got it'),
+                    style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    ),
+  );
+}
 
 /// Petit bouton rond « i » à poser sur une tuile ou une barre de jeu.
 class GameInfoButton extends StatelessWidget {

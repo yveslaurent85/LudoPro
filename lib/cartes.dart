@@ -1816,8 +1816,8 @@ class _CardsSetupState extends State<_CardsSetup> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              tr('Cagnotte ${_fcfa(_stake * _n)} · commission Katika 5 %',
-                  'Pot ${_fcfa(_stake * _n)} · Katika fee 5 %'),
+              tr('Cagnotte ${_fcfa(_stake * _n)} · commission Ludo Prestige 5 %',
+                  'Pot ${_fcfa(_stake * _n)} · Ludo Prestige fee 5 %'),
               style: const TextStyle(color: Color(0xFF7CFFB0), fontWeight: FontWeight.w800),
             ),
           ),
@@ -2327,7 +2327,7 @@ class _TiahLocalPageState extends State<TiahLocalPage> {
                     refund
                         ? tr('Chaque joueur récupère sa mise (${_fcfa(t.stake)}), sans commission.',
                             'Everyone gets their stake back (${_fcfa(t.stake)}), no fee.')
-                        : tr('+ ${_fcfa(pay)} par gagnant (commission Katika 5 % déduite)',
+                        : tr('+ ${_fcfa(pay)} par gagnant (commission Ludo Prestige 5 % déduite)',
                             '+ ${_fcfa(pay)} per winner (5 % Katika fee deducted)'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white, fontSize: 13),
@@ -5730,7 +5730,7 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
     final drawCount = (v['drawCount'] as num?)?.toInt() ?? 0;
     final evt = [for (final e in (v['evt'] as List? ?? [])) Map<String, dynamic>.from(e as Map)];
     final n = players.length;
-    final needTchek = myTurn && myHand.length == 2;
+    const needTchek = false; // « TCHEK ! » est automatique
 
     String evText(Map<String, dynamic> e) {
       final who = nameOf('${e['u']}');
@@ -5742,15 +5742,23 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
         case 'draw':
           return tr('$who a pioché', '$who drew');
         case 'tchek':
-          return tr('$who annonce TCHEK !', '$who calls TCHEK!');
-        case 'noTchek':
-          return tr('$who a oublié TCHEK : +1 carte', '$who forgot TCHEK: +1 card');
+          return tr('$who : TCHEK !', '$who: TCHEK!');
+        case 'aceDraw':
+          return tr('$who finit sur un As : il repioche 1 carte', '$who ends on an Ace: draws 1 card');
+        case 'late':
+          return tr('$who a dépassé le temps (${e['n']}/3)', '$who ran out of time (${e['n']}/3)');
+        case 'out':
+          return tr('$who perd la partie (3 retards)', '$who loses the game (3 delays)');
         case 'skip':
           return tr('$who passe son tour (As)', '$who skips (Ace)');
       }
       return '';
     }
 
+    if (!over) {
+      return _tcPlay(v, players, turn, myTurn, myHand, legal, top, curSuit, curColor, pen, drawCount, n,
+          evText: (e) => evText(e), evt: evt, nameOf: nameOf);
+    }
     return Column(children: [
       _bar(v),
       _geoBanner(),
@@ -5941,6 +5949,328 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
     ]);
   }
 
+
+  // ------------------------------------------------------------------
+  // Table de jeu (manche en cours) : adversaires en haut, tapis vert au milieu, ma main en bas.
+  // ------------------------------------------------------------------
+  Widget _tcAvatar(Map<String, dynamic> p, int idx, {required bool isTurn, double r = 24, int? pen}) {
+    final name = '${p['name']}';
+    final ini = name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase();
+    final count = (p['count'] as num?)?.toInt() ?? 0;
+    final out = p['out'] == true;
+    return Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: isTurn ? const Color(0xFF2EE59D) : Colors.transparent, width: 3),
+          boxShadow: isTurn ? const [BoxShadow(color: Color(0xAA2EE59D), blurRadius: 16, spreadRadius: 1)] : null,
+        ),
+        child: CircleAvatar(
+          radius: r,
+          backgroundColor: out ? Colors.grey : _seatColors[idx % 6],
+          child: Text(ini, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: r * 0.85)),
+        ),
+      ),
+      Positioned(
+        right: -6,
+        top: -4,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)]),
+          child: Text('$count 🂠', style: const TextStyle(color: Color(0xFF14202B), fontWeight: FontWeight.w900, fontSize: 11)),
+        ),
+      ),
+      if (pen != null && pen > 0)
+        Positioned(
+          left: -12,
+          top: -10,
+          child: Transform.rotate(
+            angle: -0.2,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE53935), width: 2),
+                boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
+              ),
+              child: Text('+$pen', style: const TextStyle(color: Color(0xFFE53935), fontWeight: FontWeight.w900, fontSize: 17)),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _tcNamePill(Map<String, dynamic> p, {required bool isTurn, bool mine = false}) {
+    final miss = (p['miss'] as num?)?.toInt() ?? 0;
+    final out = p['out'] == true;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        constraints: const BoxConstraints(maxWidth: 96),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(color: const Color(0xCC3A4250), borderRadius: BorderRadius.circular(12)),
+        child: Text(mine ? tr('Toi', 'You') : '${p['name']}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+      ),
+      if (isTurn)
+        Container(
+          margin: const EdgeInsets.only(top: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+          decoration: BoxDecoration(color: const Color(0xFF2EE59D), borderRadius: BorderRadius.circular(8)),
+          child: Text(tr('JOUE', 'TURN'), style: const TextStyle(color: Color(0xFF053B22), fontWeight: FontWeight.w900, fontSize: 9)),
+        ),
+      if (out)
+        Text(tr('éliminé', 'out'), style: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w800)),
+      if (miss > 0 && !out)
+        Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var k = 0; k < 3; k++)
+              Container(
+                width: 7,
+                height: 7,
+                margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: k < miss ? const Color(0xFFFF5252) : Colors.white24),
+              ),
+          ]),
+        ),
+    ]);
+  }
+
+  Widget _tcOpp(Map<String, dynamic> p, int idx, String turn, int pen) {
+    final isTurn = '${p['uid']}' == turn;
+    final count = (p['count'] as num?)?.toInt() ?? 0;
+    final shown = count.clamp(0, 7);
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      _tcAvatar(p, idx, isTurn: isTurn, pen: isTurn ? pen : null),
+      const SizedBox(height: 4),
+      _tcNamePill(p, isTurn: isTurn),
+      const SizedBox(height: 6),
+      SizedBox(
+        height: 40,
+        width: 26.0 + (shown > 0 ? shown - 1 : 0) * 12,
+        child: Stack(children: [
+          for (var k = 0; k < shown; k++)
+            Positioned(left: k * 12.0, top: 0, child: Transform.rotate(angle: (k - shown / 2) * 0.05, child: const _TcCard(code: -1, w: 26, back: true))),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _tcPlay(
+    Map<String, dynamic> v,
+    List<Map<String, dynamic>> players,
+    String turn,
+    bool myTurn,
+    List<int> myHand,
+    Set<int> legal,
+    int top,
+    int curSuit,
+    String curColor,
+    int pen,
+    int drawCount,
+    int n, {
+    required String Function(Map<String, dynamic>) evText,
+    required List<Map<String, dynamic>> evt,
+    required String Function(String) nameOf,
+  }) {
+    final meIdx = players.indexWhere((p) => p['uid'] == _me);
+    final me = meIdx >= 0 ? players[meIdx] : null;
+    final opps = <MapEntry<int, Map<String, dynamic>>>[
+      for (var i = 0; i < players.length; i++)
+        if (players[i]['uid'] != _me) MapEntry(i, players[i]),
+    ];
+    final last = evt.isEmpty ? '' : evText(evt.last);
+    final red = curColor == 'r';
+    final suitSym = curSuit >= 0 ? const ['♠', '♥', '♦', '♣'][curSuit % 4] : '';
+    final suitRed = curSuit >= 0 ? (curSuit % 4 == 1 || curSuit % 4 == 2) : red;
+    return Column(children: [
+      _bar(v),
+      _geoBanner(),
+      // adversaires
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final o in opps) _tcOpp(o.value, o.key, turn, pen)],
+        ),
+      ),
+      const SizedBox(height: 8),
+      if (last.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(color: const Color(0xDD2A303B), borderRadius: BorderRadius.circular(14)),
+          child: Text(last, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12.5)),
+        ),
+      const SizedBox(height: 8),
+      // tapis vert
+      Container(
+        margin: const EdgeInsets.symmetric(horizontal: 10),
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(26),
+          gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1FA463), Color(0xFF0F7E4A)]),
+          border: Border.all(color: const Color(0xFF0A5C36), width: 3),
+          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 12, offset: Offset(0, 6))],
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            Stack(clipBehavior: Clip.none, children: [
+              const _TcCard(code: -1, w: 62, back: true),
+              Positioned(
+                right: -8,
+                top: -8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(color: const Color(0xFF14202B), borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white, width: 1.5)),
+                  child: Text('$drawCount', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 11)),
+                ),
+              ),
+            ]),
+            Transform.rotate(angle: 0.08, child: top >= 0 ? _TcCard(code: top, w: 66) : const SizedBox(width: 66, height: 92)),
+            Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+              Container(
+                width: 38,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)]),
+                child: curSuit >= 0
+                    ? Text(suitSym, style: TextStyle(color: suitRed ? const Color(0xFFD32F2F) : Colors.black, fontSize: 22, fontWeight: FontWeight.w900, height: 1))
+                    : Icon(Icons.circle, color: suitRed ? const Color(0xFFD32F2F) : Colors.black, size: 20),
+              ),
+              if (pen > 0)
+                Positioned(
+                  right: -16,
+                  bottom: -18,
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE53935),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                      boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
+                    ),
+                    child: Text('+$pen', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15)),
+                  ),
+                ),
+            ]),
+          ]),
+          const SizedBox(height: 4),
+          const Icon(Icons.rotate_right, color: Colors.white54, size: 18),
+        ]),
+      ),
+      const Spacer(),
+      // état du tour
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+              myTurn ? tr('C\'est ton tour !', "It's your turn!") : tr('Au tour de ${nameOf(turn)}', "${nameOf(turn)}'s turn"),
+              style: TextStyle(color: myTurn ? _gold : Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
+            ),
+          ),
+          Text('⏱ $_secLeft s', style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800)),
+        ]),
+      ),
+      const SizedBox(height: 6),
+      // ma main en éventail
+      if (me != null)
+        LayoutBuilder(builder: (context, c) {
+          final cw = 58.0;
+          final cnt = myHand.length;
+          final avail = c.maxWidth - 24 - cw;
+          final step = cnt <= 1 ? 0.0 : (avail / (cnt - 1)).clamp(18.0, 44.0);
+          final total = cw + step * (cnt <= 1 ? 0 : cnt - 1);
+          return SizedBox(
+            height: cw * 1.4 + 26,
+            child: Center(
+              child: SizedBox(
+                width: total,
+                height: cw * 1.4 + 26,
+                child: Stack(children: [
+                  for (var i = 0; i < cnt; i++)
+                    Positioned(
+                      left: i * step,
+                      bottom: 0,
+                      child: GestureDetector(
+                        onTap: myTurn && !_busy && legal.contains(myHand[i]) ? () => _playCard(myHand[i]) : null,
+                        child: Opacity(
+                          opacity: !myTurn || legal.contains(myHand[i]) ? 1 : 0.4,
+                          child: Transform.translate(
+                            offset: Offset(0, myTurn && legal.contains(myHand[i]) ? -18 : 0),
+                            child: Transform.rotate(
+                              angle: cnt <= 1 ? 0 : (i - (cnt - 1) / 2) * 0.035,
+                              child: _TcCard(code: _hidden ? -1 : myHand[i], w: cw, back: _hidden),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+          );
+        })
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Text(tr('Tu regardes la partie : les cartes des joueurs restent cachées.', 'You are watching: players\' cards stay hidden.'),
+              textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+        ),
+      // barre du bas : avatar, pioche, défis
+      Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        child: Row(children: [
+          if (me != null) ...[
+            _tcAvatar(me, meIdx, isTurn: myTurn, r: 20),
+            const SizedBox(width: 10),
+            _tcNamePill(me, isTurn: myTurn, mine: true),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: myTurn ? (pen > 0 ? const Color(0xFFE53935) : const Color(0xFF3A6FF2)) : Colors.white24,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23)),
+                ),
+                onPressed: myTurn && !_busy ? () => _do(() => Wallet.cardsDraw(widget.gameId)) : null,
+                child: Text(
+                  pen > 0 ? tr('Prendre +$pen', 'Take +$pen') : tr('Piocher', 'Draw'),
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: tr('Défis', 'Challenges'),
+            style: IconButton.styleFrom(backgroundColor: Colors.white24),
+            icon: const Icon(Icons.sports_kabaddi, color: Colors.white),
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: const Color(0xFF14202B),
+              builder: (_) => Padding(
+                padding: const EdgeInsets.all(14),
+                child: SingleChildScrollView(
+                  child: _DuelPanel(gameId: widget.gameId, view: v, me: _me, tchek: true, onChanged: _fetch),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    ]);
+  }
+
   bool _tchek = false;
 
   Future<void> _playCard(int c) async {
@@ -6029,6 +6359,21 @@ String _tcLabel(int c) {
 }
 
 /// Carte de TCHEK GAMES (code = rang * 4 + famille ; 0 = joker rouge, 1 = joker noir ; -1 = dos).
+class _TcStripePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = const Color(0x22FFFFFF)
+      ..strokeWidth = 3;
+    for (double x = -size.height; x < size.width + size.height; x += 9) {
+      canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class _TcCard extends StatelessWidget {
   const _TcCard({required this.code, this.w = 48, this.back = false});
 
@@ -6044,11 +6389,15 @@ class _TcCard extends StatelessWidget {
         width: w,
         height: h,
         decoration: BoxDecoration(
-          color: const Color(0xFF1E4FA3),
+          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF2A4FD6), Color(0xFF16318F)]),
           borderRadius: BorderRadius.circular(w * 0.14),
           border: Border.all(color: Colors.white, width: 2),
+          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(0, 1))],
         ),
-        child: Center(child: Text('K', style: TextStyle(color: Colors.white54, fontSize: w * 0.45, fontWeight: FontWeight.w900))),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(w * 0.1),
+          child: CustomPaint(painter: _TcStripePainter()),
+        ),
       );
     }
     final joker = code <= 1;
