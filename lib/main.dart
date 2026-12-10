@@ -1532,201 +1532,161 @@ class _MenuPage extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final tiles = <Widget>[
-      _tile(tr('Jouer', 'Play'), Icons.casino_rounded, const [Color(0xFFFF4B3E), Color(0xFFB71C1C)], () {
+  VoidCallback _jouer(BuildContext context) => () {
         Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => _GamesPage(onLocal: () => home._openLocal(context), requireLogin: home._requireLogin),
         ));
-      }),
-      _tile(tr('Promotions', 'Promotions'), Icons.card_giftcard_rounded,
-          const [Color(0xFFC13BE0), Color(0xFF6A1B9A)], () => _go(context, (_) => const PromoScreen())),
-      _tile(tr('Dépôt / Retrait', 'Deposit / Withdraw'), Icons.account_balance_wallet_rounded,
-          const [Color(0xFF2F8CFF), Color(0xFF1346B8)], () => _depotRetrait(context),
-          sub: tr('Recharger ou retirer', 'Top up or cash out'), iconColor: const Color(0xFFFFD54F)),
-      _tile(tr('Tournois', 'Tournaments'), Icons.emoji_events_rounded,
-          const [Color(0xFF3DBE4A), Color(0xFF1B7A2A)], () => _go(context, (_) => const TournamentsScreen()),
-          iconColor: const Color(0xFFFFD54F)),
-      _tile(tr('Communauté', 'Community'), Icons.groups_rounded, const [Color(0xFF26C6DA), Color(0xFF0288A8)],
-          () => _go(context, (_) => const MyCityScreen())),
-      _tile(tr('Statistiques', 'Statistics'), Icons.bar_chart_rounded, const [Color(0xFFB03BD6), Color(0xFF6A1B9A)],
-          () => _go(context, (_) => const MyDetailsScreen()), iconColor: const Color(0xFFFFD54F)),
-      _tile('Notifications', Icons.notifications_rounded, const [Color(0xFF55C21E), Color(0xFF2E7D12)],
-          () => pushMenuAction(context), iconColor: const Color(0xFFFFD54F)),
-      _tile('Groupe WhatsApp', Icons.chat_rounded, const [Color(0xFF2F8CFF), Color(0xFF1346B8)],
-          () => openWhatsAppGroup(context), iconColor: const Color(0xFF4CE06A)),
-      _tile(tr('Historique', 'History'), Icons.receipt_long_rounded, const [Color(0xFF8A2BE2), Color(0xFF4A148C)],
-          () => _go(context, (_) => const TxHistoryScreen())),
-    ];
+      };
 
-    Widget navItem(String label, IconData icon, bool active, VoidCallback f) {
-      final c = active ? _gold : Colors.white;
-      return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: f,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, color: c, size: 30),
-            const SizedBox(height: 2),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: c, fontSize: 13, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            Container(
-              height: 3,
-              width: 54,
-              decoration: BoxDecoration(
-                color: active ? _gold : Colors.transparent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ]),
-        ),
+  Widget _img(String name, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Image.asset('assets/menu_t_$name.png',
+            width: double.infinity,
+            fit: BoxFit.fitWidth,
+            filterQuality: FilterQuality.high,
+            errorBuilder: (_, __, ___) => const SizedBox(height: 70)),
       );
-    }
 
+  /// Les 9 boutons du menu, dessinés (images nettes) avec leur vraie action.
+  List<Widget> _imgRows(BuildContext context) {
+    Widget row(Widget? l, Widget? r) => Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: l ?? const SizedBox()),
+            const SizedBox(width: 2),
+            Expanded(child: r ?? const SizedBox()),
+          ]),
+        );
+    return [
+      row(_img('jouer', _jouer(context)), _img('promo', () => _go(context, (_) => const PromoScreen()))),
+      row(_img('depot', () => _depotRetrait(context)),
+          _img('tourn', () => _go(context, (_) => const TournamentsScreen()))),
+      row(_img('comm', () => _go(context, (_) => const MyCityScreen())),
+          _img('stats', () => _go(context, (_) => const MyDetailsScreen()))),
+      row(_img('notif', () => pushMenuAction(context)), _img('wa', () => openWhatsAppGroup(context))),
+      row(_img('hist', () => _go(context, (_) => const TxHistoryScreen())), null),
+    ];
+  }
+
+  static const double _iw = 1024, _ih = 1536; // taille de l'image du menu
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    // Zones cliquables, en coordonnées de l'image (x0, y0, x1, y1).
+    void games() => _jouer(context)();
+    final zones = <List<double>>[
+      [770, 28, 880, 138], // 0 cloche
+      [895, 28, 1005, 138], // 1 profil
+      [30, 210, 995, 360], // 2 solde -> recharge
+      [0, 365, 1024, 640], // 3 plateau -> jouer
+      [18, 645, 505, 802], // 4 Jouer
+      [520, 645, 1008, 802], // 5 Promotions
+      [18, 815, 505, 968], // 6 Dépôt / Retrait
+      [520, 815, 1008, 970], // 7 Tournois
+      [18, 978, 505, 1120], // 8 Communauté
+      [520, 978, 1008, 1120], // 9 Statistiques
+      [18, 1128, 505, 1262], // 10 Notifications
+      [520, 1128, 1008, 1275], // 11 WhatsApp
+      [18, 1264, 512, 1388], // 12 Historique
+      [0, 1398, 262, 1536], // 13 Accueil
+      [262, 1398, 520, 1536], // 14 Mes Jeux
+      [520, 1398, 760, 1536], // 15 Aide
+      [760, 1398, 1024, 1536], // 16 Paramètres
+    ];
+    final actions = <VoidCallback>[
+      () => pushMenuAction(context),
+      () => _go(context, (_) => const MyDetailsScreen()),
+      () => _go(context, (_) => const DepositScreen()),
+      games,
+      games,
+      () => _go(context, (_) => const PromoScreen()),
+      () => _depotRetrait(context),
+      () => _go(context, (_) => const TournamentsScreen()),
+      () => _go(context, (_) => const MyCityScreen()),
+      () => _go(context, (_) => const MyDetailsScreen()),
+      () => pushMenuAction(context),
+      () => openWhatsAppGroup(context),
+      () => _go(context, (_) => const TxHistoryScreen()),
+      () => Navigator.of(context).pop(),
+      games,
+      () => _go(context, (_) => const HelpScreen()),
+      () => _settings(context),
+    ];
     return Scaffold(
-      backgroundColor: const Color(0xFF071A55),
+      backgroundColor: const Color(0xFF021B5B),
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xFF0B2A80), Color(0xFF071A55), Color(0xFF050F3A)],
+            colors: [Color(0xFF021B5B), Color(0xFF0A2A8C), Color(0xFF071A55)],
+            stops: [0.0, 0.5, 1.0],
           ),
         ),
-        child: SafeArea(
-          bottom: false,
-          child: Column(children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-              child: Row(children: [
-                IconButton(
-                  icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                Expanded(
-                  child: Image.asset('assets/menu_logo.png',
-                      height: 74,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Text('LUDO PRESTIGE',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: _gold, fontSize: 24, fontWeight: FontWeight.w900))),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 30),
-                  onPressed: () => pushMenuAction(context),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.account_circle_outlined, color: _gold, size: 32),
-                  onPressed: () => _go(context, (_) => const MyDetailsScreen()),
-                ),
-              ]),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-                children: [
-                  GestureDetector(
-                    onLongPress: () => _adminEgg(context),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        color: const Color(0xFF0A1440).withOpacity(0.9),
-                        border: Border.all(color: _gold, width: 2),
-                      ),
-                      child: user == null
-                          ? Text(tr('Connecte-toi pour voir ton solde', 'Sign in to see your balance'),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: Colors.white, fontSize: 16))
-                          : Row(children: [
-                              const Icon(Icons.savings_rounded, color: _gold, size: 46),
-                              Expanded(
-                                child: Column(children: [
-                                  Text(tr('Mon solde', 'My balance'),
-                                      style: const TextStyle(color: Colors.white, fontSize: 15)),
-                                  StreamBuilder<int>(
-                                    stream: Wallet.watch(user.uid),
-                                    builder: (context, snap) => Text(Wallet.format(snap.data ?? 0),
-                                        style: const TextStyle(
-                                            color: Color(0xFFFFD54F), fontSize: 30, fontWeight: FontWeight.w900)),
-                                  ),
-                                ]),
-                              ),
-                              Container(width: 1.5, height: 46, color: _gold.withOpacity(0.7)),
-                              const SizedBox(width: 10),
-                              Column(mainAxisSize: MainAxisSize.min, children: [
-                                const Icon(Icons.workspace_premium_rounded, color: _gold, size: 28),
-                                const Text('VIP',
-                                    style: TextStyle(color: _gold, fontSize: 16, fontWeight: FontWeight.w900)),
-                              ]),
-                            ]),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                    Expanded(
-                      flex: 5,
-                      child: Image.asset('assets/menu_board.png',
-                          height: 120,
-                          fit: BoxFit.cover,
-                          alignment: Alignment.centerLeft,
-                          errorBuilder: (_, __, ___) => const SizedBox(height: 120)),
-                    ),
-                    Expanded(
-                      flex: 4,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: Text(tr('Jouez, Gagnez,\nAmusez-vous !', 'Play, Win,\nHave fun!'),
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontStyle: FontStyle.italic,
-                                fontWeight: FontWeight.w900)),
-                      ),
-                    ),
-                  ]),
-                  const SizedBox(height: 8),
-                  GridView.count(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 2.15,
-                    children: tiles,
-                  ),
-                ],
+        child: LayoutBuilder(builder: (context, box) {
+          final sc = (box.maxWidth / _iw) < (box.maxHeight / _ih) ? box.maxWidth / _iw : box.maxHeight / _ih;
+          final w = _iw * sc, h = _ih * sc;
+          final left = (box.maxWidth - w) / 2;
+          final top = box.maxHeight - h; // l'image est posée en bas : la barre du bas reste en bas
+          Rect r(List<double> z) => Rect.fromLTRB(left + z[0] * sc, top + z[1] * sc, left + z[2] * sc, top + z[3] * sc);
+          final bal = Rect.fromLTRB(left + 300 * sc, top + 262 * sc, left + 735 * sc, top + 350 * sc);
+          return Stack(children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: w,
+              height: h,
+              child: ShaderMask(
+                // léger fondu en haut : l'image se fond dans le décor si l'écran est plus haut qu'elle
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00FFFFFF), Color(0xFFFFFFFF)],
+                  stops: [0.0, 0.03],
+                ).createShader(rect),
+                blendMode: BlendMode.dstIn,
+                child: Image.asset('assets/menu_full.png',
+                    width: w,
+                    height: h,
+                    fit: BoxFit.fill,
+                    filterQuality: FilterQuality.high,
+                    errorBuilder: (_, __, ___) => const Center(
+                        child: Text('assets/menu_full.png manquant', style: TextStyle(color: Colors.white)))),
               ),
             ),
-            Container(
-              decoration: const BoxDecoration(
-                color: Color(0xFF071A55),
-                border: Border(top: BorderSide(color: Color(0x88FFC21A), width: 1.4)),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    navItem(tr('Accueil', 'Home'), Icons.home_rounded, true, () => Navigator.of(context).pop()),
-                    navItem(tr('Mes Jeux', 'My games'), Icons.emoji_events_rounded, false, () {
-                      Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) => _GamesPage(onLocal: () => home._openLocal(context), requireLogin: home._requireLogin),
-                      ));
-                    }),
-                    navItem(tr('Aide', 'Help'), Icons.headset_mic_rounded, false,
-                        () => _go(context, (_) => const HelpScreen())),
-                    navItem(tr('Paramètres', 'Settings'), Icons.settings_rounded, false, () => _settings(context)),
-                  ]),
+            // solde réel par-dessus la zone effacée
+            Positioned.fromRect(
+              rect: bal,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onLongPress: () => _adminEgg(context),
+                onTap: () => _go(context, (_) => const DepositScreen()),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: user == null
+                      ? Text(tr('Connexion', 'Sign in'),
+                          style: const TextStyle(color: Color(0xFFFFD54F), fontSize: 40, fontWeight: FontWeight.w900))
+                      : StreamBuilder<int>(
+                          stream: Wallet.watch(user.uid),
+                          builder: (context, snap) => Text(Wallet.format(snap.data ?? 0),
+                              style: const TextStyle(
+                                  color: Color(0xFFFFD54F),
+                                  fontSize: 46,
+                                  fontWeight: FontWeight.w900,
+                                  shadows: [Shadow(color: Colors.black54, blurRadius: 6, offset: Offset(0, 2))])),
+                        ),
                 ),
               ),
             ),
-          ]),
-        ),
+            for (var i = 0; i < zones.length; i++)
+              if (i != 2)
+                Positioned.fromRect(
+                  rect: r(zones[i]),
+                  child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: actions[i]),
+                ),
+          ]);
+        }),
       ),
     );
   }
