@@ -88,9 +88,12 @@ class _StakeFieldState extends State<StakeField> {
   @override
   Widget build(BuildContext context) {
     final stake = widget.stake;
-    final pct = widget.local
+    final num rawPct = widget.local
         ? Wallet.commissionLocalPercent
         : Wallet.commissionPercent;
+    final pct = rawPct == rawPct.roundToDouble()
+        ? '${rawPct.round()}'
+        : '$rawPct'.replaceAll('.', ',');
     final prize = stake > 0
         ? Wallet.format(
             Wallet.prize(stake * widget.players, local: widget.local))

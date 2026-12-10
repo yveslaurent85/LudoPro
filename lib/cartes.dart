@@ -1816,8 +1816,8 @@ class _CardsSetupState extends State<_CardsSetup> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              tr('Cagnotte ${_fcfa(_stake * _n)} · commission Ludo Prestige 5 %',
-                  'Pot ${_fcfa(_stake * _n)} · Ludo Prestige fee 5 %'),
+              tr('Cagnotte ${_fcfa(_stake * _n)} · commission Ludo Prestige 7,5 %',
+                  'Pot ${_fcfa(_stake * _n)} · Ludo Prestige fee 7.5 %'),
               style: const TextStyle(color: Color(0xFF7CFFB0), fontWeight: FontWeight.w800),
             ),
           ),
@@ -2327,8 +2327,8 @@ class _TiahLocalPageState extends State<TiahLocalPage> {
                     refund
                         ? tr('Chaque joueur récupère sa mise (${_fcfa(t.stake)}), sans commission.',
                             'Everyone gets their stake back (${_fcfa(t.stake)}), no fee.')
-                        : tr('+ ${_fcfa(pay)} par gagnant (commission Ludo Prestige 5 % déduite)',
-                            '+ ${_fcfa(pay)} per winner (5 % Katika fee deducted)'),
+                        : tr('+ ${_fcfa(pay)} par gagnant (commission Ludo Prestige 7,5 % déduite)',
+                            '+ ${_fcfa(pay)} per winner (7.5 % Katika fee deducted)'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white, fontSize: 13),
                   ),
@@ -2803,8 +2803,8 @@ class _BoubayahLocalPageState extends State<BoubayahLocalPage> {
                       refund
                           ? tr('Chaque joueur récupère sa mise, sans commission.',
                               'Everyone gets their stake back, no fee.')
-                          : tr('+ ${_fcfa(pay)} par gagnant (commission 5 % déduite)',
-                              '+ ${_fcfa(pay)} per winner (5 % fee deducted)'),
+                          : tr('+ ${_fcfa(pay)} par gagnant (commission 7,5 % déduite)',
+                              '+ ${_fcfa(pay)} per winner (7.5 % fee deducted)'),
                       style: const TextStyle(color: Colors.white, fontSize: 13),
                     ),
                   Text(tr('Prochain distributeur : ${t.names[_nextDealer]}', 'Next dealer: ${t.names[_nextDealer]}'),
