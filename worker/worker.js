@@ -1079,6 +1079,79 @@ async function pushToUser(env, uid, title, body) {
   }
 }
 
+/** Administrateur : envoie une notification push à tous les joueurs inscrits
+ *  (ou seulement à moi pour un essai). data : { title, body, testOnly } */
+async function adminBroadcast({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const title = String(data.title || '').trim().slice(0, 60);
+  const body = String(data.body || '').trim().slice(0, 240);
+  if (title.length < 2 || body.length < 2) {
+    throw new HttpError('invalid-argument', 'Écris un titre et un message.');
+  }
+  const testOnly = data.testOnly === true;
+  const docs = testOnly
+    ? await queryDocs(env, 'pushTokens', eqFilter('uid', uid), 20)
+    : await queryDocs(env, 'pushTokens', undefined, 1000);
+  const seen = new Set();
+  const targets = docs.filter((x) => typeof x.token === 'string' && !seen.has(x.token) && seen.add(x.token));
+  if (!targets.length) {
+    return { sent: 0, failed: 0, devices: 0, players: 0 };
+  }
+  const access = await accessToken(env, 'https://www.googleapis.com/auth/firebase.messaging');
+  const url = `https://fcm.googleapis.com/v1/projects/${projectId(env)}/messages:send`;
+  const dead = [];
+  let sent = 0;
+  let failed = 0;
+  for (let i = 0; i < targets.length; i += 25) {
+    await Promise.allSettled(
+      targets.slice(i, i + 25).map(async (t) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${access}` },
+          body: JSON.stringify({
+            message: {
+              token: t.token,
+              notification: { title, body },
+              webpush: {
+                headers: { Urgency: 'high', TTL: '86400' },
+                fcm_options: { link: 'https://katikagames.com/jouer/' },
+              },
+            },
+          }),
+        });
+        if (res.ok) sent++;
+        else {
+          failed++;
+          if (res.status === 404) dead.push(t.id);
+        }
+      }),
+    );
+  }
+  const players = new Set(targets.map((t) => t.uid)).size;
+  await runTx(env, async (tx) => {
+    for (const id of dead) tx.delete(`pushTokens/${id}`);
+    if (!testOnly) {
+      tx.write(`broadcasts/${newId()}`, {
+        set: { title, body, by: uid, sent, failed, devices: targets.length, players },
+        serverTime: ['createdAt'],
+      });
+    }
+  });
+  return { sent, failed, devices: targets.length, players, testOnly };
+}
+
+/** Administrateur : derniers envois de notifications aux joueurs. */
+async function adminBroadcastList({ uid, env }) {
+  requireAdmin(uid, env);
+  const docs = await queryDocs(env, 'broadcasts', undefined, 100);
+  docs.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return {
+    items: docs.slice(0, 20).map((d) => ({
+      title: d.title, body: d.body, sent: intOr(d.sent, 0), players: intOr(d.players, 0), at: d.createdAt || null,
+    })),
+  };
+}
+
 /** Envoie « Nouvelle partie » à tous les appareils inscrits, sauf au créateur. */
 async function pushNewGame(env, hostUid, info) {
   try {
@@ -11135,6 +11208,8 @@ async function kvpAdminSet({ uid, data, env }) {
 }
 
 const HANDLERS = {
+  adminBroadcast,
+  adminBroadcastList,
   ludoChainNext,
   buyLives,
   buyDice,
