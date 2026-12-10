@@ -27,6 +27,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
   final _minC = TextEditingController();
   final _maxC = TextEditingController();
   final _winC = TextEditingController();
+  final _oddsC = TextEditingController();
   final _quickC = TextEditingController();
   final _reasonC = TextEditingController();
 
@@ -38,7 +39,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
 
   @override
   void dispose() {
-    for (final c in [_rtpC, _minC, _maxC, _winC, _quickC, _reasonC]) {
+    for (final c in [_rtpC, _minC, _maxC, _winC, _oddsC, _quickC, _reasonC]) {
       c.dispose();
     }
     super.dispose();
@@ -59,6 +60,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
       _minC.text = '${_i(c['minStake'])}';
       _maxC.text = '${_i(c['maxStake'])}';
       _winC.text = '${_i(c['maxWin'])}';
+      _oddsC.text = '${_d(c['minOdds'])}';
       _quickC.text = [for (final q in (c['quick'] as List? ?? const [])) _i(q)].join(', ');
       _real = c['realEnabled'] == true;
       _demo = c['demoEnabled'] != false;
@@ -87,6 +89,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
         'minStake': int.tryParse(_minC.text) ?? 100,
         'maxStake': int.tryParse(_maxC.text) ?? 50000,
         'maxWin': int.tryParse(_winC.text) ?? 500000,
+        'minOdds': double.tryParse(_oddsC.text.replaceAll(',', '.')) ?? 1.20,
         'quick': quick,
         'realEnabled': _real,
         'demoEnabled': _demo,
@@ -168,6 +171,14 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
                 ),
               _card(tr('Configuration financière', 'Financial settings'), [
                 Text(tr('RTP cible (60 % à 97 %)', 'Target RTP (60% to 97%)'), style: const TextStyle(color: _muted, fontSize: 12)),
+                if (_o['rtpRange'] is Map)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                        tr('Retour joueur réel avec ces réglages : de ${_d((_o['rtpRange'] as Map)['low'])} % (option risquée) à ${_d((_o['rtpRange'] as Map)['high'])} % (option la plus probable), sur une prédiction.',
+                            'Actual player return with these settings: ${_d((_o['rtpRange'] as Map)['low'])}% (risky option) to ${_d((_o['rtpRange'] as Map)['high'])}% (likeliest option), single prediction.'),
+                        style: const TextStyle(color: _ink, fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
                 const SizedBox(height: 6),
                 Wrap(spacing: 6, runSpacing: 6, children: [
                   for (final r in _rtps)
@@ -191,6 +202,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
                   Expanded(child: _field(_maxC, tr('Mise maximale', 'Max stake'))),
                 ]),
                 _field(_winC, tr('Gain maximal par partie', 'Max win per game')),
+                _field(_oddsC, tr('Cote minimale par prédiction (ex. 1,20)', 'Minimum odds per prediction (e.g. 1.20)'), decimal: true),
                 _field(_quickC, tr('Montants rapides (séparés par des virgules)', 'Quick amounts (comma separated)')),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -225,8 +237,8 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                    tr('Un changement de RTP ne s\'applique qu\'aux nouvelles parties. Si le RTP est bas (< 90 %), les multiplicateurs sont plafonnés à 1,00x minimum : le RTP réel des paris très probables peut dépasser la cible, le RTP théorique ci-dessous en tient compte.',
-                        'An RTP change only applies to new games. With a low RTP (< 90%), multipliers have a 1.00x floor, so very likely predictions can exceed the target; the theoretical RTP below accounts for it.'),
+                    tr('Un changement de RTP ne s\'applique qu\'aux nouvelles parties. Si le RTP est bas (< 90 %), chaque prédiction paie au moins la cote minimale : le RTP réel des paris très probables peut dépasser la cible, le RTP théorique ci-dessous en tient compte.',
+                        'An RTP change only applies to new games. With a low RTP (< 90%), each prediction pays at least the minimum odds, so very likely predictions can exceed the target; the theoretical RTP below accounts for it.'),
                     style: const TextStyle(color: _muted, fontSize: 11)),
               ]),
               _stats(tr('Statistiques · argent réel', 'Statistics · real money'), Map<String, dynamic>.from((_o['real'] as Map?) ?? const {})),

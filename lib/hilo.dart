@@ -820,8 +820,10 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
                 'Tie (same value): neutral, no loss or gain, the card is removed and the game continues.')),
             _rule(tr('Paquet de 52 cartes, tirage sans remise. Les cotes sont recalculées après chaque carte d\'après les cartes restantes.',
                 '52-card deck, drawn without replacement. Odds are recalculated after every card from the remaining cards.')),
-            _rule(tr('RTP théorique : ${rtp.toStringAsFixed(rtp == rtp.roundToDouble() ? 0 : 1)} %. Il agit sur les multiplicateurs, jamais sur les tirages. Le multiplicateur affiché est toujours celui qui sera payé.',
-                'Theoretical RTP: ${rtp.toStringAsFixed(rtp == rtp.roundToDouble() ? 0 : 1)} %. It shapes the multipliers, never the draws. The shown multiplier is always the one paid.')),
+            _rule(tr('Retour au joueur (RTP) : ${_rtpText(rtp)}. Il agit sur les multiplicateurs, jamais sur les tirages. Le multiplicateur affiché est toujours celui qui sera payé.',
+                'Return to player (RTP): ${_rtpText(rtp)}. It shapes the multipliers, never the draws. The shown multiplier is always the one paid.')),
+            _rule(tr('Cote minimale par prédiction : ${_dbl(_cfg['minOdds'], 1.2).toStringAsFixed(2)}x. Plus tu enchaînes de gains avant d\'encaisser, plus le retour moyen baisse.',
+                'Minimum odds per prediction: ${_dbl(_cfg['minOdds'], 1.2).toStringAsFixed(2)}x. The more wins you chain before cashing out, the lower the average return.')),
             _rule(tr('Gain maximal par partie : ${Wallet.format(_int(_cfg['maxWin']))}. Mises : ${Wallet.format(_min)} à ${Wallet.format(_max)}.',
                 'Maximum win per game: ${Wallet.format(_int(_cfg['maxWin']))}. Stakes: ${Wallet.format(_min)} to ${Wallet.format(_max)}.')),
             const Divider(color: Colors.white12, height: 28),
@@ -849,6 +851,17 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
         ),
       ),
     );
+  }
+
+  /// « de 69 % à 92 % » (selon la prudence du joueur) ; cible du paramétrage entre parenthèses.
+  String _rtpText(double rtp) {
+    String f(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(1);
+    final r = _cfg['rtpRange'];
+    if (r is Map) {
+      return tr('de ${f(_dbl(r['low']))} % à ${f(_dbl(r['high']))} % sur une prédiction, selon que tu choisis l\'option risquée ou la plus probable (cible ${f(rtp)} %)',
+          'from ${f(_dbl(r['low']))}% to ${f(_dbl(r['high']))}% on a single prediction, depending on whether you pick the risky or the likeliest option (target ${f(rtp)}%)');
+    }
+    return '${f(rtp)} %';
   }
 
   Widget _rule(String t) => Padding(
