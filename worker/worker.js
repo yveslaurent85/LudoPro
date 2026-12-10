@@ -27,7 +27,7 @@ const MAX_STAKE = 50000; // mise maximale
 const MIN_CAPTURE = 100; // capture payante : montant minimum par pion
 const MAX_CAPTURE = 5000; // et maximum
 const COMMISSION_PERCENT = 5; // en ligne : part gardée par Katika sur la cagnotte (0-100)
-const COMMISSION_LOCAL_PERCENT = 5; // présentiel (Ludo, Deux dés et Songô)
+const COMMISSION_LOCAL_PERCENT = 7.5; // présentiel, tous les jeux (7,5 %)
 const TRANSFER_MIN = 25; // transfert de compte à compte
 const TRANSFER_MAX = 250000;
 const JACKPOT_ENABLED = false; // jackpot désactivé : toute la commission reste à Katika
@@ -451,7 +451,7 @@ function newGameId() {
   return Array.from(bytes, (b, i) => (i === 0 ? 1 + (b % 9) : b % 10)).join('');
 }
 
-/** Gain du gagnant : la cagnotte moins la commission (5 % en ligne et en présentiel). */
+/** Gain du gagnant : la cagnotte moins la commission (5 % en ligne, 7,5 % en présentiel). */
 function prizeOf(pot, percent = COMMISSION_PERCENT) {
   // percent peut avoir une décimale (ex. 7,5 %) : on calcule en dixièmes.
   return Math.floor((pot * (1000 - Math.round(percent * 10))) / 1000);
