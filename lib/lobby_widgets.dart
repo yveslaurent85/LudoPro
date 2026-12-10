@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart' hide Text;
 
 import 'lang.dart';
@@ -47,6 +48,146 @@ Widget lobbySectionTitle(String s) {
     child: Text(
       s,
       style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+    ),
+  );
+}
+
+/// Bandeau du salon (identique pour tous les jeux) : nom du jeu, « En direct (n) »
+/// et « Plus » (rejoindre avec un code, règles).
+Widget lobbyHeader(
+  BuildContext context, {
+  required String emoji,
+  required String title,
+  Stream<QuerySnapshot<Map<String, dynamic>>>? live,
+  TextEditingController? codeCtrl,
+  VoidCallback? onJoinCode,
+  VoidCallback? onRules,
+}) {
+  Widget chip(int n) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: n > 0 ? const Color(0xFFDC2626) : Colors.white12,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.sensors, color: Colors.white, size: 15),
+          const SizedBox(width: 5),
+          Text(tr('En direct ($n)', 'Live ($n)'),
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)),
+        ]),
+      );
+  return Container(
+    margin: const EdgeInsets.only(top: 6, bottom: 6),
+    padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+    decoration: BoxDecoration(
+      color: Colors.white.withOpacity(0.10),
+      borderRadius: BorderRadius.circular(14),
+      border: const Border(left: BorderSide(color: Color(0xFFFFC21A), width: 4)),
+    ),
+    child: Row(children: [
+      Text(emoji, style: const TextStyle(fontSize: 22)),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)),
+      ),
+      if (live != null)
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: live,
+          builder: (c, s) => chip(s.data?.docs.length ?? 0),
+        ),
+      const SizedBox(width: 8),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: Colors.white54),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          minimumSize: const Size(0, 34),
+        ),
+        onPressed: () => _showLobbyMore(context, codeCtrl: codeCtrl, onJoinCode: onJoinCode, onRules: onRules),
+        icon: const Icon(Icons.more_horiz, size: 18),
+        label: Text(tr('Plus', 'More'), style: const TextStyle(fontWeight: FontWeight.w800)),
+      ),
+    ]),
+  );
+}
+
+Future<void> _showLobbyMore(
+  BuildContext context, {
+  TextEditingController? codeCtrl,
+  VoidCallback? onJoinCode,
+  VoidCallback? onRules,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF14213D),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (sheetCtx) => Padding(
+      padding: EdgeInsets.fromLTRB(18, 18, 18, 18 + MediaQuery.of(sheetCtx).viewInsets.bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (codeCtrl != null && onJoinCode != null) ...[
+            Text(tr('Rejoindre avec un code', 'Join with a code'),
+                style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: codeCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  maxLength: 6,
+                  style: const TextStyle(color: Colors.white, fontSize: 18, letterSpacing: 4),
+                  cursorColor: const Color(0xFFFFC21A),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: 'CODE',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.12),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                height: 56,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF22B14C),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    Navigator.of(sheetCtx).pop();
+                    onJoinCode();
+                  },
+                  child: Text(tr('Rejoindre', 'Join')),
+                ),
+              ),
+            ]),
+          ],
+          if (onRules != null) ...[
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white38),
+                minimumSize: const Size(double.infinity, 46),
+              ),
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                onRules();
+              },
+              icon: const Icon(Icons.menu_book_outlined),
+              label: Text(tr('Règles du jeu', 'Game rules')),
+            ),
+          ],
+        ],
+      ),
     ),
   );
 }

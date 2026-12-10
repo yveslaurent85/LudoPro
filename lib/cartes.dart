@@ -3101,6 +3101,11 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
                     ),
                   ),
               ]),
+              if (!_creating)
+                lobbyHeader(context,
+                    emoji: '🃏', title: _gameTitle(widget.game), codeCtrl: _code, onJoinCode: () {
+                  if (!_busy && _code.text.trim().length >= 4) _join(code: _code.text.trim());
+                }),
               if (!_creating) OnlineNowStrip(game: widget.game),
               if (!_creating) ...[
                 const SizedBox(height: 8),
@@ -3120,35 +3125,6 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
                 const SizedBox(height: 6),
                 for (final r in _mine) _roomTile(r, tr('Reprendre', 'Resume'), () => _enter(r['id'] as String)),
               ],
-              const SizedBox(height: 18),
-              Text(tr('Rejoindre avec un code', 'Join with a code'),
-                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 6),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _code,
-                    maxLength: 6,
-                    textCapitalization: TextCapitalization.characters,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, letterSpacing: 3),
-                    decoration: InputDecoration(
-                      counterText: '',
-                      isDense: true,
-                      hintText: 'CODE',
-                      hintStyle: const TextStyle(color: Colors.white38),
-                      filled: true,
-                      fillColor: Colors.white.withOpacity(0.12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: const Color(0xFF1A1200)),
-                  onPressed: _busy || _code.text.trim().length < 4 ? null : () => _join(code: _code.text.trim()),
-                  child: Text(tr('Rejoindre', 'Join'), style: const TextStyle(fontWeight: FontWeight.w900)),
-                ),
-              ]),
               ] else ...[
                 lobbyBackButton(() => setState(() => _creating = false)),
               const SizedBox(height: 10),
