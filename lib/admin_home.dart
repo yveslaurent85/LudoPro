@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'accounts.dart';
 import 'admin_dashboard.dart';
+import 'admin_notify.dart';
 import 'admin_live.dart';
 import 'admin_manual.dart';
 import 'admin_map.dart';
@@ -303,8 +304,11 @@ class _AdminHomeState extends State<AdminHome> {
                       () => _open(const TournamentsScreen()))),
                   _gap(_module(Icons.sports_soccer, 'Paris par derrière', 'Sports, courses, résultats', _blue,
                       () => _open(const ParisParDerrierePage()))),
+                  _section('Communication'),
+                  _gap(_module(Icons.campaign_outlined, 'Notifications aux joueurs',
+                      'Envoyer un message à tous les joueurs', _blue,
+                      () => _open(const AdminNotifyScreen()))),
                   _section('Bientôt'),
-                  _gap(_module(Icons.campaign_outlined, 'Notifications aux joueurs', 'Non disponible pour le moment', _muted, null)),
                   _gap(_module(Icons.bar_chart, 'Rapports et exports', 'Non disponible pour le moment', _muted, null)),
                   _gap(_module(Icons.admin_panel_settings_outlined, 'Comptes et droits des administrateurs',
                       'Non disponible pour le moment', _muted, null)),
