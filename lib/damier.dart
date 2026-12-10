@@ -2399,7 +2399,34 @@ class _DamierHubState extends State<_DamierHub> {
         builder: (_) => _DamierRoom(roomId: id, spectate: spectate),
       ),
     );
-    if (r == 'rematch' && mounted && !spectate) _openCreateSheet();
+    if (r is Map && r['rematch'] == true && mounted && !spectate) await _rematchDirect(r);
+  }
+
+  /// « Rejouer » : recrée tout de suite une partie avec les mêmes réglages
+  /// (mise, temps, handicap, nul, coups anticipés, privée ou non), sans rouvrir le formulaire.
+  Future<void> _rematchDirect(Map<dynamic, dynamic> r) async {
+    int n(String k, int def) => (r[k] is num) ? (r[k] as num).toInt() : def;
+    setState(() {
+      stake = n('stake', stake);
+      stakeOpp = n('stakeOpp', stakeOpp);
+      timeMin = n('timeMin', timeMin);
+      timeOpp = n('timeOpp', timeOpp);
+      sameTime = timeMin == timeOpp;
+      incSec = n('incSec', incSec);
+      hSeat = n('hSeat', -1);
+      hN = n('hN', hN);
+      drawSeat = n('drawSeat', -1);
+      drawNum = n('drawNum', 1);
+      drawDen = n('drawDen', 1);
+      premove = r['premove'] == true;
+      privateRoom = r['private'] == true;
+    });
+    final id = await _create();
+    if (id != null && mounted) {
+      _open(id);
+    } else if (mounted) {
+      _openCreateSheet(); // échec (solde, réseau) : on laisse corriger les réglages
+    }
   }
 
   Future<int> _myBalance() async {
@@ -4316,7 +4343,32 @@ class _DamierRoomState extends State<_DamierRoom> {
                                         backgroundColor: const Color(0xFFFFC21A),
                                         foregroundColor: const Color(0xFF1A1200),
                                       ),
-                                      onPressed: () => Navigator.of(context).pop('rematch'),
+                                      onPressed: () {
+                                        // Mon siège devient le siège 0 (hôte) de la nouvelle partie :
+                                        // si j'étais en 1, on échange les réglages propres à chaque camp.
+                                        final sw = seat == 1;
+                                        int n(String k, int def) => (d[k] is num) ? (d[k] as num).toInt() : def;
+                                        int sd(int v) => v < 0 ? v : (sw ? 1 - v : v);
+                                        final st = n('stake', 0);
+                                        final so = n('stakeOpp', st);
+                                        final tm = n('timeMin', 5);
+                                        final to = n('timeMinOpp', tm);
+                                        Navigator.of(context).pop(<String, dynamic>{
+                                          'rematch': true,
+                                          'stake': sw ? so : st,
+                                          'stakeOpp': sw ? st : so,
+                                          'timeMin': sw ? to : tm,
+                                          'timeOpp': sw ? tm : to,
+                                          'incSec': n('incSec', 2),
+                                          'hSeat': sd(n('hSeat', -1)),
+                                          'hN': n('hN', 2),
+                                          'drawSeat': sd(n('drawSeat', -1)),
+                                          'drawNum': n('drawNum', 1),
+                                          'drawDen': n('drawDen', 1),
+                                          'premove': d['premove'] == true,
+                                          'private': d['private'] == true,
+                                        });
+                                      },
                                       icon: const Icon(Icons.replay),
                                       label: Text(tr('Rejouer', 'Play again')),
                                     ),
