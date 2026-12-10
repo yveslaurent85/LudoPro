@@ -1079,6 +1079,434 @@ async function pushToUser(env, uid, title, body) {
   }
 }
 
+// ======================================================================
+// PRESTIGE HIGH & LOW (Hi-Lo) : moteur de tirage, cotes, portefeuille, admin
+// ======================================================================
+// hiloConfig/main      : paramètres (RTP, mises, limites, modes)
+// hiloGames/{id}       : partie (état public, sans le paquet)
+// hiloSecret/{id}      : paquet mélangé + graine serveur (jamais envoyés avant la fin)
+// hiloPlayers/{uid}    : { active } partie en cours (reprise après coupure réseau)
+// hiloDemo/{uid}       : portefeuille virtuel du mode démonstration
+// hiloStats/global, hiloStats/d_AAAAMMJJ : compteurs financiers
+// hiloAudit/{id}       : journal des changements de paramètres
+// Le tirage ne dépend jamais du joueur, de sa mise, de son solde ni de son historique :
+// le paquet est fixé à la création (graine serveur + graine client + identifiant), le RTP
+// n'agit que sur les multiplicateurs.
+
+const HL_DEFAULT_CFG = {
+  rtp: 90, rtpMin: 60, rtpMax: 97,
+  minStake: 100, maxStake: 50000, maxWin: 500000,
+  quick: [100, 250, 500, 1000, 2000, 5000],
+  realEnabled: false, demoEnabled: true, suspended: false,
+};
+const HL_DEMO_START = 10000;
+
+async function hlCfg(env) {
+  const c = (await readDoc(env, 'hiloConfig/main')) || {};
+  const cfg = { ...HL_DEFAULT_CFG };
+  for (const k of ['rtp', 'rtpMin', 'rtpMax', 'minStake', 'maxStake', 'maxWin']) {
+    if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
+  }
+  if (Array.isArray(c.quick) && c.quick.length) cfg.quick = c.quick.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+  for (const k of ['realEnabled', 'demoEnabled', 'suspended']) if (typeof c[k] === 'boolean') cfg[k] = c[k];
+  cfg.rtp = Math.min(cfg.rtpMax, Math.max(cfg.rtpMin, cfg.rtp));
+  return cfg;
+}
+
+function hlEnc(s) { return new TextEncoder().encode(s); }
+function hlHex(buf) { return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+async function hlSha256(s) { return hlHex(await crypto.subtle.digest('SHA-256', hlEnc(s))); }
+async function hlHmac(key, msg) {
+  const k = await crypto.subtle.importKey('raw', hlEnc(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, hlEnc(msg)));
+}
+
+/** Mélange de Fisher-Yates vérifiable : flux HMAC-SHA256(graineServeur, graineClient:nonce:compteur),
+ *  tirage par rejet (sans biais modulo). Le joueur peut le rejouer à la fin de la partie. */
+async function hlShuffle(serverSeed, clientSeed, nonce) {
+  const deck = Array.from({ length: 52 }, (_, i) => i);
+  let buf = new Uint8Array(0);
+  let pos = 0;
+  let counter = 0;
+  const next32 = async () => {
+    if (pos + 4 > buf.length) {
+      buf = await hlHmac(serverSeed, `${clientSeed}:${nonce}:${counter++}`);
+      pos = 0;
+    }
+    const v = ((buf[pos] << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3]) >>> 0;
+    pos += 4;
+    return v;
+  };
+  for (let i = 51; i > 0; i--) {
+    const range = i + 1;
+    const limit = Math.floor(4294967296 / range) * range;
+    let v;
+    do { v = await next32(); } while (v >= limit);
+    const j = v % range;
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
+/** Cotes de la carte courante d'après les cartes restantes.
+ *  p = H/N, q = L/N, t = T/N (égalité neutre : la carte est retirée et la partie continue).
+ *  Multiplicateur de l'étape : M = r (1 - t) / p = r (N - T) / H, de sorte que l'espérance
+ *  d'une étape vaut exactement r fois la valeur engagée. */
+function hlOdds(deck, idx, multC, rtp) {
+  const cur = deck[idx] % 13;
+  let H = 0, L = 0, T = 0;
+  for (let i = idx + 1; i < 52; i++) {
+    const r = deck[i] % 13;
+    if (r > cur) H++; else if (r < cur) L++; else T++;
+  }
+  const N = H + L + T;
+  const mk = (n) => {
+    if (n <= 0 || N === 0) return { avail: false, p: 0, mult: 0 };
+    const step = (rtp / 100) * (N - T) / n;
+    return { avail: true, p: n / N, mult: Math.max(multC, Math.floor(multC * step)) / 100 };
+  };
+  return { N, H, L, T, high: mk(H), low: mk(L) };
+}
+
+function hlClean(s, max) { return String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, max); }
+
+async function hlRead(tx, uid, id) {
+  const [g, sec] = await tx.getMany([`hiloGames/${id}`, `hiloSecret/${id}`]);
+  if (!g || !sec) throw new HttpError('not-found', 'Partie introuvable.');
+  if (g.uid !== uid) throw new HttpError('permission-denied', 'Cette partie ne t\'appartient pas.');
+  return { g, sec };
+}
+
+function hlView(g, sec, extra = {}) {
+  const active = g.status === 'active';
+  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp) : null;
+  const multC = g.multC;
+  return {
+    id: g.id, mode: g.mode, stake: g.stake, status: g.status, steps: g.steps, ties: g.ties,
+    mult: multC / 100, payout: Math.floor(g.stake * multC / 100), cards: g.cards,
+    current: sec.deck[g.idx], rtp: g.rtp, commit: g.commit, clientSeed: g.clientSeed,
+    options: o ? { high: o.high, low: o.low, left: o.N } : null,
+    canCash: active && g.steps >= 1,
+    won: g.status === 'won' ? g.payout : 0,
+    reveal: active ? null : { serverSeed: sec.serverSeed, deck: sec.deck },
+    ...extra,
+  };
+}
+
+function hlDay() {
+  const d = new Date();
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+function hlStat(tx, mode, f) {
+  const incr = {};
+  for (const [k, v] of Object.entries(f)) if (v) incr[`${mode}_${k}`] = v;
+  if (!Object.keys(incr).length) return;
+  tx.write('hiloStats/global', { incr });
+  tx.write(`hiloStats/d_${hlDay()}`, { incr, set: { day: hlDay() } });
+}
+
+async function hlBalances(tx, uid) {
+  const [me, demo] = await tx.getMany([`users/${uid}`, `hiloDemo/${uid}`]);
+  return { real: balanceOf(me), demo: demo && typeof demo.balance === 'number' ? demo.balance : HL_DEMO_START, hasDemo: !!demo };
+}
+
+/** Fin de partie : encaissement (payout > 0) ou perte. Crédit unique, protégé par le statut. */
+async function hlFinish(tx, uid, g, kind, payout, bal) {
+  const stat = { games: 1, staked: 0 };
+  g.status = kind;
+  g.payout = payout;
+  const theo = Math.round(g.stake * (typeof g.theoF === 'number' ? g.theoF : 1) * 10);
+  if (kind === 'won') {
+    if (g.mode === 'real') {
+      if (payout > 0) tx.write(`users/${uid}`, { incr: { balance: payout } });
+      bal.real += payout;
+    } else {
+      bal.demo += payout;
+      tx.write(`hiloDemo/${uid}`, { set: { balance: bal.demo } });
+    }
+  }
+  hlStat(tx, g.mode, { won: kind === 'won' ? 1 : 0, lost: kind === 'lost' ? 1 : 0, games: 1, paid: payout, theo10: theo });
+  tx.write(`hiloPlayers/${uid}`, { set: { active: '' } });
+}
+
+function hlSave(tx, g, extra = {}) {
+  const { id, ...rest } = g;
+  tx.write(`hiloGames/${g.id}`, { set: { ...rest, ...extra }, serverTime: ['updatedAt'] });
+}
+
+function hlPersistRes(tx, g, view) {
+  // Réponse mémorisée : une requête rejouée (même opId) renvoie exactement le même résultat.
+  tx.write(`hiloGames/${g.id}`, { set: { lastOp: g.lastOp, lastRes: JSON.stringify(view) } });
+}
+
+async function hiloStatus({ uid, env }) {
+  const cfg = await hlCfg(env);
+  const pl = await readDoc(env, `hiloPlayers/${uid}`);
+  const [me, demo] = await Promise.all([readDoc(env, `users/${uid}`), readDoc(env, `hiloDemo/${uid}`)]);
+  let game = null;
+  if (pl && pl.active) {
+    const [g, sec] = await Promise.all([readDoc(env, `hiloGames/${pl.active}`), readDoc(env, `hiloSecret/${pl.active}`)]);
+    if (g && sec && g.status === 'active') game = hlView({ ...g, id: pl.active }, sec);
+  }
+  return {
+    cfg: { rtp: cfg.rtp, minStake: cfg.minStake, maxStake: cfg.maxStake, maxWin: cfg.maxWin, quick: cfg.quick,
+      realEnabled: cfg.realEnabled, demoEnabled: cfg.demoEnabled, suspended: cfg.suspended },
+    real: balanceOf(me),
+    demo: demo && typeof demo.balance === 'number' ? demo.balance : HL_DEMO_START,
+    game,
+  };
+}
+
+async function hiloCreate({ uid, data, env }) {
+  const cfg = await hlCfg(env);
+  const mode = data.mode === 'real' ? 'real' : 'demo';
+  const stake = Math.floor(Number(data.stake));
+  const opId = hlClean(data.opId, 40);
+  if (opId.length < 8) throw new HttpError('invalid-argument', 'Requête invalide.');
+  if (cfg.suspended) throw new HttpError('failed-precondition', 'Le jeu est temporairement suspendu.');
+  if (mode === 'real' && !cfg.realEnabled) throw new HttpError('failed-precondition', 'Le mode argent réel n\'est pas activé.');
+  if (mode === 'demo' && !cfg.demoEnabled) throw new HttpError('failed-precondition', 'Le mode démonstration est désactivé.');
+  if (!Number.isFinite(stake) || stake < cfg.minStake || stake > cfg.maxStake) {
+    throw new HttpError('invalid-argument', `La mise doit être entre ${cfg.minStake} et ${cfg.maxStake} FCFA.`);
+  }
+  const id = `hl_${hlClean(uid, 12)}_${opId}`;
+  const clientSeed = hlClean(data.clientSeed, 32) || 'client';
+  const serverSeed = hlHex(crypto.getRandomValues(new Uint8Array(32)));
+  const commit = await hlSha256(serverSeed);
+  const deck = await hlShuffle(serverSeed, clientSeed, id);
+  return runTx(env, async (tx) => {
+    const [old, pl] = await Promise.all([tx.get(`hiloGames/${id}`), tx.get(`hiloPlayers/${uid}`)]);
+    if (old) {
+      const sec = await tx.get(`hiloSecret/${id}`);
+      return hlView({ ...old, id }, sec, { resumed: true });
+    }
+    if (pl && pl.active) {
+      const [ag, as] = await tx.getMany([`hiloGames/${pl.active}`, `hiloSecret/${pl.active}`]);
+      if (ag && as && ag.status === 'active') return hlView({ ...ag, id: pl.active }, as, { resumed: true });
+    }
+    const bal = await hlBalances(tx, uid);
+    if (mode === 'real') {
+      if (bal.real < stake) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+      tx.write(`users/${uid}`, { incr: { balance: -stake } });
+      bal.real -= stake;
+    } else {
+      if (bal.demo < stake) throw new HttpError('failed-precondition', 'Solde démo insuffisant : remets-le à zéro.');
+      bal.demo -= stake;
+      tx.write(`hiloDemo/${uid}`, { set: { balance: bal.demo } });
+    }
+    const g = {
+      id, uid, mode, stake, status: 'active', steps: 0, preds: 0, ties: 0, idx: 0, multC: 100,
+      cards: [deck[0]], theoF: 1, rtp: cfg.rtp, maxWin: cfg.maxWin, commit, clientSeed, lastOp: opId, lastRes: '', payout: 0,
+    };
+    tx.write(`hiloGames/${id}`, { set: (({ id: _i, ...r }) => r)(g), serverTime: ['createdAt', 'updatedAt'] });
+    tx.write(`hiloSecret/${id}`, { set: { uid, deck, serverSeed } });
+    tx.write(`hiloPlayers/${uid}`, { set: { active: id } });
+    hlStat(tx, mode, { staked: stake, bets: 1, players: pl ? 0 : 1 });
+    const view = hlView(g, { deck, serverSeed }, { balance: bal });
+    hlPersistRes(tx, g, view);
+    return view;
+  });
+}
+
+async function hiloPredict({ uid, data, env }) {
+  const id = hlClean(data.gameId, 80);
+  const opId = hlClean(data.opId, 40);
+  const choice = data.choice === 'low' ? 'low' : data.choice === 'high' ? 'high' : '';
+  if (!choice || opId.length < 8) throw new HttpError('invalid-argument', 'Requête invalide.');
+  return runTx(env, async (tx) => {
+    const { g: gd, sec } = await hlRead(tx, uid, id);
+    const g = { ...gd, id };
+    if (g.lastOp === opId && g.lastRes) return JSON.parse(g.lastRes);
+    if (g.status !== 'active') throw new HttpError('failed-precondition', 'La partie est terminée.');
+    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp);
+    const opt = o[choice];
+    if (!opt.avail) throw new HttpError('failed-precondition', 'Ce choix est impossible avec les cartes restantes.');
+    const bal = await hlBalances(tx, uid);
+    const cur = sec.deck[g.idx] % 13;
+    const next = sec.deck[g.idx + 1];
+    const nr = next % 13;
+    g.idx += 1;
+    g.cards = [...g.cards, next].slice(-60);
+    g.lastOp = opId;
+    let event;
+    if (nr !== cur) {
+      // Espérance de cette étape (probabilité conditionnelle x facteur de multiplicateur) :
+      // sert au RTP théorique réel, y compris quand le multiplicateur est plafonné à 1,00.
+      const cnt = choice === 'high' ? o.H : o.L;
+      g.theoF = (typeof g.theoF === 'number' ? g.theoF : 1) * (cnt / (o.N - o.T)) * ((opt.mult * 100) / g.multC);
+    }
+    if (nr === cur) {
+      event = 'tie';
+      g.ties += 1;
+    } else if ((choice === 'high' && nr > cur) || (choice === 'low' && nr < cur)) {
+      event = 'win';
+      g.steps += 1;
+      g.preds += 1;
+      g.multC = Math.round(opt.mult * 100);
+    } else {
+      event = 'lose';
+      g.preds += 1;
+    }
+    let payout = 0;
+    if (event === 'lose') {
+      await hlFinish(tx, uid, g, 'lost', 0, bal);
+    } else {
+      const pot = Math.floor(g.stake * g.multC / 100);
+      const after = hlOdds(sec.deck, g.idx, g.multC, g.rtp);
+      const noMoves = !after.high.avail && !after.low.avail;
+      if (event === 'win' && (pot >= g.maxWin || noMoves)) {
+        payout = Math.min(pot, g.maxWin);
+        await hlFinish(tx, uid, g, 'won', payout, bal);
+        event = 'win_cash';
+      } else if (event === 'tie' && noMoves) {
+        if (g.steps >= 1) {
+          payout = Math.min(pot, g.maxWin);
+          await hlFinish(tx, uid, g, 'won', payout, bal);
+        } else {
+          // Aucune carte jouable et aucune prédiction gagnée : mise restituée.
+          g.status = 'won';
+          g.payout = g.stake;
+          payout = g.stake;
+          if (g.mode === 'real') tx.write(`users/${uid}`, { incr: { balance: payout } }); else tx.write(`hiloDemo/${uid}`, { set: { balance: bal.demo + payout } });
+          if (g.mode === 'real') bal.real += payout; else bal.demo += payout;
+          hlStat(tx, g.mode, { games: 1, won: 1, paid: payout, theo10: g.stake * 10 });
+          tx.write(`hiloPlayers/${uid}`, { set: { active: '' } });
+        }
+      }
+    }
+    hlSave(tx, g);
+    const view = hlView(g, sec, { event, drawn: next, balance: bal });
+    hlPersistRes(tx, g, view);
+    return view;
+  });
+}
+
+async function hiloCashout({ uid, data, env }) {
+  const id = hlClean(data.gameId, 80);
+  const opId = hlClean(data.opId, 40);
+  if (opId.length < 8) throw new HttpError('invalid-argument', 'Requête invalide.');
+  return runTx(env, async (tx) => {
+    const { g: gd, sec } = await hlRead(tx, uid, id);
+    const g = { ...gd, id };
+    if (g.lastOp === opId && g.lastRes) return JSON.parse(g.lastRes);
+    if (g.status !== 'active') throw new HttpError('failed-precondition', 'La partie est déjà terminée.');
+    if (g.steps < 1) throw new HttpError('failed-precondition', 'Gagne une prédiction avant d\'encaisser.');
+    const bal = await hlBalances(tx, uid);
+    const payout = Math.min(Math.floor(g.stake * g.multC / 100), g.maxWin);
+    g.lastOp = opId;
+    await hlFinish(tx, uid, g, 'won', payout, bal);
+    hlSave(tx, g);
+    const view = hlView(g, sec, { event: 'cash', balance: bal });
+    hlPersistRes(tx, g, view);
+    return view;
+  });
+}
+
+async function hiloHistory({ uid, env }) {
+  const docs = await queryDocs(env, 'hiloGames', eqFilter('uid', uid), 100);
+  docs.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return {
+    items: docs.filter((d) => d.status !== 'active').slice(0, 40).map((d) => ({
+      id: d.id, mode: d.mode, stake: d.stake, status: d.status, mult: (d.multC || 100) / 100,
+      payout: d.payout || 0, steps: d.steps || 0, at: d.createdAt || null, commit: d.commit,
+    })),
+  };
+}
+
+/** Détail vérifiable d'une partie terminée : paquet, graines, engagement. */
+async function hiloVerify({ uid, data, env }) {
+  const id = hlClean(data.gameId, 80);
+  const [g, sec] = await Promise.all([readDoc(env, `hiloGames/${id}`), readDoc(env, `hiloSecret/${id}`)]);
+  if (!g || !sec || g.uid !== uid) throw new HttpError('not-found', 'Partie introuvable.');
+  if (g.status === 'active') throw new HttpError('failed-precondition', 'La partie est en cours.');
+  return { id, commit: g.commit, clientSeed: g.clientSeed, serverSeed: sec.serverSeed, deck: sec.deck, nonce: id };
+}
+
+async function hiloDemoReset({ uid, env }) {
+  await runTx(env, async (tx) => {
+    tx.write(`hiloDemo/${uid}`, { set: { balance: HL_DEMO_START } });
+  });
+  return { demo: HL_DEMO_START };
+}
+
+// --- Administration : RTP, limites, statistiques, journal d'audit -------------------------
+
+async function adminHiloOverview({ uid, env }) {
+  requireAdmin(uid, env);
+  const cfg = await hlCfg(env);
+  const [glob, days, audit] = await Promise.all([
+    readDoc(env, 'hiloStats/global'),
+    queryDocs(env, 'hiloStats', undefined, 60),
+    queryDocs(env, 'hiloAudit', undefined, 200),
+  ]);
+  const part = (s, mode) => {
+    const g = s || {};
+    const staked = intOr(g[`${mode}_staked`], 0);
+    const paid = intOr(g[`${mode}_paid`], 0);
+    const theo = intOr(g[`${mode}_theo10`], 0) / 10;
+    return {
+      games: intOr(g[`${mode}_games`], 0), bets: intOr(g[`${mode}_bets`], 0), won: intOr(g[`${mode}_won`], 0),
+      lost: intOr(g[`${mode}_lost`], 0), players: intOr(g[`${mode}_players`], 0),
+      staked, paid, theoPaid: Math.round(theo),
+      margin: staked - Math.round(theo), result: staked - paid,
+      rtpTheo: staked > 0 ? Math.round((theo / staked) * 1000) / 10 : null,
+      rtpObs: staked > 0 ? Math.round((paid / staked) * 1000) / 10 : null,
+    };
+  };
+  const real = part(glob, 'real');
+  const demo = part(glob, 'demo');
+  const alerts = [];
+  if (real.staked >= 200000 && real.rtpTheo !== null && Math.abs(real.rtpObs - real.rtpTheo) > 10) {
+    alerts.push(`Mode réel : RTP observé ${real.rtpObs} % pour ${real.rtpTheo} % attendu.`);
+  }
+  const daily = days.filter((d) => String(d.id).startsWith('d_')).sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 14)
+    .map((d) => ({ day: d.day, real: part(d, 'real'), demo: part(d, 'demo') }));
+  audit.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return { cfg, real, demo, daily, alerts, audit: audit.slice(0, 40) };
+}
+
+async function adminHiloConfig({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const reason = String(data.reason || '').trim().slice(0, 200);
+  if (reason.length < 3) throw new HttpError('invalid-argument', 'Indique le motif de la modification.');
+  const cfg = await hlCfg(env);
+  const next = {};
+  const num = (k, lo, hi) => {
+    if (data[k] === undefined || data[k] === null || data[k] === '') return;
+    const v = Number(data[k]);
+    if (!Number.isFinite(v) || v < lo || v > hi) throw new HttpError('invalid-argument', `Valeur invalide pour ${k}.`);
+    next[k] = v;
+  };
+  num('rtp', cfg.rtpMin, cfg.rtpMax);
+  num('minStake', 50, 1000000);
+  num('maxStake', 50, 10000000);
+  num('maxWin', 100, 100000000);
+  for (const k of ['realEnabled', 'demoEnabled', 'suspended']) if (typeof data[k] === 'boolean') next[k] = data[k];
+  if (Array.isArray(data.quick)) {
+    const q = data.quick.map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+    if (q.length) next.quick = q;
+  }
+  const minS = next.minStake !== undefined ? next.minStake : cfg.minStake;
+  const maxS = next.maxStake !== undefined ? next.maxStake : cfg.maxStake;
+  if (minS > maxS) throw new HttpError('invalid-argument', 'La mise minimale dépasse la mise maximale.');
+  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(cfg[k]));
+  if (!changed.length) return { ok: true, changed: 0 };
+  await runTx(env, async (tx) => {
+    const set = {};
+    for (const k of changed) {
+      set[k] = next[k];
+      tx.write(`hiloAudit/${newId()}`, {
+        set: { key: k, old: JSON.stringify(cfg[k]), new: JSON.stringify(next[k]), by: uid, reason },
+        serverTime: ['at'],
+      });
+    }
+    tx.write('hiloConfig/main', { set });
+  });
+  return { ok: true, changed: changed.length };
+}
+
+
 /** Damier : score entre moi et un autre joueur sur les dernières 24 h. data : { other } */
 async function damierScore({ uid, data, env }) {
   const other = String(data.other || '');
@@ -11245,6 +11673,15 @@ async function kvpAdminSet({ uid, data, env }) {
 }
 
 const HANDLERS = {
+  hiloStatus,
+  hiloCreate,
+  hiloPredict,
+  hiloCashout,
+  hiloHistory,
+  hiloVerify,
+  hiloDemoReset,
+  adminHiloOverview,
+  adminHiloConfig,
   damierScore,
   adminBroadcast,
   adminBroadcastList,
