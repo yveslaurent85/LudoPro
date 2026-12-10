@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'accounts.dart';
 import 'admin_dashboard.dart';
+import 'admin_hilo.dart';
 import 'admin_notify.dart';
 import 'admin_live.dart';
 import 'admin_manual.dart';
@@ -308,6 +309,9 @@ class _AdminHomeState extends State<AdminHome> {
                   _gap(_module(Icons.campaign_outlined, 'Notifications aux joueurs',
                       'Envoyer un message à tous les joueurs', _blue,
                       () => _open(const AdminNotifyScreen()))),
+                  _gap(_module(Icons.style, 'Prestige High & Low',
+                      'RTP, limites, statistiques, journal', _blue,
+                      () => _open(const AdminHiLoScreen()))),
                   _section('Bientôt'),
                   _gap(_module(Icons.bar_chart, 'Rapports et exports', 'Non disponible pour le moment', _muted, null)),
                   _gap(_module(Icons.admin_panel_settings_outlined, 'Comptes et droits des administrateurs',
