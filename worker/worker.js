@@ -1095,7 +1095,7 @@ async function pushToUser(env, uid, title, body) {
 
 const HL_DEFAULT_CFG = {
   rtp: 90, rtpMin: 60, rtpMax: 97,
-  minStake: 100, maxStake: 50000, maxWin: 500000,
+  minStake: 100, maxStake: 50000, maxWin: 500000, minOdds: 1.20,
   quick: [100, 250, 500, 1000, 2000, 5000],
   realEnabled: false, demoEnabled: true, suspended: false,
 };
@@ -1104,7 +1104,7 @@ const HL_DEMO_START = 10000;
 async function hlCfg(env) {
   const c = (await readDoc(env, 'hiloConfig/main')) || {};
   const cfg = { ...HL_DEFAULT_CFG };
-  for (const k of ['rtp', 'rtpMin', 'rtpMax', 'minStake', 'maxStake', 'maxWin']) {
+  for (const k of ['rtp', 'rtpMin', 'rtpMax', 'minStake', 'maxStake', 'maxWin', 'minOdds']) {
     if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
   }
   if (Array.isArray(c.quick) && c.quick.length) cfg.quick = c.quick.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
@@ -1152,7 +1152,7 @@ async function hlShuffle(serverSeed, clientSeed, nonce) {
  *  p = H/N, q = L/N, t = T/N (égalité neutre : la carte est retirée et la partie continue).
  *  Multiplicateur de l'étape : M = r (1 - t) / p = r (N - T) / H, de sorte que l'espérance
  *  d'une étape vaut exactement r fois la valeur engagée. */
-function hlOdds(deck, idx, multC, rtp) {
+function hlOdds(deck, idx, multC, rtp, minOdds = 1.20) {
   const cur = deck[idx] % 13;
   let H = 0, L = 0, T = 0;
   for (let i = idx + 1; i < 52; i++) {
@@ -1163,7 +1163,9 @@ function hlOdds(deck, idx, multC, rtp) {
   const mk = (n) => {
     if (n <= 0 || N === 0) return { avail: false, p: 0, mult: 0 };
     const step = (rtp / 100) * (N - T) / n;
-    return { avail: true, p: n / N, mult: Math.max(multC, Math.floor(multC * step)) / 100 };
+    // Cote minimale par prédiction (réglable, 1,20x par défaut) : jamais de cote à 1,00x.
+    const next = Math.max(Math.floor(multC * step), Math.ceil(multC * minOdds));
+    return { avail: true, p: n / N, mult: next / 100 };
   };
   return { N, H, L, T, high: mk(H), low: mk(L) };
 }
@@ -1179,7 +1181,7 @@ async function hlRead(tx, uid, id) {
 
 function hlView(g, sec, extra = {}) {
   const active = g.status === 'active';
-  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp) : null;
+  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.20) : null;
   const multC = g.multC;
   return {
     id: g.id, mode: g.mode, stake: g.stake, status: g.status, steps: g.steps, ties: g.ties,
@@ -1240,6 +1242,32 @@ function hlPersistRes(tx, g, view) {
   tx.write(`hiloGames/${g.id}`, { set: { lastOp: g.lastOp, lastRes: JSON.stringify(view) } });
 }
 
+/** Fourchette de retour joueur pour UNE prédiction (calcul exact, toutes les cartes courantes
+ *  équiprobables, égalités neutres) : basse = toujours l'option la moins probable, haute = toujours
+ *  la plus probable. Enchaîner plusieurs gains fait baisser le retour sous la borne basse. */
+function hlRtpRange(rtp, minOdds) {
+  const calc = (safe) => {
+    const f = (H, L, T) => {
+      const N = H + L + T;
+      const opts = [];
+      for (const n of [H, L]) {
+        if (n > 0) {
+          const step = (rtp / 100) * (N - T) / n;
+          opts.push({ p: n / N, n, mult: Math.max(Math.floor(100 * step), Math.ceil(100 * minOdds)) / 100 });
+        }
+      }
+      if (!opts.length) return 1;
+      opts.sort((a, b) => (safe ? b.p - a.p : a.p - b.p));
+      const o = opts[0];
+      return (o.n / N) * o.mult + (T > 0 ? (T / N) * f(H, L, T - 1) : 0);
+    };
+    let sum = 0;
+    for (let r = 0; r < 13; r++) sum += f(4 * (12 - r), 4 * r, 3);
+    return Math.round((sum / 13) * 1000) / 10;
+  };
+  return { low: calc(false), high: calc(true) };
+}
+
 async function hiloStatus({ uid, env }) {
   const cfg = await hlCfg(env);
   const pl = await readDoc(env, `hiloPlayers/${uid}`);
@@ -1250,7 +1278,7 @@ async function hiloStatus({ uid, env }) {
     if (g && sec && g.status === 'active') game = hlView({ ...g, id: pl.active }, sec);
   }
   return {
-    cfg: { rtp: cfg.rtp, minStake: cfg.minStake, maxStake: cfg.maxStake, maxWin: cfg.maxWin, quick: cfg.quick,
+    cfg: { rtp: cfg.rtp, rtpRange: hlRtpRange(cfg.rtp, cfg.minOdds), minOdds: cfg.minOdds, minStake: cfg.minStake, maxStake: cfg.maxStake, maxWin: cfg.maxWin, quick: cfg.quick,
       realEnabled: cfg.realEnabled, demoEnabled: cfg.demoEnabled, suspended: cfg.suspended },
     real: balanceOf(me),
     demo: demo && typeof demo.balance === 'number' ? demo.balance : HL_DEMO_START,
@@ -1297,7 +1325,7 @@ async function hiloCreate({ uid, data, env }) {
     }
     const g = {
       id, uid, mode, stake, status: 'active', steps: 0, preds: 0, ties: 0, idx: 0, multC: 100,
-      cards: [deck[0]], theoF: 1, rtp: cfg.rtp, maxWin: cfg.maxWin, commit, clientSeed, lastOp: opId, lastRes: '', payout: 0,
+      cards: [deck[0]], theoF: 1, rtp: cfg.rtp, minOdds: cfg.minOdds, maxWin: cfg.maxWin, commit, clientSeed, lastOp: opId, lastRes: '', payout: 0,
     };
     tx.write(`hiloGames/${id}`, { set: (({ id: _i, ...r }) => r)(g), serverTime: ['createdAt', 'updatedAt'] });
     tx.write(`hiloSecret/${id}`, { set: { uid, deck, serverSeed } });
@@ -1319,7 +1347,7 @@ async function hiloPredict({ uid, data, env }) {
     const g = { ...gd, id };
     if (g.lastOp === opId && g.lastRes) return JSON.parse(g.lastRes);
     if (g.status !== 'active') throw new HttpError('failed-precondition', 'La partie est terminée.');
-    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp);
+    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.20);
     const opt = o[choice];
     if (!opt.avail) throw new HttpError('failed-precondition', 'Ce choix est impossible avec les cartes restantes.');
     const bal = await hlBalances(tx, uid);
@@ -1353,7 +1381,7 @@ async function hiloPredict({ uid, data, env }) {
       await hlFinish(tx, uid, g, 'lost', 0, bal);
     } else {
       const pot = Math.floor(g.stake * g.multC / 100);
-      const after = hlOdds(sec.deck, g.idx, g.multC, g.rtp);
+      const after = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.20);
       const noMoves = !after.high.avail && !after.low.avail;
       if (event === 'win' && (pot >= g.maxWin || noMoves)) {
         payout = Math.min(pot, g.maxWin);
@@ -1460,10 +1488,19 @@ async function adminHiloOverview({ uid, env }) {
   if (real.staked >= 200000 && real.rtpTheo !== null && Math.abs(real.rtpObs - real.rtpTheo) > 10) {
     alerts.push(`Mode réel : RTP observé ${real.rtpObs} % pour ${real.rtpTheo} % attendu.`);
   }
+  if (real.games >= 5 && real.staked > 0 && real.paid > real.staked) {
+    alerts.push(`⚠️ Mode réel : les joueurs ont gagné plus qu'ils n'ont misé (RTP observé ${real.rtpObs} %, résultat ${real.result} FCFA).`);
+  }
+  if (real.staked > 0 && real.rtpTheo !== null && real.rtpTheo > 100) {
+    alerts.push(`⚠️ Mode réel : le RTP théorique réel est de ${real.rtpTheo} % (supérieur à 100 %). Baisse le RTP ou monte la cote minimale.`);
+  }
+  if (real.games >= 5 && demo.games >= 0 && cfg.rtp >= 90 && cfg.minOdds >= 1.15) {
+    alerts.push(`ℹ️ RTP ${cfg.rtp} % avec cote minimale ${cfg.minOdds} : un joueur qui mise toujours sur l'option la plus probable peut dépasser 100 % de retour.`);
+  }
   const daily = days.filter((d) => String(d.id).startsWith('d_')).sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 14)
     .map((d) => ({ day: d.day, real: part(d, 'real'), demo: part(d, 'demo') }));
   audit.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
-  return { cfg, real, demo, daily, alerts, audit: audit.slice(0, 40) };
+  return { cfg, rtpRange: hlRtpRange(cfg.rtp, cfg.minOdds), real, demo, daily, alerts, audit: audit.slice(0, 40) };
 }
 
 async function adminHiloConfig({ uid, data, env }) {
@@ -1482,6 +1519,7 @@ async function adminHiloConfig({ uid, data, env }) {
   num('minStake', 50, 1000000);
   num('maxStake', 50, 10000000);
   num('maxWin', 100, 100000000);
+  num('minOdds', 1.01, 5);
   for (const k of ['realEnabled', 'demoEnabled', 'suspended']) if (typeof data[k] === 'boolean') next[k] = data[k];
   if (Array.isArray(data.quick)) {
     const q = data.quick.map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
