@@ -1079,6 +1079,26 @@ async function pushToUser(env, uid, title, body) {
   }
 }
 
+/** Damier : score entre moi et un autre joueur sur les dernières 24 h. data : { other } */
+async function damierScore({ uid, data, env }) {
+  const other = String(data.other || '');
+  if (!other || other === uid) throw new HttpError('invalid-argument', 'Adversaire inconnu.');
+  const [lo, hi] = [uid, other].sort();
+  const doc = await readDoc(env, `h2h/${lo}_${hi}`);
+  const cut = Date.now() - H2H_WINDOW_MS;
+  let me = 0;
+  let opp = 0;
+  let draws = 0;
+  for (const x of doc && Array.isArray(doc.log) ? doc.log : []) {
+    const [t, w] = String(x).split('|');
+    if (Number(t) < cut) continue;
+    if (w === uid) me++;
+    else if (w === other) opp++;
+    else draws++;
+  }
+  return { me, opp, draws };
+}
+
 /** Administrateur : envoie une notification push à tous les joueurs inscrits
  *  (ou seulement à moi pour un essai). data : { title, body, testOnly } */
 async function adminBroadcast({ uid, data, env }) {
@@ -1627,6 +1647,8 @@ async function adminPlayers({ uid, data, env }) {
   return { players, total: players.length };
 }
 
+const H2H_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 async function settleGameCore({ uid, data, env }) {
   const gameId = idOf(data);
   return runTx(env, async (tx) => {
@@ -1658,6 +1680,21 @@ async function settleGameCore({ uid, data, env }) {
     }
     if (stake > 0) winners = winners.filter((u) => paid.includes(u));
     winners = [...new Set(winners)]; // un joueur à 2 places gagne une seule fois
+
+    // Damier : score entre les deux joueurs sur les dernières 24 h (une ligne « heure|gagnant »).
+    if (g.col === 'damier') {
+      const pair = [...new Set(uids)];
+      if (pair.length === 2) {
+        const [lo, hi] = [...pair].sort();
+        const hp = `h2h/${lo}_${hi}`;
+        const [hd] = await tx.getMany([hp]);
+        const cut = Date.now() - H2H_WINDOW_MS;
+        const log = (hd && Array.isArray(hd.log) ? hd.log : []).filter((x) => Number(String(x).split('|')[0]) >= cut);
+        const win = winners.length === 1 ? winners[0] : '';
+        log.push(`${Date.now()}|${win}|${gameId}`);
+        tx.write(hp, { set: { a: lo, b: hi, log: log.slice(-80) } });
+      }
+    }
 
     // Aucun gagnant, ou égalité entre tous les joueurs : chacun récupère sa
     // mise en entier, sans aucune commission.
@@ -11208,6 +11245,7 @@ async function kvpAdminSet({ uid, data, env }) {
 }
 
 const HANDLERS = {
+  damierScore,
   adminBroadcast,
   adminBroadcastList,
   ludoChainNext,
