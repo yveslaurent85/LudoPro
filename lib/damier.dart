@@ -4127,6 +4127,14 @@ class _DamierRoomState extends State<_DamierRoom> {
               children: [
                 Column(
                   children: [
+                    if (players.length >= 2 && seat >= 0)
+                      _DDuelScore(
+                        key: ValueKey('duel_${widget.roomId}'),
+                        oppUid: '${players[1 - seat]['uid']}',
+                        myName: names[seat],
+                        oppName: names[1 - seat],
+                        over: overShown,
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: _DScoreBar(
@@ -4380,4 +4388,90 @@ class DamierRoomPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       _DamierRoom(roomId: roomId, spectate: spectate);
+}
+
+
+/// Score entre les deux joueurs sur les dernières 24 h (se met à jour à la fin de chaque partie).
+class _DDuelScore extends StatefulWidget {
+  const _DDuelScore({
+    super.key,
+    required this.oppUid,
+    required this.myName,
+    required this.oppName,
+    required this.over,
+  });
+
+  final String oppUid;
+  final String myName;
+  final String oppName;
+  final bool over;
+
+  @override
+  State<_DDuelScore> createState() => _DDuelScoreState();
+}
+
+class _DDuelScoreState extends State<_DDuelScore> {
+  int? _me;
+  int _opp = 0;
+  int _draws = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DDuelScore old) {
+    super.didUpdateWidget(old);
+    if (widget.over && !old.over) {
+      // Le règlement de la partie met à jour le score : on relit juste après.
+      Future<void>.delayed(const Duration(milliseconds: 1800), _load);
+      Future<void>.delayed(const Duration(milliseconds: 5000), _load);
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await Wallet.damierScore(widget.oppUid);
+      if (!mounted) return;
+      setState(() {
+        _me = (r['me'] as num?)?.toInt() ?? 0;
+        _opp = (r['opp'] as num?)?.toInt() ?? 0;
+        _draws = (r['draws'] as num?)?.toInt() ?? 0;
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = _me;
+    if (me == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.black26,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.scoreboard_outlined, color: Color(0xFFFFC21A), size: 16),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                '${tr('Score 24 h', 'Score 24 h')} · ${widget.myName} $me – $_opp ${widget.oppName}'
+                '${_draws > 0 ? ' · ${tr('$_draws nul', '$_draws draw')}' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
