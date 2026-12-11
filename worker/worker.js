@@ -1152,11 +1152,29 @@ async function hlShuffle(serverSeed, clientSeed, nonce) {
  *  p = H/N, q = L/N, t = T/N (égalité neutre : la carte est retirée et la partie continue).
  *  Multiplicateur de l'étape : M = r (1 - t) / p = r (N - T) / H, de sorte que l'espérance
  *  d'une étape vaut exactement r fois la valeur engagée. */
+/** Un côté (HIGH ou LOW). n = cartes strictement dans ce sens, T = cartes de même valeur, N = restantes.
+ *  1) « ou égal » (l'égalité fait gagner) ; 2) si ce choix est certain ou trop probable, on propose le
+ *  sens STRICT (l'égalité perd) ; si n = 0, « ou égal » revient à « ÉGAL » seul (flag same).
+ *  Cote = RTP ÷ probabilité, avec un plancher d'affichage (minOdds). Un choix dont p x cote >= 1 n'est jamais
+ *  proposé : aucun choix ne peut être favorable au joueur. */
+function hlSide(n, T, N, rtp, minOdds, multC) {
+  const tryW = (w, strict, same) => {
+    if (N <= 0 || w <= 0 || w >= N) return null;
+    const p = w / N;
+    const cote = Math.max((rtp / 100) / p, minOdds);
+    if (p * cote >= 1) return null;
+    return { avail: true, p, mult: Math.floor(multC * cote) / 100, cote, strict, same };
+  };
+  const inc = tryW(n + T, false, n === 0);
+  if (inc) return inc;
+  if (n > 0 && T > 0) {
+    const st = tryW(n, true, false);
+    if (st) return st;
+  }
+  return { avail: false, p: N ? (n + T) / N : 0, mult: 0 };
+}
+
 function hlOdds(deck, idx, multC, rtp, minOdds = 1.05) {
-  // « HIGH ou égal » / « LOW ou égal » : l'égalité fait gagner.
-  // p = (cartes strictement dans le bon sens + cartes de même valeur) / cartes restantes,
-  // cote = RTP / p. Un choix dont la cote serait sous la cote minimale (trop probable) ou
-  // certain (p = 1) n'est pas proposé : on ne relève jamais une cote au-dessus de sa valeur.
   const cur = deck[idx] % 13;
   let H = 0, L = 0, T = 0;
   for (let i = idx + 1; i < deck.length; i++) {
@@ -1164,14 +1182,7 @@ function hlOdds(deck, idx, multC, rtp, minOdds = 1.05) {
     if (r > cur) H++; else if (r < cur) L++; else T++;
   }
   const N = H + L + T;
-  const mk = (n) => {
-    const w = n + T;
-    if (N === 0 || w <= 0 || w >= N) return { avail: false, p: N ? w / N : 0, mult: 0 };
-    const cote = (rtp / 100) / (w / N);
-    if (cote < minOdds) return { avail: false, p: w / N, mult: 0, tooLikely: true };
-    return { avail: true, p: w / N, mult: Math.floor(multC * cote) / 100, cote };
-  };
-  return { N, H, L, T, high: mk(H), low: mk(L) };
+  return { N, H, L, T, high: hlSide(H, T, N, rtp, minOdds, multC), low: hlSide(L, T, N, rtp, minOdds, multC) };
 }
 
 /** Si la carte courante n'offre aucun choix (cotes sous la cote minimale), elle est passée et la
@@ -1269,40 +1280,14 @@ function hlPersistRes(tx, g, view) {
  *  équiprobables, égalités neutres) : basse = toujours l'option la moins probable, haute = toujours
  *  la plus probable. Enchaîner plusieurs gains fait baisser le retour sous la borne basse. */
 function hlRtpRange(rtp, minOdds) {
-  const calc = (safe) => {
-    let sum = 0;
-    for (let r = 0; r < 13; r++) {
-      const H = 8 * (12 - r), L = 8 * r, T = 7, N = 103;
-      const opts = [];
-      for (const n of [H, L]) {
-        const w = n + T;
-        if (w <= 0 || w >= N) continue;
-        const cote = (rtp / 100) / (w / N);
-        if (cote < minOdds) continue;
-        opts.push({ p: w / N, cote });
-      }
-      if (!opts.length) continue;
-      opts.sort((a, b) => (safe ? b.p - a.p : a.p - b.p));
-      sum += opts[0].p * Math.floor(opts[0].cote * 100) / 100;
-    }
-    return sum;
-  };
-  // Moyenne sur les cartes de départ où un choix est proposé.
   const avg = (safe) => {
     let sum = 0, cnt = 0;
     for (let r = 0; r < 13; r++) {
       const H = 8 * (12 - r), L = 8 * r, T = 7, N = 103;
-      const opts = [];
-      for (const n of [H, L]) {
-        const w = n + T;
-        if (w <= 0 || w >= N) continue;
-        const cote = (rtp / 100) / (w / N);
-        if (cote < minOdds) continue;
-        opts.push({ p: w / N, cote });
-      }
+      const opts = [hlSide(H, T, N, rtp, minOdds, 100), hlSide(L, T, N, rtp, minOdds, 100)].filter((o) => o.avail);
       if (!opts.length) continue;
       opts.sort((a, b) => (safe ? b.p - a.p : a.p - b.p));
-      sum += opts[0].p * Math.floor(opts[0].cote * 100) / 100;
+      sum += opts[0].p * opts[0].mult;
       cnt++;
     }
     return cnt ? Math.round((sum / cnt) * 1000) / 10 : 0;
@@ -1412,7 +1397,7 @@ async function hiloPredict({ uid, data, env }) {
     g.lastOp = opId;
     let event;
     const tie = nr === cur;
-    const win = choice === 'high' ? nr >= cur : nr <= cur;
+    const win = choice === 'high' ? (opt.strict ? nr > cur : nr >= cur) : (opt.strict ? nr < cur : nr <= cur);
     // Espérance de cette étape (probabilité x facteur de multiplicateur) : sert au RTP théorique réel.
     g.theoD = (typeof g.theoD === 'number' ? g.theoD : 0) + g.stake * (g.multC / 100) * (opt.p * ((opt.mult * 100) / g.multC) - 1);
     g.preds += 1;
@@ -1438,7 +1423,7 @@ async function hiloPredict({ uid, data, env }) {
       }
     }
     hlSave(tx, g);
-    const view = hlView(g, sec, { event, tie, drawn: next, balance: bal });
+    const view = hlView(g, sec, { event, tie: tie && win, drawn: next, balance: bal });
     hlPersistRes(tx, g, view);
     return view;
   });
@@ -7347,7 +7332,7 @@ function fapTooClose(locs, uid, loc) {
   return false;
 }
 const FAP_CLOSE_MSG = 'Tu es trop près d\'un autre joueur de cette table (minimum 150 m entre deux joueurs).';
-const TCHEK_TURN_MS = 20000; // Tchek Games : 20 s par coup
+const TCHEK_TURN_MS = 12000; // Tchek Games : 12 s par coup
 const cardsTurnMs = (d) => (d && d.game === 'tchek' ? TCHEK_TURN_MS : d && (d.game === 'fapfap' || d.game === 'anticote') ? FAP_TURN_MS : CARDS_TURN_MS);
 const cardSuit = (c) => c % 4;
 
