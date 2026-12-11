@@ -1095,7 +1095,7 @@ async function pushToUser(env, uid, title, body) {
 
 const HL_DEFAULT_CFG = {
   rtp: 90, rtpMin: 60, rtpMax: 97,
-  minStake: 100, maxStake: 50000, maxWin: 500000, minOdds: 1.20,
+  minStake: 100, maxStake: 50000, maxWin: 500000, minOdds: 1.05,
   quick: [100, 250, 500, 1000, 2000, 5000],
   realEnabled: false, demoEnabled: true, suspended: false,
 };
@@ -1124,7 +1124,7 @@ async function hlHmac(key, msg) {
 /** Mélange de Fisher-Yates vérifiable : flux HMAC-SHA256(graineServeur, graineClient:nonce:compteur),
  *  tirage par rejet (sans biais modulo). Le joueur peut le rejouer à la fin de la partie. */
 async function hlShuffle(serverSeed, clientSeed, nonce) {
-  const deck = Array.from({ length: 52 }, (_, i) => i);
+  const deck = Array.from({ length: 104 }, (_, i) => i); // 2 jeux de 52 cartes
   let buf = new Uint8Array(0);
   let pos = 0;
   let counter = 0;
@@ -1137,7 +1137,7 @@ async function hlShuffle(serverSeed, clientSeed, nonce) {
     pos += 4;
     return v;
   };
-  for (let i = 51; i > 0; i--) {
+  for (let i = deck.length - 1; i > 0; i--) {
     const range = i + 1;
     const limit = Math.floor(4294967296 / range) * range;
     let v;
@@ -1152,22 +1152,39 @@ async function hlShuffle(serverSeed, clientSeed, nonce) {
  *  p = H/N, q = L/N, t = T/N (égalité neutre : la carte est retirée et la partie continue).
  *  Multiplicateur de l'étape : M = r (1 - t) / p = r (N - T) / H, de sorte que l'espérance
  *  d'une étape vaut exactement r fois la valeur engagée. */
-function hlOdds(deck, idx, multC, rtp, minOdds = 1.20) {
+function hlOdds(deck, idx, multC, rtp, minOdds = 1.05) {
+  // « HIGH ou égal » / « LOW ou égal » : l'égalité fait gagner.
+  // p = (cartes strictement dans le bon sens + cartes de même valeur) / cartes restantes,
+  // cote = RTP / p. Un choix dont la cote serait sous la cote minimale (trop probable) ou
+  // certain (p = 1) n'est pas proposé : on ne relève jamais une cote au-dessus de sa valeur.
   const cur = deck[idx] % 13;
   let H = 0, L = 0, T = 0;
-  for (let i = idx + 1; i < 52; i++) {
+  for (let i = idx + 1; i < deck.length; i++) {
     const r = deck[i] % 13;
     if (r > cur) H++; else if (r < cur) L++; else T++;
   }
   const N = H + L + T;
   const mk = (n) => {
-    if (n <= 0 || N === 0) return { avail: false, p: 0, mult: 0 };
-    const step = (rtp / 100) * (N - T) / n;
-    // Cote minimale par prédiction (réglable, 1,20x par défaut) : jamais de cote à 1,00x.
-    const next = Math.max(Math.floor(multC * step), Math.ceil(multC * minOdds));
-    return { avail: true, p: n / N, mult: next / 100 };
+    const w = n + T;
+    if (N === 0 || w <= 0 || w >= N) return { avail: false, p: N ? w / N : 0, mult: 0 };
+    const cote = (rtp / 100) / (w / N);
+    if (cote < minOdds) return { avail: false, p: w / N, mult: 0, tooLikely: true };
+    return { avail: true, p: w / N, mult: Math.floor(multC * cote) / 100, cote };
   };
   return { N, H, L, T, high: mk(H), low: mk(L) };
+}
+
+/** Si la carte courante n'offre aucun choix (cotes sous la cote minimale), elle est passée et la
+ *  carte suivante devient la carte courante. Règle fixe, indépendante du joueur : le paquet reste
+ *  vérifiable. Renvoie les cotes de la carte courante. */
+function hlAdvance(g, deck) {
+  let o = hlOdds(deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05);
+  while (!o.high.avail && !o.low.avail && g.idx < deck.length - 1) {
+    g.idx += 1;
+    g.cards = [...g.cards, deck[g.idx]].slice(-60);
+    o = hlOdds(deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05);
+  }
+  return o;
 }
 
 function hlClean(s, max) { return String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, max); }
@@ -1181,7 +1198,7 @@ async function hlRead(tx, uid, id) {
 
 function hlView(g, sec, extra = {}) {
   const active = g.status === 'active';
-  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.20) : null;
+  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05) : null;
   const multC = g.multC;
   return {
     id: g.id, mode: g.mode, stake: g.stake, status: g.status, steps: g.steps, ties: g.ties,
@@ -1190,6 +1207,8 @@ function hlView(g, sec, extra = {}) {
     options: o ? { high: o.high, low: o.low, left: o.N } : null,
     canCash: active && g.steps >= 1,
     won: g.status === 'won' ? g.payout : 0,
+    keep: typeof g.keep === 'number' ? g.keep : null,
+    forced: typeof g.forced === 'number' ? g.forced : null,
     reveal: active ? null : { serverSeed: sec.serverSeed, deck: sec.deck },
     ...extra,
   };
@@ -1214,11 +1233,13 @@ async function hlBalances(tx, uid) {
 }
 
 /** Fin de partie : encaissement (payout > 0) ou perte. Crédit unique, protégé par le statut. */
-async function hlFinish(tx, uid, g, kind, payout, bal) {
+async function hlFinish(tx, uid, g, kind, payout, bal, keep = -1) {
   const stat = { games: 1, staked: 0 };
   g.status = kind;
   g.payout = payout;
-  const theo = Math.round(g.stake * (typeof g.theoF === 'number' ? g.theoF : 1) * 10);
+  // RTP théorique : espérance de gain de la partie = mise + somme, sur chaque prédiction faite, de
+  // (multiplicateur avant) x mise x (espérance de l'étape - 1). Sans biais quelle que soit la stratégie.
+  const theo = Math.round((g.stake + (typeof g.theoD === 'number' ? g.theoD : 0)) * 10);
   if (kind === 'won') {
     if (g.mode === 'real') {
       if (payout > 0) tx.write(`users/${uid}`, { incr: { balance: payout } });
@@ -1229,7 +1250,9 @@ async function hlFinish(tx, uid, g, kind, payout, bal) {
     }
   }
   hlStat(tx, g.mode, { won: kind === 'won' ? 1 : 0, lost: kind === 'lost' ? 1 : 0, games: 1, paid: payout, theo10: theo });
-  tx.write(`hiloPlayers/${uid}`, { set: { active: '' } });
+  // La carte reste en mémoire pour la partie suivante (comme sur la table de référence).
+  if (keep >= 0) g.keep = keep % 52;
+  tx.write(`hiloPlayers/${uid}`, { set: keep >= 0 ? { active: '', keep: keep % 52 } : { active: '' } });
 }
 
 function hlSave(tx, g, extra = {}) {
@@ -1247,25 +1270,44 @@ function hlPersistRes(tx, g, view) {
  *  la plus probable. Enchaîner plusieurs gains fait baisser le retour sous la borne basse. */
 function hlRtpRange(rtp, minOdds) {
   const calc = (safe) => {
-    const f = (H, L, T) => {
-      const N = H + L + T;
+    let sum = 0;
+    for (let r = 0; r < 13; r++) {
+      const H = 8 * (12 - r), L = 8 * r, T = 7, N = 103;
       const opts = [];
       for (const n of [H, L]) {
-        if (n > 0) {
-          const step = (rtp / 100) * (N - T) / n;
-          opts.push({ p: n / N, n, mult: Math.max(Math.floor(100 * step), Math.ceil(100 * minOdds)) / 100 });
-        }
+        const w = n + T;
+        if (w <= 0 || w >= N) continue;
+        const cote = (rtp / 100) / (w / N);
+        if (cote < minOdds) continue;
+        opts.push({ p: w / N, cote });
       }
-      if (!opts.length) return 1;
+      if (!opts.length) continue;
       opts.sort((a, b) => (safe ? b.p - a.p : a.p - b.p));
-      const o = opts[0];
-      return (o.n / N) * o.mult + (T > 0 ? (T / N) * f(H, L, T - 1) : 0);
-    };
-    let sum = 0;
-    for (let r = 0; r < 13; r++) sum += f(4 * (12 - r), 4 * r, 3);
-    return Math.round((sum / 13) * 1000) / 10;
+      sum += opts[0].p * Math.floor(opts[0].cote * 100) / 100;
+    }
+    return sum;
   };
-  return { low: calc(false), high: calc(true) };
+  // Moyenne sur les cartes de départ où un choix est proposé.
+  const avg = (safe) => {
+    let sum = 0, cnt = 0;
+    for (let r = 0; r < 13; r++) {
+      const H = 8 * (12 - r), L = 8 * r, T = 7, N = 103;
+      const opts = [];
+      for (const n of [H, L]) {
+        const w = n + T;
+        if (w <= 0 || w >= N) continue;
+        const cote = (rtp / 100) / (w / N);
+        if (cote < minOdds) continue;
+        opts.push({ p: w / N, cote });
+      }
+      if (!opts.length) continue;
+      opts.sort((a, b) => (safe ? b.p - a.p : a.p - b.p));
+      sum += opts[0].p * Math.floor(opts[0].cote * 100) / 100;
+      cnt++;
+    }
+    return cnt ? Math.round((sum / cnt) * 1000) / 10 : 0;
+  };
+  return { low: avg(false), high: avg(true) };
 }
 
 async function hiloStatus({ uid, env }) {
@@ -1283,6 +1325,7 @@ async function hiloStatus({ uid, env }) {
     real: balanceOf(me),
     demo: demo && typeof demo.balance === 'number' ? demo.balance : HL_DEMO_START,
     game,
+    keep: pl && typeof pl.keep === 'number' ? pl.keep : null,
   };
 }
 
@@ -1303,6 +1346,15 @@ async function hiloCreate({ uid, data, env }) {
   const serverSeed = hlHex(crypto.getRandomValues(new Uint8Array(32)));
   const commit = await hlSha256(serverSeed);
   const deck = await hlShuffle(serverSeed, clientSeed, id);
+  const pl0 = await readDoc(env, `hiloPlayers/${uid}`);
+  // Carte conservée de la partie précédente : elle devient la carte de départ (échangée avec la
+  // première carte du sabot mélangé). Elle est publiée dans la preuve (champ « forced »).
+  let forced = null;
+  if (pl0 && typeof pl0.keep === 'number' && pl0.keep >= 0 && pl0.keep < 52) {
+    const at = deck.findIndex((c) => c % 52 === pl0.keep);
+    if (at > 0) [deck[0], deck[at]] = [deck[at], deck[0]];
+    if (at >= 0) forced = pl0.keep;
+  }
   return runTx(env, async (tx) => {
     const [old, pl] = await Promise.all([tx.get(`hiloGames/${id}`), tx.get(`hiloPlayers/${uid}`)]);
     if (old) {
@@ -1325,12 +1377,13 @@ async function hiloCreate({ uid, data, env }) {
     }
     const g = {
       id, uid, mode, stake, status: 'active', steps: 0, preds: 0, ties: 0, idx: 0, multC: 100,
-      cards: [deck[0]], theoF: 1, rtp: cfg.rtp, minOdds: cfg.minOdds, maxWin: cfg.maxWin, commit, clientSeed, lastOp: opId, lastRes: '', payout: 0,
+      cards: [deck[0]], forced, theoD: 0, rtp: cfg.rtp, minOdds: cfg.minOdds, maxWin: cfg.maxWin, commit, clientSeed, lastOp: opId, lastRes: '', payout: 0,
     };
+    hlAdvance(g, deck);
     tx.write(`hiloGames/${id}`, { set: (({ id: _i, ...r }) => r)(g), serverTime: ['createdAt', 'updatedAt'] });
     tx.write(`hiloSecret/${id}`, { set: { uid, deck, serverSeed } });
     tx.write(`hiloPlayers/${uid}`, { set: { active: id } });
-    hlStat(tx, mode, { staked: stake, bets: 1, players: pl ? 0 : 1 });
+    hlStat(tx, mode, { staked: stake, bets: 1, players: pl && pl.active !== undefined ? 0 : 1 });
     const view = hlView(g, { deck, serverSeed }, { balance: bal });
     hlPersistRes(tx, g, view);
     return view;
@@ -1347,7 +1400,7 @@ async function hiloPredict({ uid, data, env }) {
     const g = { ...gd, id };
     if (g.lastOp === opId && g.lastRes) return JSON.parse(g.lastRes);
     if (g.status !== 'active') throw new HttpError('failed-precondition', 'La partie est terminée.');
-    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.20);
+    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05);
     const opt = o[choice];
     if (!opt.avail) throw new HttpError('failed-precondition', 'Ce choix est impossible avec les cartes restantes.');
     const bal = await hlBalances(tx, uid);
@@ -1358,53 +1411,34 @@ async function hiloPredict({ uid, data, env }) {
     g.cards = [...g.cards, next].slice(-60);
     g.lastOp = opId;
     let event;
-    if (nr !== cur) {
-      // Espérance de cette étape (probabilité conditionnelle x facteur de multiplicateur) :
-      // sert au RTP théorique réel, y compris quand le multiplicateur est plafonné à 1,00.
-      const cnt = choice === 'high' ? o.H : o.L;
-      g.theoF = (typeof g.theoF === 'number' ? g.theoF : 1) * (cnt / (o.N - o.T)) * ((opt.mult * 100) / g.multC);
-    }
-    if (nr === cur) {
-      event = 'tie';
-      g.ties += 1;
-    } else if ((choice === 'high' && nr > cur) || (choice === 'low' && nr < cur)) {
+    const tie = nr === cur;
+    const win = choice === 'high' ? nr >= cur : nr <= cur;
+    // Espérance de cette étape (probabilité x facteur de multiplicateur) : sert au RTP théorique réel.
+    g.theoD = (typeof g.theoD === 'number' ? g.theoD : 0) + g.stake * (g.multC / 100) * (opt.p * ((opt.mult * 100) / g.multC) - 1);
+    g.preds += 1;
+    if (tie) g.ties += 1;
+    if (win) {
       event = 'win';
       g.steps += 1;
-      g.preds += 1;
       g.multC = Math.round(opt.mult * 100);
     } else {
       event = 'lose';
-      g.preds += 1;
     }
     let payout = 0;
     if (event === 'lose') {
-      await hlFinish(tx, uid, g, 'lost', 0, bal);
+      await hlFinish(tx, uid, g, 'lost', 0, bal, sec.deck[g.idx - 1]);
     } else {
       const pot = Math.floor(g.stake * g.multC / 100);
-      const after = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.20);
+      const after = hlAdvance(g, sec.deck);
       const noMoves = !after.high.avail && !after.low.avail;
-      if (event === 'win' && (pot >= g.maxWin || noMoves)) {
+      if (pot >= g.maxWin || noMoves) {
         payout = Math.min(pot, g.maxWin);
-        await hlFinish(tx, uid, g, 'won', payout, bal);
+        await hlFinish(tx, uid, g, 'won', payout, bal, sec.deck[g.idx]);
         event = 'win_cash';
-      } else if (event === 'tie' && noMoves) {
-        if (g.steps >= 1) {
-          payout = Math.min(pot, g.maxWin);
-          await hlFinish(tx, uid, g, 'won', payout, bal);
-        } else {
-          // Aucune carte jouable et aucune prédiction gagnée : mise restituée.
-          g.status = 'won';
-          g.payout = g.stake;
-          payout = g.stake;
-          if (g.mode === 'real') tx.write(`users/${uid}`, { incr: { balance: payout } }); else tx.write(`hiloDemo/${uid}`, { set: { balance: bal.demo + payout } });
-          if (g.mode === 'real') bal.real += payout; else bal.demo += payout;
-          hlStat(tx, g.mode, { games: 1, won: 1, paid: payout, theo10: g.stake * 10 });
-          tx.write(`hiloPlayers/${uid}`, { set: { active: '' } });
-        }
       }
     }
     hlSave(tx, g);
-    const view = hlView(g, sec, { event, drawn: next, balance: bal });
+    const view = hlView(g, sec, { event, tie, drawn: next, balance: bal });
     hlPersistRes(tx, g, view);
     return view;
   });
@@ -1423,7 +1457,7 @@ async function hiloCashout({ uid, data, env }) {
     const bal = await hlBalances(tx, uid);
     const payout = Math.min(Math.floor(g.stake * g.multC / 100), g.maxWin);
     g.lastOp = opId;
-    await hlFinish(tx, uid, g, 'won', payout, bal);
+    await hlFinish(tx, uid, g, 'won', payout, bal, sec.deck[g.idx]);
     hlSave(tx, g);
     const view = hlView(g, sec, { event: 'cash', balance: bal });
     hlPersistRes(tx, g, view);
@@ -1448,7 +1482,20 @@ async function hiloVerify({ uid, data, env }) {
   const [g, sec] = await Promise.all([readDoc(env, `hiloGames/${id}`), readDoc(env, `hiloSecret/${id}`)]);
   if (!g || !sec || g.uid !== uid) throw new HttpError('not-found', 'Partie introuvable.');
   if (g.status === 'active') throw new HttpError('failed-precondition', 'La partie est en cours.');
-  return { id, commit: g.commit, clientSeed: g.clientSeed, serverSeed: sec.serverSeed, deck: sec.deck, nonce: id };
+  return { id, commit: g.commit, clientSeed: g.clientSeed, serverSeed: sec.serverSeed, deck: sec.deck, nonce: id, forced: typeof g.forced === 'number' ? g.forced : null };
+}
+
+/** Change la carte de départ conservée (icône de rotation) : nouvelle carte tirée au hasard. */
+async function hiloReroll({ uid, env }) {
+  return runTx(env, async (tx) => {
+    const pl = await tx.get(`hiloPlayers/${uid}`);
+    if (pl && pl.active) throw new HttpError('failed-precondition', 'Une partie est en cours.');
+    let v;
+    do { v = crypto.getRandomValues(new Uint8Array(1))[0]; } while (v >= 208);
+    const keep = v % 52;
+    tx.write(`hiloPlayers/${uid}`, { set: { keep } });
+    return { keep };
+  });
 }
 
 async function hiloDemoReset({ uid, env }) {
@@ -11718,6 +11765,7 @@ const HANDLERS = {
   hiloHistory,
   hiloVerify,
   hiloDemoReset,
+  hiloReroll,
   adminHiloOverview,
   adminHiloConfig,
   damierScore,
