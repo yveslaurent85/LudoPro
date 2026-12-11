@@ -5343,7 +5343,7 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
       _rx = DateTime.now();
     }
     _fetch();
-    _pollT = Timer.periodic(const Duration(milliseconds: 800), (_) => _smartPoll());
+    _pollT = Timer.periodic(const Duration(milliseconds: 500), (_) => _smartPoll());
     _tickT = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _v != null && _v!['over'] != true) setState(() {});
     });
@@ -5731,7 +5731,8 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
       return '';
     }
 
-    if (!over) {
+    // La dernière carte reste sur la table pendant 2 s avant l'écran de résultat.
+    if (!over || !_revealed(v)) {
       return _tcPlay(v, players, turn, myTurn, myHand, legal, top, curSuit, curColor, pen, drawCount, n,
           evText: (e) => evText(e), evt: evt, nameOf: nameOf);
     }

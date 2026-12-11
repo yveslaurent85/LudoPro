@@ -642,9 +642,14 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
 
   Widget _choices() {
     final o = _active ? (_game!['options'] as Map?) : null;
-    Widget btn(String key, String label, IconData icon, Color bg, Color fg) {
+    Widget btn(String key, String label0, IconData icon0, Color bg, Color fg) {
       final opt = o == null ? null : o[key] as Map?;
       final avail = opt != null && opt['avail'] == true;
+      final same = avail && opt!['same'] == true;
+      final strict = avail && opt!['strict'] == true;
+      final label = same ? tr('ÉGAL', 'SAME') : label0;
+      final icon = same ? Icons.drag_handle : icon0;
+      final sub = same ? tr('égalité', 'tie') : strict ? tr('strict', 'strict') : tr('ou égal', 'or same');
       final enabled = avail && !_busy;
       return Expanded(
         child: Column(
@@ -667,7 +672,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
             ),
             const SizedBox(height: 4),
             Text(
-              avail ? '${tr('ou égal', 'or same')} · ${_x(_dbl(opt!['mult']))} · ${(100 * _dbl(opt['p'])).toStringAsFixed(0)} %' : '—',
+              avail ? '$sub · ${_x(_dbl(opt!['mult']))} · ${(100 * _dbl(opt['p'])).toStringAsFixed(0)} %' : '—',
               style: TextStyle(color: avail ? Colors.white : Colors.white30, fontSize: 13, fontWeight: FontWeight.w800),
             ),
           ],
