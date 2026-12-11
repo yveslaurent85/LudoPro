@@ -89,7 +89,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
         'minStake': int.tryParse(_minC.text) ?? 100,
         'maxStake': int.tryParse(_maxC.text) ?? 50000,
         'maxWin': int.tryParse(_winC.text) ?? 500000,
-        'minOdds': double.tryParse(_oddsC.text.replaceAll(',', '.')) ?? 1.20,
+        'minOdds': double.tryParse(_oddsC.text.replaceAll(',', '.')) ?? 1.05,
         'quick': quick,
         'realEnabled': _real,
         'demoEnabled': _demo,
@@ -175,8 +175,8 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                        tr('Retour joueur réel avec ces réglages : de ${_d((_o['rtpRange'] as Map)['low'])} % (option risquée) à ${_d((_o['rtpRange'] as Map)['high'])} % (option la plus probable), sur une prédiction.',
-                            'Actual player return with these settings: ${_d((_o['rtpRange'] as Map)['low'])}% (risky option) to ${_d((_o['rtpRange'] as Map)['high'])}% (likeliest option), single prediction.'),
+                        tr('Retour joueur réel avec ces réglages (une prédiction, égalité gagnante) : ${_d((_o['rtpRange'] as Map)['low'])} % à ${_d((_o['rtpRange'] as Map)['high'])} %. Il baisse quand le joueur enchaîne les gains. Les choix dont la cote serait sous la cote minimale ne sont pas proposés.',
+                            'Actual player return with these settings (single prediction, ties win): ${_d((_o['rtpRange'] as Map)['low'])}% to ${_d((_o['rtpRange'] as Map)['high'])}%. It drops as the player chains wins. Choices whose odds would fall below the minimum are not offered.'),
                         style: const TextStyle(color: _ink, fontSize: 12, fontWeight: FontWeight.w800)),
                   ),
                 const SizedBox(height: 6),
@@ -202,7 +202,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
                   Expanded(child: _field(_maxC, tr('Mise maximale', 'Max stake'))),
                 ]),
                 _field(_winC, tr('Gain maximal par partie', 'Max win per game')),
-                _field(_oddsC, tr('Cote minimale par prédiction (ex. 1,20)', 'Minimum odds per prediction (e.g. 1.20)'), decimal: true),
+                _field(_oddsC, tr('Cote minimale par prédiction (ex. 1,05)', 'Minimum odds per prediction (e.g. 1.05)'), decimal: true),
                 _field(_quickC, tr('Montants rapides (séparés par des virgules)', 'Quick amounts (comma separated)')),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -237,7 +237,7 @@ class _AdminHiLoScreenState extends State<AdminHiLoScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                    tr('Un changement de RTP ne s\'applique qu\'aux nouvelles parties. Si le RTP est bas (< 90 %), chaque prédiction paie au moins la cote minimale : le RTP réel des paris très probables peut dépasser la cible, le RTP théorique ci-dessous en tient compte.',
+                    tr('Un changement de RTP ne s\'applique qu\'aux nouvelles parties. Si le RTP est bas (< 90 %), les choix sous la cote minimale ne sont pas proposés : le RTP réel des paris très probables peut dépasser la cible, le RTP théorique ci-dessous en tient compte.',
                         'An RTP change only applies to new games. With a low RTP (< 90%), each prediction pays at least the minimum odds, so very likely predictions can exceed the target; the theoretical RTP below accounts for it.'),
                     style: const TextStyle(color: _muted, fontSize: 11)),
               ]),

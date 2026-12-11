@@ -19,8 +19,8 @@ const List<String> _kRanks = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J',
 const List<String> _kSuits = ['♠', '♥', '♦', '♣'];
 
 String _rankOf(int id) => _kRanks[id % 13];
-String _suitOf(int id) => _kSuits[id ~/ 13];
-bool _isRed(int id) => (id ~/ 13) == 1 || (id ~/ 13) == 2;
+String _suitOf(int id) => _kSuits[(id ~/ 13) % 4];
+bool _isRed(int id) => ((id ~/ 13) % 4) == 1 || ((id ~/ 13) % 4) == 2;
 
 int _int(dynamic v, [int def = 0]) => v is num ? v.toInt() : def;
 double _dbl(dynamic v, [double def = 0]) => v is num ? v.toDouble() : def;
@@ -51,6 +51,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
   bool _busy = false;
   int? _drawn; // carte révélée à droite pendant l'animation
   String? _banner;
+  int? _keep; // carte conservée d'une partie à l'autre
   Color _bannerColor = _kGold;
   Timer? _bannerTimer;
   StreamSubscription<int>? _sub;
@@ -85,6 +86,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
       _cfg = Map<String, dynamic>.from((r['cfg'] as Map?) ?? const {});
       _real = _int(r['real'], _real);
       _demo = _int(r['demo']);
+      _keep = r['keep'] == null ? null : _int(r['keep']);
       final g = r['game'];
       _game = g is Map ? Map<String, dynamic>.from(g) : null;
       if (_game != null) {
@@ -169,6 +171,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
       final seed = _newOp();
       final v = await _retry(() => Wallet.hiloCreate(_mode, _stake, seed, op));
       _applyBalances(v);
+      if (v['keep'] != null) _keep = _int(v['keep']);
       if (v['resumed'] == true) _toast(tr('Partie en cours reprise.', 'Resumed your game in progress.'));
       _flip.value = 0;
       setState(() {
@@ -198,6 +201,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
       await Future<void>.delayed(const Duration(milliseconds: 650));
       if (!mounted) return;
       _applyBalances(v);
+      if (v['keep'] != null) _keep = _int(v['keep']);
       final ev = '${v['event']}';
       setState(() {
         _game = v;
@@ -208,19 +212,32 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
       if (ev == 'lose') {
         HapticFeedback.heavyImpact();
         _showBanner('${tr('PERDU', 'LOST')}  −${Wallet.format(_int(v['stake']))}', const Color(0xFFE5484D));
-      } else if (ev == 'tie') {
-        _showBanner(tr('ÉGALITÉ · on continue', 'TIE · keep going'), Colors.white);
       } else if (status == 'won') {
         HapticFeedback.heavyImpact();
         _showBanner('${tr('ENCAISSÉ', 'CASHED OUT')}  +${Wallet.format(_int(v['won']))}', const Color(0xFF35C759));
       } else {
-        _showBanner('${tr('GAGNÉ', 'WIN')}  ${_x(_dbl(v['mult']))}', const Color(0xFF35C759));
+        _showBanner(
+            '${v['tie'] == true ? tr('ÉGALITÉ = GAGNÉ', 'TIE = WIN') : tr('GAGNÉ', 'WIN')}  ${_x(_dbl(v['mult']))}',
+            const Color(0xFF35C759));
       }
     } catch (e) {
       _toast('$e');
       _drawn = null;
       _flip.value = 0;
       _load();
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _reroll() async {
+    if (_busy || _active) return;
+    HapticFeedback.selectionClick();
+    setState(() => _busy = true);
+    try {
+      final r = await _retry(() => Wallet.hiloReroll());
+      _keep = _int(r['keep']);
+    } catch (e) {
+      _toast('$e');
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -445,7 +462,9 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
 
   Widget _table() {
     final g = _game;
-    final current = g == null ? null : _int(g['current'], -1);
+    // Partie terminée : la table garde la carte conservée (pas la carte tirée) pour la suivante.
+    int? current = g == null ? null : _int(g['current'], -1);
+    if (!_active) current = _keep ?? (g?['keep'] != null ? _int(g!['keep']) : current);
     return LayoutBuilder(builder: (context, box) {
       var h = min(box.maxHeight - 30, 230.0);
       final availW = (box.maxWidth - 30 - 28 - 20) / 2;
@@ -487,6 +506,22 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
               ),
             ],
           ),
+          if (!_active && !_busy && _banner == null && _keep != null)
+            Positioned(
+              bottom: 0,
+              child: GestureDetector(
+                onTap: _reroll,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18), border: Border.all(color: _kGold2)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.autorenew, color: _kGold, size: 16),
+                    const SizedBox(width: 6),
+                    Text(tr('Changer de carte', 'New card'), style: const TextStyle(color: _kGold, fontSize: 12, fontWeight: FontWeight.w800)),
+                  ]),
+                ),
+              ),
+            ),
           if (_banner != null)
             Positioned(
               bottom: 6,
@@ -632,7 +667,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
             ),
             const SizedBox(height: 4),
             Text(
-              avail ? '${_x(_dbl(opt!['mult']))}  ·  ${(100 * _dbl(opt['p'])).toStringAsFixed(0)} %' : '—',
+              avail ? '${tr('ou égal', 'or same')} · ${_x(_dbl(opt!['mult']))} · ${(100 * _dbl(opt['p'])).toStringAsFixed(0)} %' : '—',
               style: TextStyle(color: avail ? Colors.white : Colors.white30, fontSize: 13, fontWeight: FontWeight.w800),
             ),
           ],
@@ -812,18 +847,20 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
             const SizedBox(height: 10),
             _rule(tr('Choisis ta mise puis lance la partie : une première carte est montrée.',
                 'Pick your stake and start: a first card is shown.')),
-            _rule(tr('Prédis si la prochaine carte sera HIGH (plus forte) ou LOW (plus faible). Ordre : 2 la plus faible … As la plus forte.',
-                'Predict whether the next card is HIGH or LOW. Order: 2 lowest … Ace highest.')),
+            _rule(tr('La dernière carte reste sur la table pour la partie suivante (encaissement ou perte). « Changer de carte » en tire une nouvelle.',
+                'The last card stays on the table for the next game (cash-out or loss). “New card” draws another one.')),
+            _rule(tr('Prédis si la prochaine carte sera HIGH ou égale (plus forte ou de même valeur) ou LOW ou égale (plus faible ou de même valeur). Ordre : 2 la plus faible … As la plus forte.',
+                'Predict whether the next card is HIGH or same (higher or equal value) or LOW or same (lower or equal). Order: 2 lowest … Ace highest.')),
             _rule(tr('Bonne prédiction : ton multiplicateur augmente, tu peux ENCAISSER ou continuer. Mauvaise prédiction : la mise est perdue.',
                 'Right call: your multiplier grows, you can CASH OUT or continue. Wrong call: the stake is lost.')),
-            _rule(tr('Égalité (même valeur) : résultat neutre, aucune perte ni gain, la carte est retirée et la partie continue.',
-                'Tie (same value): neutral, no loss or gain, the card is removed and the game continues.')),
-            _rule(tr('Paquet de 52 cartes, tirage sans remise. Les cotes sont recalculées après chaque carte d\'après les cartes restantes.',
-                '52-card deck, drawn without replacement. Odds are recalculated after every card from the remaining cards.')),
+            _rule(tr('Égalité (même valeur) : la prédiction est gagnée, que tu aies choisi HIGH ou LOW.',
+                'Tie (same value): the prediction is won, whether you picked HIGH or LOW.')),
+            _rule(tr('Sabot de 104 cartes (2 jeux de 52), tirage sans remise. Les cotes sont recalculées après chaque carte d\'après les cartes restantes.',
+                '104-card shoe (2 decks of 52), drawn without replacement. Odds are recalculated after every card from the remaining cards.')),
             _rule(tr('Retour au joueur (RTP) : ${_rtpText(rtp)}. Il agit sur les multiplicateurs, jamais sur les tirages. Le multiplicateur affiché est toujours celui qui sera payé.',
                 'Return to player (RTP): ${_rtpText(rtp)}. It shapes the multipliers, never the draws. The shown multiplier is always the one paid.')),
-            _rule(tr('Cote minimale par prédiction : ${_dbl(_cfg['minOdds'], 1.2).toStringAsFixed(2)}x. Plus tu enchaînes de gains avant d\'encaisser, plus le retour moyen baisse.',
-                'Minimum odds per prediction: ${_dbl(_cfg['minOdds'], 1.2).toStringAsFixed(2)}x. The more wins you chain before cashing out, the lower the average return.')),
+            _rule(tr('Cote = RTP ÷ probabilité de gagner (calculée sur les cartes restantes). Un choix trop probable (cote sous ${_dbl(_cfg['minOdds'], 1.05).toStringAsFixed(2)}x) ou certain n\'est pas proposé. Plus tu enchaînes de gains avant d\'encaisser, plus le retour moyen baisse.',
+                'Odds = RTP ÷ win probability (from the remaining cards). A choice that is too likely (odds below ${_dbl(_cfg['minOdds'], 1.05).toStringAsFixed(2)}x) or certain is not offered. The more wins you chain before cashing out, the lower the average return.')),
             _rule(tr('Gain maximal par partie : ${Wallet.format(_int(_cfg['maxWin']))}. Mises : ${Wallet.format(_min)} à ${Wallet.format(_max)}.',
                 'Maximum win per game: ${Wallet.format(_int(_cfg['maxWin']))}. Stakes: ${Wallet.format(_min)} to ${Wallet.format(_max)}.')),
             const Divider(color: Colors.white12, height: 28),
@@ -836,9 +873,11 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
               _copyLine(tr('Empreinte (engagement)', 'Commitment hash'), '${g['commit']}'),
               _copyLine(tr('Graine client', 'Client seed'), '${g['clientSeed']}'),
               _copyLine(tr('Identifiant de partie', 'Game id'), '${g['id']}'),
+              if (g['forced'] != null)
+                _copyLine(tr('Carte de départ conservée (0–51)', 'Carried-over start card (0–51)'), '${g['forced']}'),
               if (g['reveal'] is Map) ...[
                 _copyLine(tr('Graine serveur (révélée)', 'Server seed (revealed)'), '${(g['reveal'] as Map)['serverSeed']}'),
-                _copyLine(tr('Paquet (ordre de tirage, 0–51)', 'Deck (draw order, 0–51)'), ((g['reveal'] as Map)['deck'] as List).join(',')),
+                _copyLine(tr('Sabot (ordre de tirage, 0–103)', 'Shoe (draw order, 0–103)'), ((g['reveal'] as Map)['deck'] as List).join(',')),
               ],
             ],
             const SizedBox(height: 14),
@@ -857,6 +896,10 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
   String _rtpText(double rtp) {
     String f(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(1);
     final r = _cfg['rtpRange'];
+    if (r is Map && (_dbl(r['high']) - _dbl(r['low'])).abs() < 1.5) {
+      return tr('${f(rtp)} % sur une prédiction (il baisse si tu enchaînes les gains avant d\'encaisser)',
+          '${f(rtp)}% on a single prediction (it drops as you chain wins before cashing out)');
+    }
     if (r is Map) {
       return tr('de ${f(_dbl(r['low']))} % à ${f(_dbl(r['high']))} % sur une prédiction, selon que tu choisis l\'option risquée ou la plus probable (cible ${f(rtp)} %)',
           'from ${f(_dbl(r['low']))}% to ${f(_dbl(r['high']))}% on a single prediction, depending on whether you pick the risky or the likeliest option (target ${f(rtp)}%)');
