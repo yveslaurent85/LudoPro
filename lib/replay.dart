@@ -6,6 +6,7 @@ import 'package:flutter/material.dart' hide Text;
 
 import 'accounts.dart';
 import 'deux_des.dart';
+import 'game_bilan.dart';
 import 'lang.dart';
 import 'online.dart';
 import 'replay_core.dart';
@@ -428,14 +429,23 @@ class _ReplayScreenState extends State<ReplayScreen> {
       );
     }
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(
-            child: _isCards
-                ? _CardsReplayBody(data: _cards!, step: _pos, title: widget.title)
-                : _board(),
+          Column(
+            children: [
+              Expanded(
+                child: _isCards
+                    ? _CardsReplayBody(data: _cards!, step: _pos, title: widget.title)
+                    : _board(),
+              ),
+              _controls(),
+            ],
           ),
-          _controls(),
+          Positioned(
+            top: 0,
+            right: 8,
+            child: SafeArea(child: BilanButton(gameId: widget.id, compact: true)),
+          ),
         ],
       ),
     );

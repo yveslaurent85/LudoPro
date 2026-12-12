@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart' hide Text;
 
 import 'accounts.dart';
+import 'game_bilan.dart';
 import 'lang.dart';
 
 // ----------------------------------------------------------------------
@@ -606,6 +607,7 @@ class _RematchPanelState extends State<RematchPanel> {
         ),
       const SizedBox(height: 8),
       action,
+      Align(alignment: Alignment.centerLeft, child: BilanButton(gameId: widget.gameId)),
       if (_error != null)
         Padding(
           padding: const EdgeInsets.only(top: 6),

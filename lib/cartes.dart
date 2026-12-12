@@ -889,8 +889,8 @@ class _DealOverlay extends StatefulWidget {
 }
 
 class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderStateMixin {
-  int get _gap => widget.fast ? 70 : 260; // ms entre deux cartes
-  int get _fly => widget.fast ? 220 : 600; // durée d'un vol
+  int get _gap => widget.fast ? 380 : 520; // ms entre deux cartes (distribution lente, on voit chaque carte)
+  int get _fly => widget.fast ? 750 : 900; // durée d'un vol
   late final AnimationController _c;
   final List<List<int>> _deals = []; // [siège, lot]
   late final int _totalMs;
@@ -914,7 +914,7 @@ class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderSta
         }
       }
     }
-    _totalMs = _deals.length * _gap + _fly + (widget.fast ? 150 : 600);
+    _totalMs = _deals.length * _gap + _fly + 500;
     _c = AnimationController(vsync: this, duration: Duration(milliseconds: _totalMs))
       ..addStatusListener((st) {
         if (st == AnimationStatus.completed) _finish();
@@ -1029,6 +1029,109 @@ class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderSta
           ));
           return Stack(children: children);
         })),
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------------------
+// Pioche lente : les cartes sortent de la pioche une à une vers celui qui les prend
+// ----------------------------------------------------------------------
+
+class _DrawFlight extends StatefulWidget {
+  const _DrawFlight({super.key, required this.jobs, required this.me, required this.order, required this.onDone, this.sfx});
+
+  /// [uid, nombre de cartes prises]
+  final List<MapEntry<String, int>> jobs;
+  final String me;
+
+  /// Joueurs adverses, dans l'ordre d'affichage (haut de l'écran).
+  final List<String> order;
+  final VoidCallback onDone;
+  final Sfx? sfx;
+
+  @override
+  State<_DrawFlight> createState() => _DrawFlightState();
+}
+
+class _DrawFlightState extends State<_DrawFlight> with SingleTickerProviderStateMixin {
+  static const int _gap = 520; // ms entre deux cartes
+  static const int _fly = 900; // durée d'un vol
+  late final AnimationController _c;
+  final List<String> _cards = []; // uid de chaque carte, dans l'ordre de pioche
+  late final int _totalMs;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final j in widget.jobs) {
+      for (var i = 0; i < j.value.clamp(1, 12); i++) {
+        _cards.add(j.key);
+      }
+    }
+    _totalMs = _cards.length * _gap + _fly + 150;
+    _c = AnimationController(vsync: this, duration: Duration(milliseconds: _totalMs))
+      ..addStatusListener((st) {
+        if (st == AnimationStatus.completed && !_done) {
+          _done = true;
+          widget.onDone();
+        }
+      })
+      ..forward();
+    for (var k = 0; k < _cards.length; k++) {
+      Future<void>.delayed(Duration(milliseconds: k * _gap + 40), () {
+        if (mounted && !_done) widget.sfx?.step();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) => LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth;
+          final h = box.maxHeight;
+          final start = Offset(w * 0.30, h * 0.44); // la pioche
+          Offset target(String uid, int m) {
+            if (uid == widget.me) return Offset(w * 0.5 + (m % 5 - 2) * 14.0, h * 0.86);
+            final i = widget.order.indexOf(uid).clamp(0, 99);
+            final cnt = widget.order.isEmpty ? 1 : widget.order.length;
+            return Offset(w * (i + 1) / (cnt + 1), h * 0.17);
+          }
+
+          final elapsed = _c.value * _totalMs;
+          final per = <String, int>{};
+          final kids = <Widget>[];
+          for (var k = 0; k < _cards.length; k++) {
+            final uid = _cards[k];
+            final m = per[uid] = (per[uid] ?? 0) + 1;
+            final t = ((elapsed - k * _gap) / _fly).clamp(0.0, 1.0);
+            if (t <= 0 || t >= 1) continue;
+            final e = Curves.easeInOutCubic.transform(t);
+            final pos = Offset.lerp(start, target(uid, m), e)!;
+            kids.add(Positioned(
+              left: pos.dx - 21,
+              top: pos.dy - 30,
+              child: Opacity(
+                opacity: (1 - (t > 0.85 ? (t - 0.85) / 0.15 : 0.0)).clamp(0.0, 1.0),
+                child: Transform.rotate(
+                  angle: (1 - e) * (k.isEven ? 0.35 : -0.35),
+                  child: _CardView(card: null, up: false, w: 42),
+                ),
+              ),
+            ));
+          }
+          return Stack(children: kids);
+        }),
       ),
     );
   }
@@ -5240,6 +5343,11 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
   bool _busy = false;
   String? _err;
   String? _dealtFor;
+  // Pioche lente : nombre de cartes de chaque joueur à la dernière image, et envols en cours.
+  final Map<String, int> _prevCnt = {};
+  String _cntFor = '';
+  List<MapEntry<String, int>> _drawJobs = [];
+  int _drawSeq = 0;
   int _lastCount = 0;
   final Set<String> _sounded = {};
   final String _me = FirebaseAuth.instance.currentUser?.uid ?? '';
@@ -5519,6 +5627,42 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
           if (mounted) setState(() => _dealtFor = id);
         },
       );
+    }
+    if (overlay == null) {
+      final plv = [for (final p in v['players'] as List) Map<String, dynamic>.from(p as Map)];
+      if (_cntFor != id) {
+        _cntFor = id;
+        _prevCnt.clear();
+        _drawJobs = [];
+        for (final p in plv) {
+          _prevCnt['${p['uid']}'] = (p['count'] as num?)?.toInt() ?? 0;
+        }
+      } else {
+        final jobs = <MapEntry<String, int>>[];
+        for (final p in plv) {
+          final u = '${p['uid']}';
+          final c = (p['count'] as num?)?.toInt() ?? 0;
+          final pc = _prevCnt[u] ?? c;
+          if (c > pc && v['over'] != true) jobs.add(MapEntry(u, c - pc));
+          _prevCnt[u] = c;
+        }
+        if (jobs.isNotEmpty && _drawJobs.isEmpty) {
+          _drawJobs = jobs;
+          _drawSeq++;
+        }
+      }
+      if (_drawJobs.isNotEmpty) {
+        overlay = _DrawFlight(
+          key: ValueKey('draw-$id-$_drawSeq'),
+          jobs: _drawJobs,
+          me: _me,
+          order: [for (final p in plv) if ('${p['uid']}' != _me) '${p['uid']}'],
+          sfx: _sfx,
+          onDone: () {
+            if (mounted) setState(() => _drawJobs = []);
+          },
+        );
+      }
     }
     return _shell(_tableWithBurst(v), overlay: overlay);
   }
