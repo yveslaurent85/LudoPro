@@ -146,7 +146,7 @@
       function paint() { var isOn = (wanted && a && !a.paused) || (wanted && !started); b.innerHTML = isOn ? on : off; b.className = isOn ? '' : 'off'; b.title = wanted ? 'Arrêter la musique' : 'Lancer la musique'; }
       function ensure() {
         if (a) return a;
-        a = new Audio('katika-music.mp3?v=2'); a.loop = true; a.volume = 0.35; a.preload = 'auto';
+        a = new Audio('katika-music.mp3?v=3'); a.loop = true; a.volume = 0.35; a.preload = 'auto';
         return a;
       }
       function play() { try { var p = ensure().play(); started = true; if (p && p.catch) p.catch(function () { started = false; }); } catch (e) {} paint(); }
