@@ -325,9 +325,9 @@ class _RematchPanelState extends State<RematchPanel> {
     _cd = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _left > 0) setState(() => _left--);
     });
-    if (widget.data['vsBots'] == true && widget.collection == 'games') {
-      // Contre des bots : ils cliquent « Rejouer » les premiers.
-      Wallet.ludoBotsRematch(widget.gameId).then<void>((_) {}, onError: (Object _) {});
+    if (_hasBots) {
+      // Avec des bots : ils cliquent « Rejouer » les premiers.
+      Wallet.ludoBotsRematch(widget.gameId, col: widget.collection).then<void>((_) {}, onError: (Object _) {});
     }
     if (uid.isNotEmpty) {
       _balSub = Wallet.watch(uid).listen((b) {
@@ -345,6 +345,7 @@ class _RematchPanelState extends State<RematchPanel> {
 
   static String _clock(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
   bool _joinStarted = false;
+  bool get _hasBots => _players.any((p) => '${p['uid']}'.startsWith('bot_'));
   bool _autoTried = false;
   String? _error;
 
@@ -396,10 +397,10 @@ class _RematchPanelState extends State<RematchPanel> {
     });
     try {
       final id = await widget.createRoom(widget.data, count);
-      if (widget.data['vsBots'] == true && widget.collection == 'games') {
-        // Les bots rejoignent la nouvelle salle (la partie démarre côté serveur).
+      if (_hasBots) {
+        // Les bots rejoignent la nouvelle salle (la partie démarre côté serveur si elle est pleine).
         try {
-          await Wallet.ludoPlayBots(id, count - 1);
+          await Wallet.botsRejoin(widget.collection, widget.gameId, id);
         } catch (e) {
           try { await Wallet.leaveGame(id); } catch (_) {}
           throw RematchException(Wallet.errorText(e));
