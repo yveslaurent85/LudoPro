@@ -9282,6 +9282,16 @@ async function cardsRematch({ uid, data, env }) {
     tx.write(path, { set: { nextId: id } });
     return id;
   });
+  // Revanche avec des bots : si la table est pleine, la manche démarre toute seule.
+  try {
+    const gn = await readDoc(env, `cards/${nid}`);
+    if (gn && gn.status === 'waiting' && gn.hasBots === true && playersOf(gn).length >= intOr(gn.maxPlayers, 2)) {
+      const du = playersOf(gn).some((p) => p.uid === gn.dealerUid) ? gn.dealerUid : gn.hostUid;
+      await cardsStart({ uid: du, data: { gameId: nid }, env });
+    }
+  } catch (e) {
+    console.error('cards rematch start', nid, e && e.message);
+  }
   return cardsFetch(env, nid, uid);
 }
 
