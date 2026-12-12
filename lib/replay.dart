@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart' hide Text;
 
 import 'accounts.dart';
+import 'damier.dart' show showDamierPhotos;
 import 'deux_des.dart';
 import 'game_bilan.dart';
 import 'lang.dart';
@@ -46,6 +47,8 @@ String rpKindName(String kind) {
       return 'Tiah';
     case 'boubayah':
       return 'Boubayah';
+    case 'damier':
+      return tr('Damier', 'Draughts');
   }
   return kind;
 }
@@ -56,6 +59,8 @@ String _rpKindIcon(String kind) {
       return '🎲';
     case 'deuxdes':
       return '🎯';
+    case 'damier':
+      return '♟️';
   }
   return '🃏';
 }
@@ -780,6 +785,7 @@ class _MyGamesScreenState extends State<MyGamesScreen> {
                                       'deuxdes',
                                       'tiah',
                                       'boubayah',
+                                      'damier',
                                     ])
                                       _group(k),
                                   ],
@@ -801,6 +807,11 @@ class _MyGamesScreenState extends State<MyGamesScreen> {
     final hasReplay = r['replay'] == true;
     return GestureDetector(
       onTap: () {
+        if (kind == 'damier') {
+          // Damier : les photos instantanées prises pendant la partie.
+          showDamierPhotos(context, '${r['id']}');
+          return;
+        }
         if (r['result'] == 'live' && !hasReplay) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(tr('Partie en cours.', 'Game in progress.'))),
@@ -854,7 +865,7 @@ class _MyGamesScreenState extends State<MyGamesScreen> {
                       style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 12)),
                 ),
                 const SizedBox(height: 4),
-                Icon(hasReplay ? Icons.play_circle_outline : Icons.visibility_outlined,
+                Icon(kind == 'damier' ? Icons.photo_camera_outlined : hasReplay ? Icons.play_circle_outline : Icons.visibility_outlined,
                     color: Colors.white54, size: 20),
               ],
             ),

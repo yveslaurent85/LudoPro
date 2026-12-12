@@ -1235,6 +1235,18 @@ void _dShowRules(BuildContext context) {
   );
 }
 
+/// Historique : ouvre les photos prises pendant une partie de Damier (joueurs de la partie).
+Future<void> showDamierPhotos(BuildContext context, String roomId) async {
+  List<String> names = const [];
+  try {
+    final snap = await _dRooms.doc(roomId).get();
+    final pl = (snap.data()?['players'] as List?) ?? const [];
+    names = [for (final p in pl) '${(p as Map)['name']}'];
+  } catch (_) {}
+  if (!context.mounted) return;
+  _showPhotos(context, roomId, names);
+}
+
 /// Barre des joueurs : nom, nombre de pièces, joueur actif en surbrillance.
 /// Les photos instantanées de la partie (visibles par les deux joueurs).
 void _showPhotos(BuildContext context, String roomId, List<String> names) {
