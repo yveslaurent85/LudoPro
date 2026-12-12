@@ -3321,6 +3321,205 @@ class DamierSpectator extends StatelessWidget {
       _DamierRoom(roomId: roomId, spectate: true, replay: replay);
 }
 
+/// « Rejouer » comme au Ludo : chaque joueur vote dans la partie finie
+/// (rematch.<uid>) ; dès que les 2 ont accepté, l'hôte recrée la salle (mêmes
+/// réglages, privée), puis l'adversaire la rejoint automatiquement.
+class _DRematchBar extends StatefulWidget {
+  const _DRematchBar({required this.roomId, required this.data});
+  final String roomId;
+  final Map<String, dynamic> data;
+
+  @override
+  State<_DRematchBar> createState() => _DRematchBarState();
+}
+
+class _DRematchBarState extends State<_DRematchBar> {
+  final String uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+  bool _busy = false;
+  bool _started = false;
+  String? _error;
+
+  DocumentReference<Map<String, dynamic>> get _ref => _dRooms.doc(widget.roomId);
+
+  Map<String, dynamic> get _votes {
+    final r = widget.data['rematch'];
+    return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+  }
+
+  String? get _next {
+    final n = widget.data['nextGame'];
+    return n is String && n.isNotEmpty ? n : null;
+  }
+
+  Future<void> _vote(bool yes) async {
+    setState(() => _error = null);
+    try {
+      await _ref.update({'rematch.$uid': yes});
+    } catch (_) {
+      if (mounted) setState(() => _error = tr('Action impossible. Réessaie.', 'Could not do that. Try again.'));
+    }
+  }
+
+  void _openNew(String id) {
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<Object?>(builder: (_) => _DamierRoom(roomId: id)),
+    );
+  }
+
+  Future<void> _launch() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() { _busy = true; _error = null; });
+    final d = widget.data;
+    int n(String k, int def) => (d[k] is num) ? (d[k] as num).toInt() : def;
+    String? newId;
+    try {
+      final stake = n('stake', 0);
+      final bal = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final b = bal.data()?['balance'];
+      if ((b is num ? b.toInt() : 0) < stake) {
+        throw tr('Solde insuffisant : il te faut au moins ${Wallet.format(stake)}.',
+            'Insufficient balance: you need at least ${Wallet.format(stake)}.');
+      }
+      final hSeat = n('hSeat', -1);
+      final hN = hSeat >= 0 ? n('hN', 2) : 0;
+      final tm = n('timeMin', 5);
+      final to = n('timeMinOpp', tm);
+      final ref = _dRooms.doc(newGameId());
+      newId = ref.id;
+      await ref.set({
+        'hostUid': user.uid,
+        'hostName': _dUserName(user),
+        'maxPlayers': 2,
+        'private': true,
+        'stake': stake,
+        'stakeOpp': stake > 0 ? n('stakeOpp', stake) : 0,
+        'premove': d['premove'] == true,
+        'paid': <String>[],
+        'pot': 0,
+        'code': _dNewCode(),
+        'status': 'waiting',
+        'players': [{'uid': user.uid, 'name': _dUserName(user)}],
+        'uids': [user.uid],
+        'miss': [0, 0],
+        'timeMin': tm,
+        'timeMinOpp': to,
+        'incSec': n('incSec', 2),
+        'clockMs': [tm * 60000, to * 60000],
+        'hSeat': hSeat,
+        'hN': hN,
+        'drawSeat': n('drawSeat', -1),
+        'drawNum': n('drawNum', 1),
+        'drawDen': n('drawDen', 1),
+        ...DamierGame(hSeat: hSeat, hN: hN).toDoc(),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await Wallet.payStake(ref.id);
+      await _ref.update({'nextGame': ref.id});
+      _openNew(ref.id);
+    } catch (e) {
+      if (newId != null) {
+        try { await Wallet.leaveGame(newId); } catch (_) {}
+      }
+      _started = false;
+      if (mounted) setState(() => _error = e is String ? e : Wallet.errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _joinNext(String id) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final ref = _dRooms.doc(id);
+      final err = await FirebaseFirestore.instance.runTransaction<String?>((tx) async {
+        final snap = await tx.get(ref);
+        final d = snap.data();
+        if (d == null) return tr("Cette partie n'existe plus.", 'This game no longer exists.');
+        final players = _dPlayersOf(d);
+        if (players.any((p) => p['uid'] == user.uid)) return null;
+        if (d['status'] != 'waiting' || players.length >= 2) {
+          return tr('Cette partie est déjà complète.', 'This game is already full.');
+        }
+        players.add({'uid': user.uid, 'name': _dUserName(user)});
+        tx.update(ref, {'players': players, 'uids': FieldValue.arrayUnion([user.uid])});
+        return null;
+      });
+      if (err != null) throw err;
+      try {
+        await Wallet.payStake(id);
+      } catch (e) {
+        try { await Wallet.leaveGame(id); } catch (_) {}
+        rethrow;
+      }
+      _openNew(id);
+    } catch (e) {
+      if (mounted) setState(() => _error = e is String ? e : Wallet.errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final players = _dPlayersOf(widget.data);
+    final votes = _votes;
+    final me = votes[uid];
+    final others = players.where((p) => p['uid'] != uid).toList();
+    final oppYes = others.isNotEmpty && votes[others.first['uid']] == true;
+    final oppNo = others.isNotEmpty && votes[others.first['uid']] == false;
+    final next = _next;
+    final iAmHost = widget.data['hostUid'] == uid;
+
+    if (!_started && !_busy && me == true) {
+      if (next == null && iAmHost && oppYes) {
+        _started = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _launch(); });
+      } else if (next != null && !iAmHost) {
+        _started = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _joinNext(next); });
+      }
+    }
+
+    Widget child;
+    if (_busy || (me == true && oppYes && next != null)) {
+      child = Text(tr('Lancement de la partie…', 'Starting the game…'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800));
+    } else if (me == true && oppNo) {
+      child = Text(tr("L'adversaire ne rejoue pas.", 'Opponent declined.'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFFFF8A80), fontWeight: FontWeight.w800));
+    } else if (me == true) {
+      child = Text(tr("En attente de l'adversaire…", 'Waiting for opponent…'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFFFFC21A), fontWeight: FontWeight.w800));
+    } else {
+      child = ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFFFFC21A),
+          foregroundColor: const Color(0xFF1A1200),
+        ),
+        onPressed: () => _vote(true),
+        icon: const Icon(Icons.replay),
+        label: Text(oppYes ? tr('Rejouer (adversaire prêt)', 'Play again (opponent ready)') : tr('Rejouer', 'Play again')),
+      );
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      child,
+      if (_error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(_error!, textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFFF8A80), fontSize: 11)),
+        ),
+    ]);
+  }
+}
+
 class _DamierRoom extends StatefulWidget {
   const _DamierRoom(
       {required this.roomId, this.spectate = false, this.replay});
@@ -4316,39 +4515,9 @@ class _DamierRoomState extends State<_DamierRoom> {
                               child: Row(children: [
                                 if (seat >= 0 && !widget.spectate)
                                   Expanded(
-                                    child: ElevatedButton.icon(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFFFFC21A),
-                                        foregroundColor: const Color(0xFF1A1200),
-                                      ),
-                                      onPressed: () {
-                                        // Mon siège devient le siège 0 (hôte) de la nouvelle partie :
-                                        // si j'étais en 1, on échange les réglages propres à chaque camp.
-                                        final sw = seat == 1;
-                                        int n(String k, int def) => (d[k] is num) ? (d[k] as num).toInt() : def;
-                                        int sd(int v) => v < 0 ? v : (sw ? 1 - v : v);
-                                        final st = n('stake', 0);
-                                        final so = n('stakeOpp', st);
-                                        final tm = n('timeMin', 5);
-                                        final to = n('timeMinOpp', tm);
-                                        Navigator.of(context).pop(<String, dynamic>{
-                                          'rematch': true,
-                                          'stake': sw ? so : st,
-                                          'stakeOpp': sw ? st : so,
-                                          'timeMin': sw ? to : tm,
-                                          'timeOpp': sw ? tm : to,
-                                          'incSec': n('incSec', 2),
-                                          'hSeat': sd(n('hSeat', -1)),
-                                          'hN': n('hN', 2),
-                                          'drawSeat': sd(n('drawSeat', -1)),
-                                          'drawNum': n('drawNum', 1),
-                                          'drawDen': n('drawDen', 1),
-                                          'premove': d['premove'] == true,
-                                          'private': d['private'] == true,
-                                        });
-                                      },
-                                      icon: const Icon(Icons.replay),
-                                      label: Text(tr('Rejouer', 'Play again')),
+                                    child: _DRematchBar(
+                                      roomId: widget.roomId,
+                                      data: d,
                                     ),
                                   ),
                                 if (seat >= 0 && !widget.spectate) const SizedBox(width: 10),
@@ -4358,7 +4527,13 @@ class _DamierRoomState extends State<_DamierRoom> {
                                       backgroundColor: const Color(0xFF22B14C),
                                       foregroundColor: Colors.white,
                                     ),
-                                    onPressed: () => Navigator.of(context).pop(),
+                                    onPressed: () {
+                                      final me = FirebaseAuth.instance.currentUser?.uid;
+                                      if (me != null && seat >= 0 && !widget.spectate) {
+                                        _dRooms.doc(widget.roomId).update({'rematch.$me': false}).then<void>((_) {}, onError: (Object _) {});
+                                      }
+                                      Navigator.of(context).pop();
+                                    },
                                     child: Text(tr('Terminer', 'Finish')),
                                   ),
                                 ),

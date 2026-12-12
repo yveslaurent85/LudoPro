@@ -325,6 +325,10 @@ class _RematchPanelState extends State<RematchPanel> {
     _cd = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _left > 0) setState(() => _left--);
     });
+    if (widget.data['vsBots'] == true && widget.collection == 'games') {
+      // Contre des bots : ils cliquent « Rejouer » les premiers.
+      Wallet.ludoBotsRematch(widget.gameId).then<void>((_) {}, onError: (Object _) {});
+    }
     if (uid.isNotEmpty) {
       _balSub = Wallet.watch(uid).listen((b) {
         if (mounted) setState(() => _bal = b);
@@ -392,6 +396,15 @@ class _RematchPanelState extends State<RematchPanel> {
     });
     try {
       final id = await widget.createRoom(widget.data, count);
+      if (widget.data['vsBots'] == true && widget.collection == 'games') {
+        // Les bots rejoignent la nouvelle salle (la partie démarre côté serveur).
+        try {
+          await Wallet.ludoPlayBots(id, count - 1);
+        } catch (e) {
+          try { await Wallet.leaveGame(id); } catch (_) {}
+          throw RematchException(Wallet.errorText(e));
+        }
+      }
       _joinStarted = true; // le créateur ouvre sa salle lui-même
       await _ref.update({'nextGame': id});
       if (!mounted) return;

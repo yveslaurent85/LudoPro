@@ -7,7 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'accounts.dart';
 
 /// Nom affiché d'un joueur : les joueurs virtuels sont toujours signalés « Bot ».
-String kvpName(Map p) => p['bot'] == true ? '${p['name']} 🤖 Bot' : '${p['name']}';
+String kvpName(Map p) => p['bot'] == true && p['vs'] != true ? '${p['name']} 🤖 Bot' : '${p['name']}';
 
 /// Le créateur de la table demande au serveur de la compléter avec des joueurs virtuels
 /// (le serveur décide : option activée, mise ≤ plafond, profils libres, un bot à la fois).

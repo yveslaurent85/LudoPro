@@ -53,7 +53,8 @@ List<int> _startPawns(int count, bool startOut, [bool startDoor = false]) =>
     );
 
 /// Nom affiché d'un joueur : les joueurs virtuels sont toujours signalés « Bot ».
-String _pname(Map p) => p['bot'] == true ? '${p['name']} 🤖 Bot' : '${p['name']}';
+// Le badge « Bot » reste affiché partout, sauf quand le joueur a choisi lui-même « Jouer contre des bots » (vs).
+String _pname(Map p) => p['bot'] == true && p['vs'] != true ? '${p['name']} 🤖 Bot' : '${p['name']}';
 
 /// Infos passées au plateau de jeu quand la partie est en ligne.
 class OnlineSession {
@@ -191,6 +192,7 @@ Widget _pickerRow(
   int current,
   void Function(int) onPick, {
   bool enabled = true,
+  String Function(int)? labelOf,
 }) {
   return Opacity(
     opacity: enabled ? 1.0 : 0.45,
@@ -224,7 +226,7 @@ Widget _pickerRow(
                             : Colors.white.withOpacity(0.12),
                       ),
                       child: Text(
-                        '$v',
+                        labelOf != null ? labelOf(v) : '$v',
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
@@ -365,6 +367,7 @@ class OnlineLobbyScreen extends StatefulWidget {
 
 class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
   int numPlayers = 2;
+  int vsBots = 0; // 0 = autres joueurs ; 1 à 3 = jouer contre des bots
   int stake = Wallet.minStake;
   int pawnCount = 4;
   bool doorSafe = true;
@@ -466,8 +469,9 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
     });
     try {
       // Captures payantes : il faut aussi pouvoir payer au moins une capture.
-      final dbl = teamMode && numPlayers == 4 && doubleSeat;
-      final needCreate = stake * (dbl ? 2 : 1) + (capturePay ? captureAmount : 0);
+      final nb = vsBots;
+      final dbl = nb == 0 && teamMode && numPlayers == 4 && doubleSeat;
+      final needCreate = stake * (dbl ? 2 : 1) + (nb == 0 && capturePay ? captureAmount : 0);
       if (await _myBalance() < needCreate) {
         if (mounted) {
           setState(() => error = capturePay
@@ -480,7 +484,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
         }
         return;
       }
-      final team = teamMode && numPlayers == 4;
+      final team = nb == 0 && teamMode && numPlayers == 4;
       final dbl2 = team && doubleSeat; // je joue 2 places (je paie 2 mises)
       // Position 54 : toujours 2 pions chacun.
       final pawns = startOut ? (pawnCount == 1 ? 1 : 2) : pawnCount;
@@ -488,7 +492,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       final setF = ref.set({
         'hostUid': user.uid,
         'hostName': _displayName(user),
-        'maxPlayers': numPlayers,
+        'maxPlayers': nb > 0 ? nb + 1 : numPlayers,
         'pawnCount': pawns,
         'doorSafe': doorSafe,
         'starSafe': starSafe,
@@ -496,9 +500,9 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
         'startDoor': startDoor,
         'variant': variant,
         'autoSecs': autoSecs,
-        'private': privateRoom,
+        'private': nb > 0 ? true : privateRoom,
         'teamMode': team,
-        'capturePay': capturePay ? captureAmount : 0,
+        'capturePay': nb == 0 && capturePay ? captureAmount : 0,
         'stake': stake,
         'paid': <String>[],
         'pot': 0,
@@ -532,7 +536,19 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       final nav = Navigator.of(context);
       final payF = setF.then((_) => Wallet.payStake(ref.id));
       _openRoom(ref.id);
-      payF.then<void>((_) {}, onError: (Object e) async {
+      payF.then<void>((_) async {
+        if (nb > 0) {
+          try {
+            await Wallet.ludoPlayBots(ref.id, nb);
+          } catch (e) {
+            try {
+              await Wallet.leaveGame(ref.id);
+            } catch (_) {}
+            nav.maybePop();
+            if (mounted) setState(() => error = Wallet.errorText(e));
+          }
+        }
+      }, onError: (Object e) async {
         try {
           await Wallet.leaveGame(ref.id);
         } catch (_) {}
@@ -1179,6 +1195,27 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
               const JackpotBanner(),
               _sectionTitle('Créer une partie'),
               _pickerRow(
+                tr('Jouer contre', 'Play against'),
+                const [0, 1, 2, 3],
+                vsBots,
+                (v) => setState(() {
+                  vsBots = v;
+                  if (v == 0) privateRoom = false;
+                  if (v > 0) {
+                    numPlayers = v + 1;
+                    teamMode = false;
+                    privateRoom = true;
+                    capturePay = false;
+                    doubleSeat = false;
+                  }
+                }),
+                labelOf: (v) => v == 0 ? tr('Joueurs', 'Players') : (v == 1 ? tr('1 bot', '1 bot') : tr('$v bots', '$v bots')),
+              ),
+              if (vsBots > 0)
+                _hint(tr('Les bots rejoignent tout de suite et la partie démarre. Mise limitée.', 'Bots join right away and the game starts. Stake is capped.')),
+              const SizedBox(height: 14),
+              if (vsBots == 0) ...[
+              _pickerRow(
                 'Nombre de joueurs',
                 const [2, 3, 4],
                 numPlayers,
@@ -1188,6 +1225,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                 }),
               ),
               const SizedBox(height: 14),
+              ],
               _pickerRow(
                 'Nombre de pions par joueur',
                 const [1, 2, 3, 4],
