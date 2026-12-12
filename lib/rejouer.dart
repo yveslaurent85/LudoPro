@@ -373,9 +373,10 @@ class _RematchPanelState extends State<RematchPanel> {
 
   /// Qui relance : l'hôte s'il rejoue, sinon le premier joueur qui a accepté.
   String? get _launcherUid {
+    // Un bot ne peut pas relancer : seul un joueur humain crée la nouvelle salle.
     final host = widget.data['hostUid'];
-    if (host is String && _votes[host] == true) return host;
-    final a = _accepted;
+    if (host is String && !host.startsWith('bot_') && _votes[host] == true) return host;
+    final a = _accepted.where((p) => !'${p['uid']}'.startsWith('bot_')).toList();
     return a.isEmpty ? null : '${a.first['uid']}';
   }
 
