@@ -11598,6 +11598,18 @@ async function kvpHostLudo(env) {
   const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   shuffle(stakes); shuffle(free);
   const n = Math.min(need, stakes.length, free.length);
+  // Parties mixtes : 2, 3 ou 4 pions, position 54 (2 pions déjà en piste), départ à la porte…
+  const VARIANTS = [
+    { pawnCount: 4, startOut: false, startDoor: false },
+    { pawnCount: 3, startOut: false, startDoor: false },
+    { pawnCount: 2, startOut: false, startDoor: false },
+    { pawnCount: 2, startOut: true, startDoor: false },
+    { pawnCount: 4, startOut: false, startDoor: true },
+  ];
+  const vkey = (v) => `${v.pawnCount}-${v.startOut ? 1 : 0}-${v.startDoor ? 1 : 0}`;
+  const usedV = new Set(alone.map((d) => vkey({ pawnCount: intOr(d.pawnCount, 4), startOut: d.startOut === true, startDoor: d.startDoor === true })));
+  const vpool = shuffle(VARIANTS.filter((v) => !usedV.has(vkey(v))));
+  const nextVariant = () => (vpool.length ? vpool.shift() : VARIANTS[Math.floor(Math.random() * VARIANTS.length)]);
   const codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let made = 0;
   for (let i = 0; i < n; i++) {
@@ -11605,13 +11617,14 @@ async function kvpHostLudo(env) {
     const uid = `bot_${p.id}`, name = String(p.pseudo || 'Bot');
     const id = newId();
     const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => codeChars[b % codeChars.length]).join('');
-    const pawns = [0, 1, 2, 3].map(() => [-1, -1, -1, -1]);
+    const vr = nextVariant();
+    const pawns = [0, 1, 2, 3].map(() => Array.from({ length: vr.pawnCount }, (_, k) => (vr.startOut ? 43 + (k % 2) : vr.startDoor ? 0 : -1)));
     try {
       await runTx(env, async (tx) => {
         tx.write(`games/${id}`, {
           set: {
-            hostUid: uid, hostName: name, maxPlayers: 2, pawnCount: 4, doorSafe: true, starSafe: true,
-            startOut: false, startDoor: false, variant: 'king', autoSecs: 10, private: false, teamMode: false,
+            hostUid: uid, hostName: name, maxPlayers: 2, pawnCount: vr.pawnCount, doorSafe: true, starSafe: true,
+            startOut: vr.startOut, startDoor: vr.startDoor, variant: 'king', autoSecs: 10, private: false, teamMode: false,
             capturePay: 0, stake, paid: [uid], pot: 0, partners: [-1, -1, -1, -1], dbl: false, invites: [],
             code, status: 'waiting', deferred: true, hasBots: true, bots: [uid], kvpHost: true,
             players: [{ uid, name, bot: true }], uids: [uid],
