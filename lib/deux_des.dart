@@ -491,6 +491,11 @@ class _DiceTableState extends State<_DiceTable>
   void didUpdateWidget(covariant _DiceTable old) {
     super.didUpdateWidget(old);
     _syncTurn();
+    if (widget.rollN != old.rollN && widget.rolled && !widget.over) _scheduleAutoNext(widget.rollN);
+    if (!widget.rolled || widget.over) {
+      _advance?.cancel();
+      _advance = null;
+    }
     if (widget.rollN != old.rollN) {
       _sfx.roll();
       _c.forward(from: 0).then((_) {
@@ -501,8 +506,28 @@ class _DiceTableState extends State<_DiceTable>
     }
   }
 
+  Timer? _advance;
+
+  /// 5 s après un lancer, on passe tout seul au joueur suivant (les autres appareils
+  /// prennent le relais 3 s plus tard si le joueur ne l'a pas fait).
+  void _scheduleAutoNext(int n) {
+    _advance?.cancel();
+    _advance = Timer(const Duration(seconds: 5), () {
+      if (!mounted || widget.over || !widget.rolled || widget.rollN != n) return;
+      if (widget.canAct) {
+        widget.onNext();
+      } else {
+        _advance = Timer(const Duration(seconds: 3), () {
+          if (!mounted || widget.over || !widget.rolled || widget.rollN != n) return;
+          widget.onForce?.call();
+        });
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _advance?.cancel();
     _timer?.cancel();
     _c.dispose();
     super.dispose();
