@@ -46,7 +46,13 @@ const CPA_AMOUNT = 250;
 const CPA_MIN_WAGER = 2000;
 const CPA_DAYS = 14;
 // Compte bonus : jeux où il peut être misé (Ludo, Deux dés, Tchek).
-function bonusAllowed(col, d) { return col === 'games' || col === 'deuxdes' || (col === 'cards' && d && d.game === 'tchek'); }
+const BONUS_CARDS = ['tchek', 'tiah', 'fapfap', 'anticote'];
+function bonusAllowed(col, d) { return col === 'games' || col === 'deuxdes' || (col === 'cards' && !!d && BONUS_CARDS.includes(d.game)); }
+/** Montant remis au joueur après règlement : au compte bonus s'il avait payé avec le bonus, sinon au compte principal. */
+function giveBack(tx, d, uid, amt) {
+  if (!(amt > 0)) return;
+  tx.write(`users/${uid}`, { incr: bonusStakeOf(d, uid) > 0 ? { bonus: amt } : { balance: amt } });
+}
 function bonusBal(u) { return Math.max(0, intOr(u && u.bonus, 0)); }
 function bonusStakeOf(d, uid) { const b = d && d.bonusStake && d.bonusStake[uid]; return Math.max(0, intOr(b, 0)); }
 
@@ -2312,7 +2318,7 @@ async function settleGameCore({ uid, data, env }) {
         const c = intOr(acC[u], stake);
         effPot += c;
         const spare = intOr(acE[u], stake * 2) - c;
-        if (spare > 0) tx.write(`users/${u}`, { incr: { balance: spare } });
+        if (spare > 0) giveBack(tx, d, u, spare);
       }
     } else if (fap && stake > 0) {
       if (d.corat === true) {
@@ -2320,7 +2326,7 @@ async function settleGameCore({ uid, data, env }) {
         effPot = stake * 2 * paid.length;
       } else {
         effPot = stake * paid.length;
-        for (const u of paid) tx.write(`users/${u}`, { incr: { balance: stake } });
+        for (const u of paid) giveBack(tx, d, u, stake);
       }
     }
     const { jackpot, referral, partner, house } = await payOut(tx, {
@@ -2331,7 +2337,7 @@ async function settleGameCore({ uid, data, env }) {
       gameId,
       mode: 'online',
       stakeOf: fap ? () => effStake : acg ? (u) => intOr(acC[u], stake) : (u) => stakeTotal(d, u),
-      bonusOf: (u) => bonusStakeOf(d, u),
+      bonusOf: (u) => Math.min(fap ? effStake : acg ? intOr(acC[u], stake) : stakeTotal(d, u), bonusStakeOf(d, u)),
     });
     recordStats(tx, paid.length ? paid : [...new Set(uids)], winners, effStake, effPot, COMMISSION_PERCENT, jackpot, fap ? () => effStake : acg ? (u) => intOr(acC[u], stake) : (u) => stakeTotal(d, u));
     await houseAdd(tx, house);
@@ -8942,7 +8948,7 @@ async function cardsCreate({ uid, data, env }) {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
     const cBonus = data.useBonus === true && stake > 0;
-    if (cBonus && game !== 'tchek') throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
+    if (cBonus && !BONUS_CARDS.includes(game)) throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
     if (stake > 0) {
       if (cBonus) {
         if (bonusBal(me) < esc) throw new HttpError('failed-precondition', 'Solde bonus insuffisant.');
@@ -8991,7 +8997,7 @@ async function cardsJoin({ uid, data, env }) {
     const stake = intOr(g.stake, 0);
     const esc = stake * (isEsc2(g.game) ? 2 : 1);
     const jBonus = data.useBonus === true && stake > 0;
-    if (jBonus && g.game !== 'tchek') throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
+    if (jBonus && !BONUS_CARDS.includes(g.game)) throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
     if (stake > 0) {
       if (jBonus) {
         if (bonusBal(me) < esc) throw new HttpError('failed-precondition', 'Solde bonus insuffisant.');
