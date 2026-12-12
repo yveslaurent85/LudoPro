@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'bonus_pick.dart';
 import 'online_players.dart';
 import 'balance_dialog.dart';
 import 'replay_core.dart';
@@ -472,7 +473,15 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       final nb = vsBots;
       final dbl = nb == 0 && teamMode && numPlayers == 4 && doubleSeat;
       final needCreate = stake * (dbl ? 2 : 1) + (nb == 0 && capturePay ? captureAmount : 0);
-      if (await _myBalance() < needCreate) {
+      bool? useBonus = false;
+      if (nb == 0 && !capturePay) {
+        useBonus = await pickStakeSource(context, stake * (dbl ? 2 : 1));
+        if (useBonus == null) {
+          if (mounted) setState(() => busy = false);
+          return;
+        }
+      }
+      if (useBonus != true && await _myBalance() < needCreate) {
         if (mounted) {
           setState(() => error = capturePay
               ? tr('Solde insuffisant : il te faut au moins '
@@ -583,7 +592,15 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
       final stakeNeed = (preData?['stake'] as num?)?.toInt() ?? 0;
       final captNeed = (preData?['capturePay'] as num?)?.toInt() ?? 0;
       final need = stakeNeed + captNeed;
-      if (preData != null && need > 0 && await balanceF < need) {
+      bool? useBonusJ = false;
+      if (preData != null && stakeNeed > 0 && captNeed == 0 && mounted) {
+        useBonusJ = await pickStakeSource(context, stakeNeed);
+        if (useBonusJ == null) {
+          if (mounted) setState(() => busy = false);
+          return;
+        }
+      }
+      if (useBonusJ != true && preData != null && need > 0 && await balanceF < need) {
         if (mounted) {
           await showInsufficientBalance(
             context,

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:screen_protector/screen_protector.dart';
 
 import 'accounts.dart';
+import 'bonus_pick.dart';
 import 'backdrop.dart';
 import 'online_players.dart';
 import 'balance_dialog.dart';
@@ -3059,6 +3060,13 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
+      if (widget.game == 'tchek' && _stake > 0) {
+        final b = await pickStakeSource(context, _stake);
+        if (b == null) {
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+      }
       final v = await Wallet.cardsCreate(
         game: widget.game,
         stake: _stake,
@@ -3100,6 +3108,13 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
+      if (widget.game == 'tchek' && stake > 0) {
+        final b = await pickStakeSource(context, stake);
+        if (b == null) {
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+      }
       final v = await Wallet.cardsJoin(gameId: id, code: code);
       if (!mounted) return;
       setState(() => _busy = false);

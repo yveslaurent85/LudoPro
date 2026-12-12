@@ -387,6 +387,42 @@ class _PromoScreenState extends State<PromoScreen> {
   }
 
   /// Gains retirables : le bouton apparaît quand ils atteignent le minimum.
+  Widget _cpaCard() {
+    final cpa = _i(info['cpaAmount']) == 0 ? 250 : _i(info['cpaAmount']);
+    final minW = _i(info['cpaMinWager']) == 0 ? 2000 : _i(info['cpaMinWager']);
+    final days = _i(info['cpaDays']) == 0 ? 14 : _i(info['cpaDays']);
+    return _card([
+      const Text(
+        '🎁 Prime CPA + compte bonus',
+        style: TextStyle(color: Color(0xFF12183A), fontSize: 16, fontWeight: FontWeight.w800),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        'Pour chaque nouveau filleul qui recharge et mise au moins ${Wallet.format(minW)} '
+        'pendant ses $days premiers jours, tu reçois ${Wallet.format(cpa)} dans ton compte bonus, '
+        'en plus de ton pourcentage sur les bénéfices générés par tes filleuls.',
+        style: const TextStyle(color: Color(0xFF56608A), fontSize: 12.5, height: 1.4),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Expanded(
+            child: Text('Primes CPA gagnées : ${Wallet.format(_i(info['cpaEarned']))} (${_i(info['cpaCount'])} filleul${_i(info['cpaCount']) > 1 ? 's' : ''})',
+                style: const TextStyle(color: Color(0xFF12183A), fontSize: 13, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      Text('Solde du compte bonus : ${Wallet.format(_i(info['bonus']))}',
+          style: const TextStyle(color: _gold, fontSize: 15, fontWeight: FontWeight.w900)),
+      const SizedBox(height: 4),
+      const Text(
+        'Le bonus se mise une seule fois (Ludo, Deux dés, Tchek). En cas de gain, seul le gain net (gain − mise) est versé sur ton compte principal.',
+        style: TextStyle(color: Color(0xFF56608A), fontSize: 11.5, height: 1.4),
+      ),
+    ]);
+  }
+
   Widget _withdrawCard() {
     final available = _i(info['available']);
     final min = _i(info['minWithdraw']) == 0 ? 500 : _i(info['minWithdraw']);
@@ -499,6 +535,7 @@ class _PromoScreenState extends State<PromoScreen> {
         children: [
           _myCode(),
           _stats(),
+          _cpaCard(),
           _withdrawCard(),
           _sponsor(),
         ],

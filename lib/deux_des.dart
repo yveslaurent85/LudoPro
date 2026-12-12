@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'bonus_pick.dart';
 import 'balance_dialog.dart';
 import 'replay_core.dart';
 import 'game_chat.dart';
@@ -1637,7 +1638,12 @@ class _OnlineHubState extends State<_OnlineHub> {
       error = null;
     });
     try {
-      if (await _myBalance() < stake) {
+      final useBonus = await pickStakeSource(context, stake);
+      if (useBonus == null) {
+        if (mounted) setState(() => busy = false);
+        return;
+      }
+      if (!useBonus && await _myBalance() < stake) {
         if (mounted) {
           setState(() => error = tr(
               'Solde insuffisant : il te faut au moins ${Wallet.format(stake)}.',
@@ -1705,7 +1711,12 @@ class _OnlineHubState extends State<_OnlineHub> {
       final balanceF = _myBalance();
       final pre = await ref.get();
       final need = (pre.data()?['stake'] as num?)?.toInt() ?? 0;
-      if (pre.exists && need > 0 && await balanceF < need) {
+      final useBonusJ = need > 0 ? await pickStakeSource(context, need) : false;
+      if (useBonusJ == null) {
+        if (mounted) setState(() => busy = false);
+        return;
+      }
+      if (!useBonusJ && pre.exists && need > 0 && await balanceF < need) {
         if (mounted) {
           await showInsufficientBalance(context, balance: await balanceF, stake: need, game: 'Deux dés');
         }
