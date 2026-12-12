@@ -1017,12 +1017,15 @@ async function payStake({ uid, data, env }) {
   if (announce) later(env, pushNewGame(env, uid, announce));
   // Table créée par un bot : dès que le joueur humain a validé sa mise, le serveur lance la partie au nom du bot.
   try {
-    const g1 = await readDoc(env, `games/${gameId}`);
-    if (g1 && g1.status === 'waiting' && isBotUid(g1.hostUid)) {
-      const pl1 = playersOf(g1);
-      const pd1 = Array.isArray(g1.paid) ? g1.paid : [];
-      if (pl1.length >= intOr(g1.maxPlayers, 2) && pl1.every((x) => pd1.includes(x.uid))) {
-        await startGame({ uid: g1.hostUid, data: { gameId }, env });
+    for (const col1 of ['games', 'deuxdes']) {
+      const g1 = await readDoc(env, `${col1}/${gameId}`);
+      if (g1 && g1.status === 'waiting' && isBotUid(g1.hostUid)) {
+        const pl1 = playersOf(g1);
+        const pd1 = Array.isArray(g1.paid) ? g1.paid : [];
+        if (pl1.length >= intOr(g1.maxPlayers, 2) && pl1.every((x) => pd1.includes(x.uid))) {
+          await startGame({ uid: g1.hostUid, data: { gameId }, env });
+        }
+        break;
       }
     }
   } catch (e) {
@@ -8930,6 +8933,15 @@ async function cardsJoin({ uid, data, env }) {
       },
     });
   });
+  // Table créée par un bot : dès qu'un humain l'a rejointe, le serveur lance la manche au nom du bot.
+  try {
+    const gb = await readDoc(env, `cards/${gid}`);
+    if (gb && gb.status === 'waiting' && isBotUid(gb.hostUid) && playersOf(gb).length >= intOr(gb.maxPlayers, 2)) {
+      await cardsStart({ uid: gb.hostUid, data: { gameId: gid }, env });
+    }
+  } catch (e) {
+    console.error('cards bot-host start', gid, e && e.message);
+  }
   return cardsFetch(env, gid, uid);
 }
 
@@ -9252,6 +9264,20 @@ async function cardsRematch({ uid, data, env }) {
       dealerUid: g.nextDealerUid || uid,
     });
     if (rLoc) doc.locs = { [uid]: rLoc };
+    // Les bots de la manche finie rejouent : ils rejoignent aussitôt la nouvelle salle.
+    const rbots = playersOf(g).filter((p) => isBotUid(p.uid) && p.uid !== uid).slice(0, Math.max(0, doc.maxPlayers - 1));
+    if (rbots.length) {
+      doc.players = [...doc.players, ...rbots];
+      doc.uids = doc.players.map((p) => p.uid);
+      doc.paid = stake > 0 ? [...doc.paid, ...rbots.map((b) => b.uid)] : [];
+      doc.pot = stake * doc.players.length;
+      doc.hasBots = true;
+      doc.kvpLastMs = Date.now();
+      for (const b of rbots) {
+        if (stake > 0) tx.write(`users/${b.uid}`, { incr: { kvpFunded: esc } });
+        tx.write(`kvpProfiles/${String(b.uid).replace(/^bot_/, '')}`, { set: { busyGame: `cards/${id}` } });
+      }
+    }
     tx.write(`cards/${id}`, { create: true, set: doc, serverTime: ['createdAt'] });
     tx.write(path, { set: { nextId: id } });
     return id;
@@ -10028,6 +10054,7 @@ async function maybeSweep(env, force = false) {
     try { await sweepAbsentLudo(env); } catch (e) { console.error('sweepAbsentLudo', e); }
     try { await kvpFillTables(env); } catch (e) { console.error('kvpFillTables', e); }
     try { await kvpHostLudo(env); } catch (e) { console.error('kvpHostLudo', e); }
+    try { await kvpHostMore(env); } catch (e) { console.error('kvpHostMore', e); }
     return n;
   } catch (e) {
     console.error('maybeSweep', e);
@@ -11668,24 +11695,156 @@ async function ludoPlayBots({ uid, data, env }) {
   return { ok: true, bots: r.filled };
 }
 
-/** Revanche contre des bots : les bots votent « rejouer » les premiers. */
+/** Profils de bots libres (pas dans une partie en cours ou en attente). */
+async function kvpFreeBots(env) {
+  const profs = (await kvpProfiles(env)).filter((p) => p.enabled !== false);
+  const free = [];
+  for (const p of profs) {
+    if (p.busyGame) {
+      const bg = await readDoc(env, p.busyGame.includes('/') ? p.busyGame : `games/${p.busyGame}`).catch(() => null);
+      if (bg && (bg.status === 'waiting' || bg.status === 'playing') && bg.over !== true) continue;
+    }
+    free.push(p);
+  }
+  for (let i = free.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [free[i], free[j]] = [free[j], free[i]]; }
+  return free;
+}
+
+/** Tables Deux dés, Tiah et Boubayah créées par des bots (en plus du Ludo) : elles attendent un joueur humain. */
+async function kvpHostMore(env) {
+  const cfg = await kvpConfig(env);
+  if (!cfg.enabled || cfg.hostGames <= 0) return 0;
+  const WANT = [
+    { key: 'deuxdes', col: 'deuxdes', game: '', n: 2 },
+    { key: 'tiah', col: 'cards', game: 'tiah', n: 1 },
+    { key: 'boubayah', col: 'cards', game: 'boubayah', n: 1 },
+  ];
+  const now = Date.now();
+  let made = 0;
+  let free = null;
+  const codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (const w of WANT) {
+    const waiting = await queryDocs(env, w.col, eqFilter('status', 'waiting'), 100).catch(() => []);
+    const alone = [];
+    for (const d of waiting) {
+      if (!isBotUid(d.hostUid) || d.over === true) continue;
+      if (w.game && d.game !== w.game) continue;
+      const pl = playersOf(d);
+      if (!pl.every((x) => x.bot === true)) continue;
+      const created = w.col === 'cards' ? intOr(d.createdAtMs, 0) : (typeof d.createdAt === 'string' ? Date.parse(d.createdAt) : 0);
+      if (created > 0 && now - created > cfg.hostTtlMin * 60000) {
+        await runTx(env, async (tx) => {
+          if (w.col === 'cards') tx.write(`cards/${d.id}`, { set: { status: 'cancelled', over: true, settled: true, players: [], uids: [], paid: [], pot: 0 } });
+          else tx.delete(`${w.col}/${d.id}`);
+          for (const x of pl) if (x.bot) tx.write(`kvpProfiles/${String(x.uid).replace(/^bot_/, '')}`, { set: { busyGame: '' } });
+        });
+        continue;
+      }
+      alone.push(d);
+    }
+    const need = w.n - alone.length;
+    if (need <= 0) continue;
+    if (!free) free = await kvpFreeBots(env);
+    const used = new Set(alone.map((d) => intOr(d.stake, 0)));
+    const stakes = [];
+    for (let st = Math.ceil(cfg.hostMin / 100) * 100; st <= cfg.hostMax; st += 100) if (!used.has(st) && st <= cfg.maxStake) stakes.push(st);
+    for (let i = stakes.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [stakes[i], stakes[j]] = [stakes[j], stakes[i]]; }
+    for (let i = 0; i < Math.min(need, stakes.length) && free.length; i++) {
+      const p = free.shift();
+      const stake = stakes[i];
+      const uid = `bot_${p.id}`, name = String(p.pseudo || 'Bot');
+      const id = newGameId();
+      try {
+        if (w.col === 'deuxdes') {
+          await runTx(env, async (tx) => {
+            tx.write(`deuxdes/${id}`, {
+              create: true,
+              set: {
+                hostUid: uid, hostName: name, maxPlayers: 2, private: false, stake, paid: [uid], pot: 0,
+                code: Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => codeChars[b % codeChars.length]).join(''),
+                status: 'waiting', deferred: true, hasBots: true, bots: [uid], kvpHost: true,
+                players: [{ uid, name, bot: true }], uids: [uid],
+                scores: [0, 0], cur: 0, rolled: false, over: false, winners: [], d1: 1, d2: 1, spin1: [2, 3, 1], spin2: [3, 2, 2], rollN: 0,
+              },
+              serverTime: ['createdAt'],
+            });
+            tx.write(`kvpProfiles/${p.id}`, { set: { busyGame: `deuxdes/${id}` } });
+          });
+        } else {
+          const esc = stake * (isEsc2(w.game) ? 2 : 1);
+          const doc = cardsNewDoc({ game: w.game, stake, maxPlayers: 2, isPublic: true, uid, name });
+          await runTx(env, async (tx) => {
+            tx.write(`cards/${id}`, { create: true, set: { ...doc, players: [{ uid, name: `${name} 🤖 Bot`, bot: true }], hasBots: true, kvpHost: true, kvpLastMs: Date.now() }, serverTime: ['createdAt'] });
+            tx.write(`users/${uid}`, { incr: { kvpFunded: esc } });
+            tx.write(`kvpProfiles/${p.id}`, { set: { busyGame: `cards/${id}` } });
+          });
+        }
+        made++;
+      } catch (e) {
+        console.error('kvp host more', w.key, e && e.message);
+      }
+    }
+  }
+  return made;
+}
+
+/** Revanche avec des bots : ils votent « rejouer » les premiers. */
 async function ludoBotsRematch({ uid, data, env }) {
   const gameId = idOf(data);
+  const col = data.col === 'deuxdes' ? 'deuxdes' : 'games';
   if (!gameId) throw new HttpError('invalid-argument', 'Partie inconnue.');
   return await runTx(env, async (tx) => {
-    const g = await tx.get(`games/${gameId}`);
+    const g = await tx.get(`${col}/${gameId}`);
     if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
     const pl = playersOf(g);
     if (!pl.some((p) => p.uid === uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
-    if (!g.vsBots || !g.over) return { ok: true, bots: 0 };
+    if (!g.over || !pl.some((p) => isBotUid(p.uid))) return { ok: true, bots: 0 };
     const rm = g.rematch && typeof g.rematch === 'object' ? { ...g.rematch } : {};
     let n = 0;
     for (const p of pl) {
       if (isBotUid(p.uid) && rm[p.uid] !== true) { rm[p.uid] = true; n++; }
     }
-    if (n) tx.write(`games/${gameId}`, { set: { rematch: rm } });
+    if (n) tx.write(`${col}/${gameId}`, { set: { rematch: rm } });
     return { ok: true, bots: n };
   });
+}
+
+/** Revanche : les bots de la partie finie rejoignent la nouvelle salle (créée par l'humain), puis la partie démarre si la table est pleine. */
+async function botsRejoin({ uid, data, env }) {
+  const col = data.col === 'deuxdes' ? 'deuxdes' : 'games';
+  const oldId = idStr(data.oldId), newId0 = idStr(data.newId);
+  if (!oldId || !newId0) throw new HttpError('invalid-argument', 'Partie inconnue.');
+  const added = await runTx(env, async (tx) => {
+    const [o, g] = await Promise.all([tx.get(`${col}/${oldId}`), tx.get(`${col}/${newId0}`)]);
+    if (!o || !g) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    if (!playersOf(o).some((p) => p.uid === uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+    if (g.hostUid !== uid || g.status !== 'waiting') throw new HttpError('failed-precondition', 'Salle non disponible.');
+    const bots = playersOf(o).filter((p) => isBotUid(p.uid) && !(o.rematch && o.rematch[p.uid] === false));
+    const pl = playersOf(g);
+    const cap = intOr(g.maxPlayers, 2);
+    const use = bots.filter((b) => !pl.some((x) => x.uid === b.uid)).slice(0, Math.max(0, cap - pl.length));
+    if (!use.length) return 0;
+    tx.write(`${col}/${newId0}`, {
+      set: {
+        players: [...pl, ...use],
+        bots: [...(Array.isArray(g.bots) ? g.bots : []), ...use.map((b) => b.uid)],
+        hasBots: true,
+        kvpLastMs: Date.now(),
+        ...(o.vsBots ? { vsBots: true } : {}),
+      },
+      union: { uids: use.map((b) => b.uid), paid: use.map((b) => b.uid) },
+    });
+    for (const b of use) tx.write(`kvpProfiles/${String(b.uid).replace(/^bot_/, '')}`, { set: { busyGame: `${col}/${newId0}` } });
+    return use.length;
+  });
+  const g1 = await readDoc(env, `${col}/${newId0}`);
+  if (added && g1 && g1.status === 'waiting' && playersOf(g1).length >= intOr(g1.maxPlayers, 2) && g1.hostUid && !isBotUid(g1.hostUid)) {
+    const paid = Array.isArray(g1.paid) ? g1.paid : [];
+    if (playersOf(g1).every((x) => paid.includes(x.uid))) {
+      try { await startGame({ uid: g1.hostUid, data: { gameId: newId0 }, env }); } catch (e) { console.error('botsRejoin start', e && e.message); }
+    }
+  }
+  return { ok: true, bots: added };
 }
 
 /** Balayage planifié : remplit les tables qui attendent depuis assez longtemps. */
@@ -11778,6 +11937,7 @@ async function kvpFillCards(env, gameId) {
   if (!cfg.enabled) return { filled: 0, reason: 'off' };
   const g0 = await readDoc(env, `cards/${gameId}`);
   if (!g0 || g0.status !== 'waiting' || g0.over === true || !KVP_CARDS_GAMES.includes(g0.game)) return { filled: 0, reason: 'mode' };
+  if (isBotUid(g0.hostUid)) return { filled: 0, reason: 'bot-host' };
   const stake = intOr(g0.stake, 0);
   if (stake <= 0 || stake > cfg.maxStake) return { filled: 0, reason: 'mode' };
   const cap = intOr(g0.maxPlayers, 4);
@@ -12106,6 +12266,7 @@ const HANDLERS = {
   gameBilan,
   ludoPlayBots,
   ludoBotsRematch,
+  botsRejoin,
   ludoBetList,
   tapPropose,
   tapAccept,
