@@ -1011,6 +1011,19 @@ async function payStake({ uid, data, env }) {
     return null;
   });
   if (announce) later(env, pushNewGame(env, uid, announce));
+  // Table créée par un bot : dès que le joueur humain a validé sa mise, le serveur lance la partie au nom du bot.
+  try {
+    const g1 = await readDoc(env, `games/${gameId}`);
+    if (g1 && g1.status === 'waiting' && isBotUid(g1.hostUid)) {
+      const pl1 = playersOf(g1);
+      const pd1 = Array.isArray(g1.paid) ? g1.paid : [];
+      if (pl1.length >= intOr(g1.maxPlayers, 2) && pl1.every((x) => pd1.includes(x.uid))) {
+        await startGame({ uid: g1.hostUid, data: { gameId }, env });
+      }
+    }
+  } catch (e) {
+    console.error('payStake bot-host start', e && e.message);
+  }
   return { ok: true };
 }
 
@@ -2968,15 +2981,9 @@ async function ludoBetCancel({ uid, data, env }) {
 }
 
 /** Règle les paris prêts (appelée par les appareils ; sans danger si répétée). */
-async function ludoBetSync({ uid, data, env }) {
-  const gid = idStr(data.gameId);
-  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
-  await runTx(env, async (tx) => {
-    const d = await tx.get(`games/${gid}`);
-    if (!d) return;
-    if (!(Array.isArray(d.uids) ? d.uids : []).includes(uid)) {
-      throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
-    }
+/** Règle les paris Ludo d'une partie (gain, remboursement, expiration) dans la transaction en cours.
+ *  Appelée par ludoAct dès qu'un pion entre au couloir final ou que la partie se termine, et par ludoBetSync. */
+async function ludoBetSettle(tx, gid, d) {
     const bets = await loadLudoBets(tx, gid);
     const order = ludoCorridorOrder(d);
     const winners = d.over === true ? ludoWinners(d, Array.isArray(d.uids) ? d.uids : []) : [];
@@ -3025,6 +3032,18 @@ async function ludoBetSync({ uid, data, env }) {
       }
     }
     await houseAdd(tx, house);
+}
+
+async function ludoBetSync({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
+  await runTx(env, async (tx) => {
+    const d = await tx.get(`games/${gid}`);
+    if (!d) return;
+    if (!(Array.isArray(d.uids) ? d.uids : []).includes(uid)) {
+      throw new HttpError('permission-denied', 'Tu ne joues pas dans cette partie.');
+    }
+    await ludoBetSettle(tx, gid, d);
   });
   return { ok: true };
 }
@@ -3049,6 +3068,95 @@ async function ludoBetList({ uid, data, env }) {
         opponentUid: b.opponentUid || null, opponentName: b.opponentName || null,
         status: b.status, result: b.result || null, winnerUid: b.winnerUid || null,
       })),
+    };
+  });
+}
+
+/** Bilan d'une partie : mise principale + paris entre joueurs (victoire finale, couloir final, Tape Répond).
+ *  Réservé aux joueurs de la partie, à l'administrateur et aux caissières. Net = gain (+) ou perte (-) en FCFA. */
+async function gameBilan({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie invalide.');
+  const staff = adminIds(env).includes(uid) || (await isCashier(env, uid));
+  return runTx(env, async (tx) => {
+    const g = await locate(tx, gid);
+    if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    const d = g.data;
+    const players = playersOf(d);
+    const puids = [...new Set(players.map((p) => p.uid))];
+    if (!staff && !puids.includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
+    const nameOf = (u) => {
+      const p = players.find((x) => x.uid === u);
+      return (p && p.name) || 'Joueur';
+    };
+    const totals = {};
+    const addTot = (u, n) => { if (u && n) totals[u] = (totals[u] || 0) + n; };
+
+    // Mise principale
+    const stake = Math.max(0, intOr(d.stake, 0));
+    const pot = Math.max(0, intOr(d.pot, 0));
+    const paid = Array.isArray(d.paid) ? d.paid : [];
+    const over = d.over === true || d.status === 'finished';
+    const settled = d.settled === true;
+    const refunded = d.refunded === true;
+    let winners = [];
+    try { winners = winnersFor(g.col, d, players.map((p) => p.uid)); } catch (_) { winners = []; }
+    if (stake > 0) winners = winners.filter((u) => paid.includes(u));
+    winners = [...new Set(winners)];
+    const prize = !refunded && winners.length ? prizeOf(pot, d.mode === 'local' ? COMMISSION_LOCAL_PERCENT : COMMISSION_PERCENT) : 0;
+    const share = winners.length ? Math.floor(prize / winners.length) : 0;
+    const main = puids.map((u) => {
+      const st = stake > 0 && paid.includes(u) ? stakeTotal(d, u) : 0;
+      let result = 'pending';
+      let net = null;
+      if (over && settled) {
+        if (refunded || winners.length === 0) { result = 'refund'; net = 0; }
+        else if (winners.includes(u)) { result = 'won'; net = share - st; }
+        else { result = 'lost'; net = -st; }
+      } else if (over) {
+        result = winners.includes(u) ? 'won' : winners.length ? 'lost' : 'pending';
+      } else result = 'playing';
+      if (net !== null) addTot(u, net);
+      return { uid: u, name: nameOf(u), bot: u.startsWith('bot_'), stake: st, result, net };
+    });
+
+    // Paris entre joueurs (Ludo en ligne)
+    const bets = [];
+    if (g.col === 'games') {
+      for (const { b } of await loadLudoBets(tx, gid)) {
+        if (!['accepted', 'settled', 'open', 'expired', 'declined', 'cancelled'].includes(b.status) && !b.status) continue;
+        const row = {
+          label: b.label || LBET_LABEL[b.type] || 'Pari',
+          a: b.proposerName || nameOf(b.proposerUid), b: b.opponentName || (b.opponentUid ? nameOf(b.opponentUid) : ''),
+          amount: intOr(b.amount, 0), status: b.status, result: b.result || '', winner: b.winnerUid ? nameOf(b.winnerUid) : '', nets: [],
+        };
+        if (b.status === 'settled' && b.result === 'win' && b.winnerUid) {
+          const loser = b.winnerUid === b.proposerUid ? b.opponentUid : b.proposerUid;
+          const nw = intOr(b.prize, 0) - intOr(b.amount, 0);
+          row.nets = [{ name: nameOf(b.winnerUid), net: nw }, { name: nameOf(loser), net: -intOr(b.amount, 0) }];
+          addTot(b.winnerUid, nw); addTot(loser, -intOr(b.amount, 0));
+        }
+        bets.push(row);
+      }
+      for (const { b } of await loadTapBets(tx, gid)) {
+        const nets = b.net && typeof b.net === 'object' ? b.net : {};
+        const wins = b.wins && typeof b.wins === 'object' ? b.wins : {};
+        const row = {
+          label: 'Tape Répond', a: b.proposerName || nameOf(b.proposerUid), b: b.opponentName || (b.opponentUid ? nameOf(b.opponentUid) : ''),
+          amount: intOr(b.amount, 0), status: b.status || '', result: b.endReason || '', winner: '',
+          rounds: Object.values(wins).reduce((x, y) => x + intOr(y, 0), 0) + (Array.isArray(b.hist) ? b.hist.filter((h) => h && h.w === null).length : 0),
+          nets: Object.keys(nets).map((u) => ({ name: nameOf(u), net: intOr(nets[u], 0), wins: intOr(wins[u], 0) })),
+        };
+        for (const u of Object.keys(nets)) addTot(u, intOr(nets[u], 0));
+        bets.push(row);
+      }
+    }
+    const kind = g.col === 'cards' ? (d.game || 'cards') : g.col;
+    return {
+      id: gid, kind, status: d.status || '', over, settled, stake, pot, prize,
+      commission: intOr(d.commission, 0), main, bets,
+      totals: puids.map((u) => ({ uid: u, name: nameOf(u), net: totals[u] || 0 })),
+      me: uid,
     };
   });
 }
@@ -9915,6 +10023,7 @@ async function maybeSweep(env, force = false) {
     const n = await sweepWaitingGames(env);
     try { await sweepAbsentLudo(env); } catch (e) { console.error('sweepAbsentLudo', e); }
     try { await kvpFillTables(env); } catch (e) { console.error('kvpFillTables', e); }
+    try { await kvpHostLudo(env); } catch (e) { console.error('kvpHostLudo', e); }
     return n;
   } catch (e) {
     console.error('maybeSweep', e);
@@ -10667,6 +10776,7 @@ async function ludoAct({ uid, data, env, sys = false }) {
     const colors = ludoColors(d);
     const cur = intOr(d.cur, 0);
     const seatUid = (c) => uids[colors.indexOf(c)];
+    const co0 = Array.isArray(d.corridorOrder) ? d.corridorOrder.length : 0;
 
     // Qui agit ? Le propriétaire du siège, ou (proxy) un joueur quand le
     // propriétaire est absent depuis plus de 20 s.
@@ -10741,6 +10851,11 @@ async function ludoAct({ uid, data, env, sys = false }) {
         info.pos = r.pos;
         info.won = r.won;
       }
+    }
+
+    // Paris « couloir final » / « victoire finale » : réglés ici, sans attendre que l'appli le demande.
+    if (d.over === true || (Array.isArray(d.corridorOrder) ? d.corridorOrder.length : 0) !== co0) {
+      try { await ludoBetSettle(tx, gameId, d); } catch (e) { console.error('ludoBetSettle', gameId, e && e.message); }
     }
 
     // Tape Répond : 1er lancer de chaque tour, règlement des manches, fin de pari.
@@ -11296,6 +11411,10 @@ async function kvpConfig(env) {
     maxStake: Math.max(50, Math.min(50000, intOr(c.maxStake, 1000))),
     blunderPct: 0, // bots experts : aucune erreur volontaire, quel que soit l'ancien réglage
     maxBots: Math.min(5, Math.max(1, intOr(c.maxBots, 4))),
+    hostGames: Math.max(0, Math.min(8, intOr(c.hostGames, 3))), // tables Ludo créées par des bots et laissées en attente
+    hostMin: Math.max(50, intOr(c.hostMin, 100)),
+    hostMax: Math.max(Math.max(50, intOr(c.hostMin, 100)), intOr(c.hostMax, 500)),
+    hostTtlMin: Math.max(5, Math.min(240, intOr(c.hostTtlMin, 25))),
     games: Array.isArray(c.games) && c.games.length ? c.games.map(String) : ['games', 'deuxdes'],
   };
 }
@@ -11324,6 +11443,8 @@ async function kvpFillOne(env, col, gameId, { force = false } = {}) {
   if (!cfg.enabled || !cfg.games.includes(col)) return { filled: 0, reason: 'off' };
   const g0 = await readDoc(env, `${col}/${gameId}`);
   if (!g0 || g0.status !== 'waiting' || g0.over === true || g0.settled === true) return { filled: 0 };
+  // Un bot ne rejoint jamais la table d'un autre bot : les tables créées par un bot attendent des joueurs humains.
+  if (isBotUid(g0.hostUid)) return { filled: 0, reason: 'bot-host' };
   // Mise réelle uniquement, plafonnée (aucun bot au-dessus de maxStake), salle « différée » (mise prélevée au lancement).
   const stBase = Math.max(0, intOr(g0.stake, 0));
   const stOpp = g0.stakeOpp === undefined || g0.stakeOpp === null ? stBase : Math.max(0, intOr(g0.stakeOpp, 0));
@@ -11407,6 +11528,88 @@ async function kvpFill({ uid, data, env }) {
   if (!g) throw new HttpError('not-found', "Cette partie n'existe plus.");
   if (!(Array.isArray(g.uids) ? g.uids : []).includes(uid)) throw new HttpError('permission-denied', 'Tu ne fais pas partie de cette partie.');
   return kvpFillOne(env, col, gameId);
+}
+
+/** Tables Ludo créées par des bots : toujours quelques parties ouvertes (mises de hostMin à hostMax, par 100)
+ *  qui attendent les joueurs. Un humain qui rejoint et valide sa mise déclenche le lancement (payStake).
+ *  Une table restée seule plus de hostTtlMin minutes est supprimée et remplacée par une autre. */
+async function kvpHostLudo(env) {
+  const cfg = await kvpConfig(env);
+  if (!cfg.enabled || cfg.hostGames <= 0 || !cfg.games.includes('games')) return 0;
+  const waiting = await queryDocs(env, 'games', eqFilter('status', 'waiting'), 100).catch(() => []);
+  const now = Date.now();
+  const alone = [];
+  for (const d of waiting) {
+    if (!isBotUid(d.hostUid) || d.over === true) continue;
+    const pl = playersOf(d);
+    const cap = intOr(d.maxPlayers, 2);
+    const paid = Array.isArray(d.paid) ? d.paid : [];
+    if (pl.length >= cap && pl.every((x) => paid.includes(x.uid))) {
+      // Filet de sécurité : table pleine et payée restée en attente → lancement au nom du bot.
+      try { await startGame({ uid: d.hostUid, data: { gameId: d.id }, env }); } catch (e) { console.error('kvp host start', d.id, e && e.message); }
+      continue;
+    }
+    if (pl.every((x) => x.bot === true)) {
+      const created = typeof d.createdAt === 'string' ? Date.parse(d.createdAt) : 0;
+      if (created > 0 && now - created > cfg.hostTtlMin * 60000) {
+        await runTx(env, async (tx) => {
+          tx.delete(`games/${d.id}`);
+          for (const x of pl) if (x.bot) tx.write(`kvpProfiles/${String(x.uid).replace(/^bot_/, '')}`, { set: { busyGame: '' } });
+        });
+        continue;
+      }
+      alone.push(d);
+    }
+  }
+  const need = cfg.hostGames - alone.length;
+  if (need <= 0) return 0;
+  // Mises déjà proposées par des tables de bots en attente : on varie.
+  const used = new Set(alone.map((d) => intOr(d.stake, 0)));
+  const stakes = [];
+  for (let st = Math.ceil(cfg.hostMin / 100) * 100; st <= cfg.hostMax; st += 100) if (!used.has(st) && st <= cfg.maxStake) stakes.push(st);
+  const profs = (await kvpProfiles(env)).filter((p) => p.enabled !== false);
+  const free = [];
+  for (const p of profs) {
+    if (p.busyGame) {
+      const bg = await readDoc(env, p.busyGame.includes('/') ? p.busyGame : `games/${p.busyGame}`).catch(() => null);
+      if (bg && (bg.status === 'waiting' || bg.status === 'playing') && bg.over !== true) continue;
+    }
+    free.push(p);
+  }
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  shuffle(stakes); shuffle(free);
+  const n = Math.min(need, stakes.length, free.length);
+  const codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let made = 0;
+  for (let i = 0; i < n; i++) {
+    const p = free[i], stake = stakes[i];
+    const uid = `bot_${p.id}`, name = String(p.pseudo || 'Bot');
+    const id = newId();
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => codeChars[b % codeChars.length]).join('');
+    const pawns = [0, 1, 2, 3].map(() => [-1, -1, -1, -1]);
+    try {
+      await runTx(env, async (tx) => {
+        tx.write(`games/${id}`, {
+          set: {
+            hostUid: uid, hostName: name, maxPlayers: 2, pawnCount: 4, doorSafe: true, starSafe: true,
+            startOut: false, startDoor: false, variant: 'king', autoSecs: 10, private: false, teamMode: false,
+            capturePay: 0, stake, paid: [uid], pot: 0, partners: [-1, -1, -1, -1], dbl: false, invites: [],
+            code, status: 'waiting', deferred: true, hasBots: true, bots: [uid], kvpHost: true,
+            players: [{ uid, name, bot: true }], uids: [uid],
+            p0: pawns[0], p1: pawns[1], p2: pawns[2], p3: pawns[3],
+            cur: 0, hasRolled: false, dice: 1, lastRoll: [1, 1, 1, 1],
+            msg: 'Table créée par un joueur virtuel (🤖 Bot) : rejoins-la !', over: false, writer: '', rev: 0,
+          },
+          serverTime: ['createdAt'],
+        });
+        tx.write(`kvpProfiles/${p.id}`, { set: { busyGame: `games/${id}` } });
+      });
+      made++;
+    } catch (e) {
+      console.error('kvp host create', e && e.message);
+    }
+  }
+  return made;
 }
 
 /** Balayage planifié : remplit les tables qui attendent depuis assez longtemps. */
@@ -11726,6 +11929,9 @@ async function kvpAdminSet({ uid, data, env }) {
     if (c.waitSec !== undefined) set.waitSec = Math.max(5, Math.min(600, intOr(c.waitSec, 30)));
     if (c.waitMaxSec !== undefined) set.waitMaxSec = Math.max(5, Math.min(600, intOr(c.waitMaxSec, 55)));
     if (c.maxBots !== undefined) set.maxBots = Math.max(1, Math.min(5, intOr(c.maxBots, 4)));
+    if (c.hostGames !== undefined) set.hostGames = Math.max(0, Math.min(8, intOr(c.hostGames, 3)));
+    if (c.hostMin !== undefined) set.hostMin = Math.max(50, Math.min(50000, intOr(c.hostMin, 100)));
+    if (c.hostMax !== undefined) set.hostMax = Math.max(50, Math.min(50000, intOr(c.hostMax, 500)));
     if (Object.keys(set).length) tx.write('app/kvp', { set });
     for (const p of Array.isArray(data.profiles) ? data.profiles : []) {
       const id = String(p.id || '').replace(/[^a-z0-9]/gi, '');
@@ -11821,6 +12027,7 @@ const HANDLERS = {
   ludoBetAccept,
   ludoBetCancel,
   ludoBetSync,
+  gameBilan,
   ludoBetList,
   tapPropose,
   tapAccept,
