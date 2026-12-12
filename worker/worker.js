@@ -39,8 +39,17 @@ const PARTNER_WITHDRAW_MIN = 500; // gains de partenaire minimum pour les transf
 const REVIVE_AFTER_MIN = 180; // parties bloquées depuis plus de 3 h
 const REFERRAL_PERCENT = 12.5; // palier de départ (1 à 10 filleuls) ; voir REFERRAL_TIERS
 // Commission des affiliés par paliers, selon le nombre de joueurs inscrits avec leur code : [jusqu'à N filleuls, %].
-const REFERRAL_TIERS = [[10, 12.5], [20, 15], [30, 20], [40, 25], [65, 30], [100, 35], [150, 37.5]];
-const REFERRAL_TOP_PERCENT = 40; // au-delà de 150 filleuls
+const REFERRAL_TIERS = [[10, 12.5], [20, 15], [30, 20], [40, 25], [65, 30]];
+const REFERRAL_TOP_PERCENT = 30; // plafond : 30 % au-delà de 65 filleuls
+// CPA : un nouveau filleul qui a rechargé et misé (argent réel) au moins CPA_MIN_WAGER pendant ses CPA_DAYS premiers jours rapporte CPA_AMOUNT au parrain, en compte bonus.
+const CPA_AMOUNT = 250;
+const CPA_MIN_WAGER = 2000;
+const CPA_DAYS = 14;
+// Compte bonus : jeux où il peut être misé (Ludo, Deux dés, Tchek).
+function bonusAllowed(col, d) { return col === 'games' || col === 'deuxdes' || (col === 'cards' && d && d.game === 'tchek'); }
+function bonusBal(u) { return Math.max(0, intOr(u && u.bonus, 0)); }
+function bonusStakeOf(d, uid) { const b = d && d.bonusStake && d.bonusStake[uid]; return Math.max(0, intOr(b, 0)); }
+
 function referralPercentFor(n) {
   const c = Math.max(0, Math.floor(Number(n) || 0));
   for (const [max, p] of REFERRAL_TIERS) if (c <= max) return p;
@@ -508,7 +517,13 @@ function chargedPaid(d) {
 function refund(tx, uids, stake, d) {
   for (const uid of uids) {
     const s = d ? stakeTotal(d, uid) : stake;
-    if (s > 0) tx.write(`users/${uid}`, { incr: { balance: s } });
+    if (s > 0) {
+      const bs = Math.min(s, bonusStakeOf(d, uid)); // mise payée avec le bonus : rendue au compte bonus
+      const inc = {};
+      if (s - bs > 0) inc.balance = s - bs;
+      if (bs > 0) inc.bonus = bs;
+      tx.write(`users/${uid}`, { incr: inc });
+    }
   }
 }
 
@@ -626,12 +641,40 @@ async function referralPayout(tx, participants, commission, info = {}) {
 // Quand la cagnotte du jackpot a atteint le seuil tiré au sort, le gagnant de
 // la partie suivante remporte tout le jackpot, puis un nouveau seuil est tiré.
 
+/** CPA : le filleul a rechargé et misé CPA_MIN_WAGER (argent réel) dans ses CPA_DAYS premiers jours → le parrain reçoit CPA_AMOUNT en bonus (une seule fois). */
+async function cpaCheck(tx, participants, realOf) {
+  const list = [...new Set(participants.filter((u) => typeof u === 'string'))];
+  for (const u of list) {
+    if (isBotUid(u)) continue;
+    const d = await tx.get(`users/${u}`);
+    if (!d || d.cpaPaid === true || typeof d.referrerUid !== 'string' || !d.referrerUid || d.referrerUid === u) continue;
+    if (d.firstDep === undefined) continue; // jamais rechargé
+    let since = 0;
+    for (const k of ['createdAt', 'referredAt']) {
+      if (typeof d[k] === 'string') { const t = Date.parse(d[k]); if (t > 0) { since = t; break; } }
+    }
+    if (!since || Date.now() - since > CPA_DAYS * 86400000) continue;
+    const add = Math.max(0, realOf(u));
+    if (add <= 0) continue;
+    const total = Math.max(0, intOr(d.cpaWagered, 0)) + add;
+    if (total >= CPA_MIN_WAGER) {
+      const rh = await tx.get(`users/${d.referrerUid}`);
+      tx.write(`users/${u}`, { set: { cpaPaid: true }, incr: { cpaWagered: add } });
+      if (rh && rh.hostess !== true) {
+        tx.write(`users/${d.referrerUid}`, { incr: { bonus: CPA_AMOUNT, cpaEarned: CPA_AMOUNT, cpaCount: 1 } });
+      }
+    } else {
+      tx.write(`users/${u}`, { incr: { cpaWagered: add } });
+    }
+  }
+}
+
 /** Verse les gains, gère le jackpot et les commissions de parrainage.
  *  Renvoie { jackpot, referral } : jackpot remporté (0 si aucun) et total
  *  versé aux parrains. `participants` = tous les joueurs qui ont misé. */
 async function payOut(
   tx,
-  { stake, pot, winners, percent = COMMISSION_PERCENT, participants = [], gameId = '', mode = '', stakeOf = null },
+  { stake, pot, winners, percent = COMMISSION_PERCENT, participants = [], gameId = '', mode = '', stakeOf = null, bonusOf = null },
 ) {
   if (!(stake > 0) || !(pot > 0) || winners.length === 0) {
     return { jackpot: 0, referral: 0, partner: 0, house: 0 };
@@ -672,15 +715,19 @@ async function payOut(
   // Total misé par chaque joueur (users/{uid}.wagered) : sert à savoir quels
   // filleuls sont « actifs » pour le retrait des partenaires.
   const toCount = new Set(participants.filter((u) => typeof u === 'string'));
+  const bo = (u) => (bonusOf ? Math.max(0, bonusOf(u)) : 0);
+  const real = (u) => Math.max(0, (stakeOf ? stakeOf(u) : stake) - bo(u)); // mise en argent réel seulement
   for (const uid of winners) {
+    // Mise payée avec le bonus : elle est consommée, seul le profit va au compte principal.
     tx.write(`users/${uid}`, {
       incr: {
-        balance: prizeShare + jackpotShare,
+        balance: Math.max(0, prizeShare + jackpotShare - bo(uid)),
         ...(toCount.delete(uid) ? { wagered: stakeOf ? stakeOf(uid) : stake } : {}),
       },
     });
   }
   for (const uid of toCount) tx.write(`users/${uid}`, { incr: { wagered: stakeOf ? stakeOf(uid) : stake } });
+  await cpaCheck(tx, participants, real);
   // Part nette de Katika : commission - jackpot - parrains - partenaires.
   const house = Math.max(0, commission - jackpotCut - referral - partner);
   return { jackpot: jackpotShare * n, referral, partner, house };
@@ -913,6 +960,12 @@ async function referralInfo({ uid, data, env }) {
       available,
       minWithdraw: REFERRAL_WITHDRAW_MIN,
       canWithdraw: available >= REFERRAL_WITHDRAW_MIN,
+      bonus: bonusBal(me),
+      cpaEarned: Math.max(0, intOr(me.cpaEarned, 0)),
+      cpaCount: Math.max(0, intOr(me.cpaCount, 0)),
+      cpaAmount: CPA_AMOUNT,
+      cpaMinWager: CPA_MIN_WAGER,
+      cpaDays: CPA_DAYS,
     };
   });
 
@@ -970,13 +1023,20 @@ async function payStake({ uid, data, env }) {
       throw new HttpError('failed-precondition', 'Mise invalide : les parties gratuites sont désactivées.');
     }
     const stake = perSeat * seatsOf(d, uid); // 2 places = 2 mises
+    // Mise avec le compte bonus (Ludo / Deux dés) : pas de captures payantes, bonus suffisant.
+    const useBonus = data.useBonus === true;
+    if (useBonus) {
+      if (!bonusAllowed(g.col, d)) throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
+      if (capFeeOf(d) > 0 && g.col === 'games') throw new HttpError('failed-precondition', 'Le bonus ne peut pas être utilisé dans une partie à captures payantes.');
+      if (bonusBal(me) < stake) throw new HttpError('failed-precondition', 'Solde bonus insuffisant.');
+    }
     // Mises différentes : les deux doivent être payantes (ou les deux gratuites).
     if (d.stakeOpp !== undefined && d.stakeOpp !== null && (intOr(d.stake, 0) > 0) !== (intOr(d.stakeOpp, 0) > 0)) {
       throw new HttpError('failed-precondition', 'Mise invalide.');
     }
     // Captures payantes : il faut aussi pouvoir payer au moins une capture.
     const capNeed = g.col === 'games' ? capFeeOf(d) : 0;
-    if ((stake > 0 || capNeed > 0) && balanceOf(me) < stake + capNeed) {
+    if (!useBonus && (stake > 0 || capNeed > 0) && balanceOf(me) < stake + capNeed) {
       throw new HttpError(
         'failed-precondition',
         capNeed > 0
@@ -993,15 +1053,16 @@ async function payStake({ uid, data, env }) {
 
     // Mise différée : le solde reste intact jusqu'au lancement (startGame).
     const defer = d.deferred === true || (paid.length === 0 && d.charged !== true);
+    const bsMap = useBonus ? { bonusStake: { ...(d.bonusStake || {}), [uid]: stake } } : {};
     if (defer) {
-      tx.write(g.path, { union: { paid: [uid] }, set: { deferred: true } });
+      tx.write(g.path, { union: { paid: [uid] }, set: { deferred: true, ...bsMap } });
     } else {
-      if (stake > 0) tx.write(`users/${uid}`, { incr: { balance: -stake } });
+      if (stake > 0) tx.write(`users/${uid}`, { incr: useBonus ? { bonus: -stake } : { balance: -stake } });
       tx.write(g.path, {
         union: { paid: [uid] },
         incr: { pot: stake },
         // La partie ne démarre plus toute seule : le créateur la lance (startGame).
-        set: {},
+        set: { ...bsMap },
       });
     }
     // Nouvelle partie publique créée par son créateur : on préviendra les joueurs.
@@ -1946,7 +2007,8 @@ async function startGame({ uid, data, env }) {
       ids.forEach((u, i) => {
         const st = stakeTotal(d, u);
         if (isBotUid(u)) { pot += st; return; } // joueur virtuel : mise financée par Katika
-        if ((st > 0 || capNeed > 0) && balanceOf(docs[i]) < st + capNeed) {
+        const bs = bonusStakeOf(d, u);
+        if (bs > 0 ? (bonusBal(docs[i]) < bs || balanceOf(docs[i]) < st - bs + capNeed) : (st > 0 || capNeed > 0) && balanceOf(docs[i]) < st + capNeed) {
           const pl = players.find((p) => p.uid === u);
           short.push((pl && pl.name) || 'Un joueur');
         }
@@ -1961,7 +2023,8 @@ async function startGame({ uid, data, env }) {
       ids.forEach((u) => {
         const st = stakeTotal(d, u);
         if (isBotUid(u)) { if (st > 0) tx.write(`users/${u}`, { incr: { kvpFunded: st } }); return; }
-        if (st > 0) tx.write(`users/${u}`, { incr: { balance: -st } });
+        const bs = Math.min(st, bonusStakeOf(d, u));
+        if (st > 0) tx.write(`users/${u}`, { incr: bs > 0 ? { balance: -(st - bs), bonus: -bs } : { balance: -st } });
       });
       set.charged = true;
       inc.pot = pot;
@@ -2268,6 +2331,7 @@ async function settleGameCore({ uid, data, env }) {
       gameId,
       mode: 'online',
       stakeOf: fap ? () => effStake : acg ? (u) => intOr(acC[u], stake) : (u) => stakeTotal(d, u),
+      bonusOf: (u) => bonusStakeOf(d, u),
     });
     recordStats(tx, paid.length ? paid : [...new Set(uids)], winners, effStake, effPot, COMMISSION_PERCENT, jackpot, fap ? () => effStake : acg ? (u) => intOr(acC[u], stake) : (u) => stakeTotal(d, u));
     await houseAdd(tx, house);
@@ -8877,13 +8941,21 @@ async function cardsCreate({ uid, data, env }) {
   await runTx(env, async (tx) => {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    const cBonus = data.useBonus === true && stake > 0;
+    if (cBonus && game !== 'tchek') throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
     if (stake > 0) {
-      if (balanceOf(me) < esc) throw new HttpError('failed-precondition', 'Solde insuffisant.');
-      tx.write(`users/${uid}`, { incr: { balance: -esc } });
+      if (cBonus) {
+        if (bonusBal(me) < esc) throw new HttpError('failed-precondition', 'Solde bonus insuffisant.');
+        tx.write(`users/${uid}`, { incr: { bonus: -esc } });
+      } else {
+        if (balanceOf(me) < esc) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+        tx.write(`users/${uid}`, { incr: { balance: -esc } });
+      }
     }
     tx.write(`cards/${id}`, {
       create: true,
       set: {
+        ...(cBonus ? { bonusStake: { [uid]: esc } } : {}),
         ...cardsNewDoc({ game, stake, maxPlayers, isPublic: data.isPublic !== false, uid, name: tournName(me) }),
         ...(fapLoc0 ? { locs: { [uid]: fapLoc0 } } : {}),
       },
@@ -8918,13 +8990,21 @@ async function cardsJoin({ uid, data, env }) {
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
     const stake = intOr(g.stake, 0);
     const esc = stake * (isEsc2(g.game) ? 2 : 1);
+    const jBonus = data.useBonus === true && stake > 0;
+    if (jBonus && g.game !== 'tchek') throw new HttpError('failed-precondition', 'Le bonus ne peut pas être misé dans ce jeu.');
     if (stake > 0) {
-      if (balanceOf(me) < esc) throw new HttpError('failed-precondition', 'Solde insuffisant.');
-      tx.write(`users/${uid}`, { incr: { balance: -esc } });
+      if (jBonus) {
+        if (bonusBal(me) < esc) throw new HttpError('failed-precondition', 'Solde bonus insuffisant.');
+        tx.write(`users/${uid}`, { incr: { bonus: -esc } });
+      } else {
+        if (balanceOf(me) < esc) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+        tx.write(`users/${uid}`, { incr: { balance: -esc } });
+      }
     }
     const np = [...players, { uid, name: tournName(me) }];
     tx.write(path, {
       set: {
+        ...(jBonus ? { bonusStake: { ...(g.bonusStake || {}), [uid]: esc } } : {}),
         ...(jLoc ? { locs: { ...(g.locs || {}), [uid]: jLoc } } : {}),
         players: np,
         uids: np.map((p) => p.uid),
@@ -8955,7 +9035,11 @@ async function cardsLeave({ uid, data, env }) {
     const players = playersOf(g);
     if (!players.some((p) => p.uid === uid)) return;
     const stake = intOr(g.stake, 0);
-    if (stake > 0) tx.write(`users/${uid}`, { incr: { balance: stake * (isEsc2(g.game) ? 2 : 1) } });
+    if (stake > 0) {
+      const lb = Math.min(stake * (isEsc2(g.game) ? 2 : 1), bonusStakeOf(g, uid));
+      const lr = stake * (isEsc2(g.game) ? 2 : 1) - lb;
+      tx.write(`users/${uid}`, { incr: { ...(lr > 0 ? { balance: lr } : {}), ...(lb > 0 ? { bonus: lb } : {}) } });
+    }
     const chatPatch = cardsChatDrop(tx, g, uid);
     if (intOr(g.betsN, 0) > 0) {
       // Défis en attente ou acceptés qui concernent ce joueur : annulés, mises rendues.
