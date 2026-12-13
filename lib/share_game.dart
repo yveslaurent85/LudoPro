@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
 import 'cartes.dart';
+import 'damier.dart' show damierRulesSummary, damierIsSpecial;
 import 'deux_des.dart';
 import 'lang.dart';
 import 'online.dart';
@@ -23,6 +24,10 @@ String _gameName(String col) {
       return tr('Deux dés', 'Two dice');
     case 'cards':
       return 'TIAH / BOUBAYAH';
+    case 'damier':
+      return tr('Damier', 'Draughts');
+    case 'songo':
+      return 'Songô';
     default:
       return 'Ludo';
   }
@@ -49,29 +54,56 @@ String buildShareMessage(String col, String id, Map<String, dynamic> d) {
   final stake = (d['stake'] as num?)?.toInt() ?? 0;
   final team = d['teamMode'] == true;
   final host = '${d['hostName'] ?? ''}';
+  final isDamier = col == 'damier';
+  final stakeOpp = (d['stakeOpp'] as num?)?.toInt() ?? stake;
+  final total = isDamier ? stake + stakeOpp : stake * max;
+  // Mode de la partie : Normale, Position 54, handicap, équipe…
+  String mode = tr('Normale', 'Normal');
+  final extra = <String>[];
+  if (col == 'games') {
+    if (d['startOut'] == true) {
+      mode = tr('Position 54', 'Position 54');
+    } else if (d['startDoor'] == true) {
+      mode = tr('Départ à la porte', 'Start at the door');
+    }
+    extra.add(d['variant'] == 'africain' ? 'Ludo Africain' : 'Ludo King');
+    if ((d['capturePay'] as num?)?.toInt() != null && (d['capturePay'] as num).toInt() > 0) {
+      extra.add(tr('Captures payantes : ${Wallet.format((d['capturePay'] as num).toInt())}',
+          'Paid captures: ${Wallet.format((d['capturePay'] as num).toInt())}'));
+    }
+  } else if (isDamier) {
+    if (damierIsSpecial(d)) mode = tr('Avec règles spéciales (handicap / nul / temps)', 'Special rules (handicap / draw / time)');
+    if (d['premove'] == true) extra.add(tr('Coups anticipés autorisés', 'Premoves allowed'));
+  }
   final lines = <String>[
-    tr('🎲 Rejoins ma partie de ${_gameName(col)} sur Katika !',
-        '🎲 Join my ${_gameName(col)} game on Katika!'),
+    tr('${col == 'damier' ? '♟️' : '🎲'} Rejoins ma partie de ${_gameName(col)} sur Katika !',
+        '${col == 'damier' ? '♟️' : '🎲'} Join my ${_gameName(col)} game on Katika!'),
     '',
     if (team)
       tr('🤝 Partie en ÉQUIPE 2 vs 2 — gain partagé entre les 2 vainqueurs',
           '🤝 TEAM game 2 vs 2 — prize shared between the 2 winners'),
     if (host.isNotEmpty) tr('👤 Créateur : $host', '👤 Host: $host'),
     tr('👥 Joueurs : $max', '👥 Players: $max'),
+    if (col == 'games' || isDamier) tr('🎮 Mode : $mode', '🎮 Mode: $mode'),
+    for (final e in extra) '• $e',
+    if (isDamier) ...damierRulesSummary(d).split('\n').where((x) => x.trim().isNotEmpty),
     if (col == 'games')
       tr('🎯 Pions/joueur : ${(d['pawnCount'] as num?)?.toInt() ?? 4}',
           '🎯 Pawns/player: ${(d['pawnCount'] as num?)?.toInt() ?? 4}'),
     if (col == 'games')
       tr('⏱️ Timer : ${(d['autoSecs'] as num?)?.toInt() ?? 10}s/tour',
           '⏱️ Timer: ${(d['autoSecs'] as num?)?.toInt() ?? 10}s/turn'),
-    if (stake > 0)
+    if (stake > 0 && isDamier && stakeOpp != stake)
+      tr('💰 Mise : ${host.isEmpty ? 'créateur' : host} ${Wallet.format(stake)} · adversaire ${Wallet.format(stakeOpp)}',
+          '💰 Stake: ${host.isEmpty ? 'host' : host} ${Wallet.format(stake)} · opponent ${Wallet.format(stakeOpp)}')
+    else if (stake > 0)
       tr('💰 Mise/joueur : ${Wallet.format(stake)}',
           '💰 Stake/player: ${Wallet.format(stake)}')
     else
       tr('💰 Partie gratuite', '💰 Free game'),
     if (stake > 0)
-      tr('🏆 Gain total espéré : ${Wallet.format(stake)} × $max = ${Wallet.format(stake * max)}',
-          '🏆 Expected total prize: ${Wallet.format(stake)} × $max = ${Wallet.format(stake * max)}'),
+      tr('🏆 Gain total espéré : ${isDamier && stakeOpp != stake ? '${Wallet.format(stake)} + ${Wallet.format(stakeOpp)}' : '${Wallet.format(stake)} × $max'} = ${Wallet.format(total)}',
+          '🏆 Expected total prize: ${isDamier && stakeOpp != stake ? '${Wallet.format(stake)} + ${Wallet.format(stakeOpp)}' : '${Wallet.format(stake)} × $max'} = ${Wallet.format(total)}'),
     if (_date(d['createdAt']).isNotEmpty)
       tr('📅 Créée le : ${_date(d['createdAt'])}',
           '📅 Created on: ${_date(d['createdAt'])}'),

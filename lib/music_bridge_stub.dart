@@ -1,0 +1,1 @@
+void setMusicButtonVisible(bool visible) {}

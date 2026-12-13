@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'accounts.dart' show Wallet;
 import 'lang.dart' show tr;
+import 'presence_chip.dart';
 import 'share_game.dart' show showShareSheet;
 
 /// Chat d'une partie en ligne : les joueurs s'envoient des messages et des
@@ -1075,7 +1076,7 @@ class RoomInfoButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final button = GestureDetector(
       onTap: () => showRoomInfoSheet(
         context,
         collection: collection,
@@ -1092,6 +1093,11 @@ class RoomInfoButton extends StatelessWidget {
         ),
         child: const Icon(Icons.groups, color: Colors.white, size: 22),
       ),
+    );
+    if (!const ['games', 'deuxdes', 'damier', 'songo'].contains(collection)) return button;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [PresenceChip(collection: collection, gameId: gameId), button],
     );
   }
 }

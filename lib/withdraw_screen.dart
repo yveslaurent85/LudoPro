@@ -3,6 +3,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'profile_screen.dart';
 import 'lang.dart';
 import 'sebpay_pay.dart';
 
@@ -83,6 +84,26 @@ class _WithdrawScreenState extends State<WithdrawScreen> {
 
   Future<void> _send() async {
     if (sending) return;
+    if (!await isProfileDone()) {
+      if (!mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(tr('Profil à compléter', 'Complete your profile')),
+          content: Text(tr(
+              'Avant de retirer, renseigne ton nom, prénom, date de naissance et numéro de téléphone.',
+              'Before withdrawing, enter your last name, first name, date of birth and phone number.')),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(tr('Plus tard', 'Later'))),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(tr('Compléter', 'Complete'))),
+          ],
+        ),
+      );
+      if (go == true && mounted) {
+        await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => const ProfileScreen()));
+      }
+      return;
+    }
     final phone = phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
     if (_amount < minAmount || _amount > maxAmount) {
       setState(() => error = tr(

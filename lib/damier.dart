@@ -1103,6 +1103,12 @@ Widget _dRulesPicker({
   );
 }
 
+/// Résumé des règles (temps, handicap, nul) pour le message de partage.
+String damierRulesSummary(Map<String, dynamic> d) => _dRulesLine(d);
+
+/// Vrai si la partie Damier a des règles spéciales (handicap, nul, temps différents).
+bool damierIsSpecial(Map<String, dynamic> d) => _dSpecialRules(d);
+
 /// Résumé des règles d'une partie en ligne (une ligne par règle).
 String _dRulesLine(Map<String, dynamic> d, {List<String>? names}) {
   final parts = <String>[];
