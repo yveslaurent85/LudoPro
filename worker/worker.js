@@ -10147,14 +10147,18 @@ async function maybeSweep(env, force = false) {
     const now = Date.now();
     const st = await readDoc(env, 'app/sweep');
     if (!force && st && now - intOr(st.lastMs, 0) < 60000) return 0;
+    const hostDue = now - intOr(st && st.hostMs, 0) >= 14.5 * 60000;
     await runTx(env, async (tx) => {
-      tx.write('app/sweep', { set: { lastMs: now } });
+      tx.write('app/sweep', { set: hostDue ? { lastMs: now, hostMs: now } : { lastMs: now } });
     });
     const n = await sweepWaitingGames(env);
     try { await sweepAbsentLudo(env); } catch (e) { console.error('sweepAbsentLudo', e); }
     try { await kvpFillTables(env); } catch (e) { console.error('kvpFillTables', e); }
-    try { await kvpHostLudo(env); } catch (e) { console.error('kvpHostLudo', e); }
-    try { await kvpHostMore(env); } catch (e) { console.error('kvpHostMore', e); }
+    // Tables des bots : un passage toutes les 15 minutes seulement (économise les lectures Firestore).
+    if (hostDue) {
+      try { await kvpHostLudo(env); } catch (e) { console.error('kvpHostLudo', e); }
+      try { await kvpHostMore(env); } catch (e) { console.error('kvpHostMore', e); }
+    }
     return n;
   } catch (e) {
     console.error('maybeSweep', e);
@@ -11551,10 +11555,10 @@ async function kvpConfig(env) {
     maxStake: Math.max(50, Math.min(50000, intOr(c.maxStake, 1000))),
     blunderPct: 0, // bots experts : aucune erreur volontaire, quel que soit l'ancien réglage
     maxBots: Math.min(5, Math.max(1, intOr(c.maxBots, 4))),
-    hostGames: Math.max(0, Math.min(8, intOr(c.hostGames, 3))), // tables Ludo créées par des bots et laissées en attente
+    hostGames: Math.max(0, Math.min(2, intOr(c.hostGames, 2))), // 2 tables max par jeu; // tables Ludo créées par des bots et laissées en attente
     hostMin: Math.max(50, intOr(c.hostMin, 100)),
     hostMax: Math.max(Math.max(50, intOr(c.hostMin, 100)), intOr(c.hostMax, 500)),
-    hostTtlMin: Math.max(5, Math.min(240, intOr(c.hostTtlMin, 25))),
+    hostTtlMin: Math.max(5, Math.min(240, intOr(c.hostTtlMin, 30))),
     games: Array.isArray(c.games) && c.games.length ? c.games.map(String) : ['games', 'deuxdes'],
   };
 }
@@ -11816,8 +11820,8 @@ async function kvpHostMore(env) {
   if (!cfg.enabled || cfg.hostGames <= 0) return 0;
   const WANT = [
     { key: 'deuxdes', col: 'deuxdes', game: '', n: 2 },
-    { key: 'tiah', col: 'cards', game: 'tiah', n: 1 },
-    { key: 'boubayah', col: 'cards', game: 'boubayah', n: 1 },
+    { key: 'tiah', col: 'cards', game: 'tiah', n: 2 },
+    { key: 'boubayah', col: 'cards', game: 'boubayah', n: 2 },
   ];
   const now = Date.now();
   let made = 0;
@@ -12265,7 +12269,7 @@ async function kvpAdminSet({ uid, data, env }) {
     if (c.waitSec !== undefined) set.waitSec = Math.max(5, Math.min(600, intOr(c.waitSec, 30)));
     if (c.waitMaxSec !== undefined) set.waitMaxSec = Math.max(5, Math.min(600, intOr(c.waitMaxSec, 55)));
     if (c.maxBots !== undefined) set.maxBots = Math.max(1, Math.min(5, intOr(c.maxBots, 4)));
-    if (c.hostGames !== undefined) set.hostGames = Math.max(0, Math.min(8, intOr(c.hostGames, 3)));
+    if (c.hostGames !== undefined) set.hostGames = Math.max(0, Math.min(2, intOr(c.hostGames, 2)));
     if (c.hostMin !== undefined) set.hostMin = Math.max(50, Math.min(50000, intOr(c.hostMin, 100)));
     if (c.hostMax !== undefined) set.hostMax = Math.max(50, Math.min(50000, intOr(c.hostMax, 500)));
     if (Object.keys(set).length) tx.write('app/kvp', { set });
