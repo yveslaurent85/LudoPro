@@ -4596,6 +4596,76 @@ function wagerLeft(u) {
   if (need <= 0) return 0;
   return Math.max(0, need - Math.max(0, intOr(u.wagered, 0) - intOr(u.firstDepBase, 0)));
 }
+/** Présence dans une salle : les spectateurs « battent » toutes les ~40 s ; tout le monde reçoit le nombre et les noms des spectateurs. */
+async function roomPresence({ uid, data, env }) {
+  const col = ['games', 'deuxdes', 'damier', 'songo'].includes(data.col) ? data.col : '';
+  const gameId = idStr(data.gameId);
+  if (!col || !gameId) throw new HttpError('invalid-argument', 'Partie inconnue.');
+  const path = `presence/${col}_${gameId}`;
+  const now = Date.now();
+  const fresh = (m) => {
+    const out = {};
+    for (const [k, v] of Object.entries(m && typeof m === 'object' ? m : {})) {
+      if (v && typeof v === 'object' && now - intOr(v.t, 0) < 100000) out[k] = v;
+    }
+    return out;
+  };
+  let cur;
+  if (data.spectating === true) {
+    cur = await runTx(env, async (tx) => {
+      const [p, me] = await Promise.all([tx.get(path), tx.get(`users/${uid}`)]);
+      const w = fresh(p && p.w);
+      w[uid] = { n: me ? tournName(me) : 'Spectateur', t: now };
+      tx.write(path, { set: { w } });
+      return w;
+    });
+  } else {
+    const p = await readDoc(env, path);
+    cur = fresh(p && p.w);
+  }
+  const names = Object.entries(cur).filter(([k]) => k !== uid).map(([, v]) => String(v.n || '?')).slice(0, 40);
+  const mine = cur[uid] ? [String(cur[uid].n || '?')] : [];
+  return { count: Object.keys(cur).length, names: [...mine, ...names] };
+}
+
+/** Retrait : le profil (nom, prénom, date de naissance, téléphone) doit être rempli. */
+function assertProfileDone(u) {
+  if (!(u && u.profileDone === true && u.profLast && u.profFirst && u.profBirth && u.profPhone)) {
+    throw new HttpError('failed-precondition', 'Avant de retirer, complète ton profil : nom, prénom, date de naissance et numéro de téléphone (Wallet → Mon profil).');
+  }
+}
+
+/** Enregistre le profil du joueur (obligatoire avant tout retrait). */
+async function profileSave({ uid, data, env }) {
+  const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const last = clean(data.lastName), first = clean(data.firstName);
+  if (last.length < 2 || last.length > 40) throw new HttpError('invalid-argument', 'Nom invalide (2 à 40 lettres).');
+  if (first.length < 2 || first.length > 40) throw new HttpError('invalid-argument', 'Prénom invalide (2 à 40 lettres).');
+  const nameOk = /^[\p{L}][\p{L}' .-]*$/u;
+  if (!nameOk.test(last) || !nameOk.test(first)) throw new HttpError('invalid-argument', 'Le nom et le prénom ne doivent contenir que des lettres.');
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(data.birthDate || ''));
+  if (!m) throw new HttpError('invalid-argument', 'Date de naissance invalide.');
+  const by = +m[1], bm = +m[2], bd = +m[3];
+  const bdt = new Date(Date.UTC(by, bm - 1, bd));
+  if (bdt.getUTCFullYear() !== by || bdt.getUTCMonth() !== bm - 1 || bdt.getUTCDate() !== bd) throw new HttpError('invalid-argument', 'Date de naissance invalide.');
+  const now = new Date();
+  let age = now.getUTCFullYear() - by;
+  if (now.getUTCMonth() + 1 < bm || (now.getUTCMonth() + 1 === bm && now.getUTCDate() < bd)) age--;
+  if (age < 18) throw new HttpError('failed-precondition', 'Tu dois avoir 18 ans ou plus.');
+  if (age > 110) throw new HttpError('invalid-argument', 'Date de naissance invalide.');
+  const phone = normPhone(data.phone);
+  if (!phone) throw new HttpError('invalid-argument', 'Numéro de téléphone invalide (ex : 690000000).');
+  await runTx(env, async (tx) => {
+    const me = await tx.get(`users/${uid}`);
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    tx.write(`users/${uid}`, {
+      set: { profLast: last, profFirst: first, profBirth: String(data.birthDate), profPhone: phone, profileDone: true },
+      serverTime: ['profileAt'],
+    });
+  });
+  return { ok: true };
+}
+
 function assertWagerDone(u) {
   const left = wagerLeft(u);
   if (left > 0) {
@@ -5751,6 +5821,7 @@ async function manualWithdrawRequest({ uid, data, env }) {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
     if (balanceOf(me) < tokens) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    assertProfileDone(me);
     assertWagerDone(me);
     tx.write(`users/${uid}`, { incr: { balance: -tokens } });
     tx.write(`manualWithdrawals/${id}`, {
@@ -6490,6 +6561,7 @@ async function sebpayWithdrawRequest({ uid, data, env }) {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
     if (balanceOf(me) < tokens) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    assertProfileDone(me);
     assertWagerDone(me);
     pseudo = typeof me.pseudo === 'string' ? me.pseudo : '';
     tx.write(`users/${uid}`, { incr: { balance: -tokens } });
@@ -11545,10 +11617,13 @@ const KVP_DEFAULT_PROFILES = [
 const KVP_THINK_MS = 650; // délai entre deux actions d'un bot
 const isBotUid = (u) => typeof u === 'string' && u.startsWith('bot_');
 
+// Interrupteur général des bots (mode gratuit : économie de lectures Firestore). Passer à false pour les réactiver.
+const KVP_MASTER_OFF = true;
+
 async function kvpConfig(env) {
   const c = (await readDoc(env, 'app/kvp')) || {};
   return {
-    enabled: c.enabled !== false,
+    enabled: !KVP_MASTER_OFF && c.enabled !== false,
     waitSec: Math.max(5, intOr(c.waitSec, 30)),
     waitMaxSec: Math.max(Math.max(5, intOr(c.waitSec, 30)), intOr(c.waitMaxSec, 55)),
     stepSec: Math.max(5, intOr(c.stepSec, 20)),
@@ -12343,6 +12418,8 @@ const HANDLERS = {
   ensureWallet,
   applyPromo,
   referralInfo,
+  profileSave,
+  roomPresence,
   payStake,
   ludoJoinRunning,
   appPing,
