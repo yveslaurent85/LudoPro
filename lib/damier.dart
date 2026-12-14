@@ -9,6 +9,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'one_table.dart';
 import 'balance_dialog.dart';
 import 'tournaments_screen.dart';
 import 'game_chat.dart';
@@ -2472,6 +2473,13 @@ class _DamierHubState extends State<_DamierHub> {
       error = null;
     });
     try {
+      if (await hasOpenRoom('damier')) {
+        if (mounted) {
+          setState(() => error = tr('Tu as déjà une partie en attente sur ce jeu. Termine-la ou annule-la avant d\'en créer une autre.',
+              'You already have a waiting game for this game. Finish or cancel it before creating another.'));
+        }
+        return null;
+      }
       if (await _myBalance() < stake) {
         if (mounted) {
           setState(() => error = tr(
@@ -3685,7 +3693,10 @@ class _DamierRoomState extends State<_DamierRoom> {
       final expired = first ? elapsed >= kDamierTurnSecs * 1000 : rem <= 0;
       if (expired && meSeat >= 0 && !_autoBusy) {
         _autoBusy = true;
-        _flag(g0.cur, g0.moveN).whenComplete(() {
+        // Garde-fou : si le réseau est lent, on ne reste pas bloqué plus de 12 s (nouvel essai à la seconde suivante).
+        _flag(g0.cur, g0.moveN)
+            .timeout(const Duration(seconds: 12), onTimeout: () {})
+            .whenComplete(() {
           _autoBusy = false;
         });
       }
@@ -3880,7 +3891,7 @@ class _DamierRoomState extends State<_DamierRoom> {
   /// Le temps d'un joueur est écoulé : il perd la partie.
   Future<void> _flag(int seat, int expectMove) async {
     try {
-      await FirebaseFirestore.instance.runTransaction<void>((tx) async {
+      await FirebaseFirestore.instance.runTransaction<void>(timeout: const Duration(seconds: 8), maxAttempts: 3, (tx) async {
         final snap = await tx.get(_ref);
         final d = snap.data();
         if (d == null) return;

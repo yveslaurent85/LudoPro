@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'one_table.dart';
 import 'bonus_pick.dart';
 import 'balance_dialog.dart';
 import 'replay_core.dart';
@@ -1638,6 +1639,13 @@ class _OnlineHubState extends State<_OnlineHub> {
       error = null;
     });
     try {
+      if (await hasOpenRoom('deuxdes')) {
+        if (mounted) {
+          setState(() => error = tr('Tu as déjà une partie en attente sur ce jeu. Termine-la ou annule-la avant d\'en créer une autre.',
+              'You already have a waiting game for this game. Finish or cancel it before creating another.'));
+        }
+        return;
+      }
       final useBonus = await pickStakeSource(context, stake);
       if (useBonus == null) {
         if (mounted) setState(() => busy = false);

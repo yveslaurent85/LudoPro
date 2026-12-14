@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
 import 'accounts.dart';
+import 'one_table.dart';
 import 'bonus_pick.dart';
 import 'online_players.dart';
 import 'balance_dialog.dart';
@@ -471,6 +472,13 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
     try {
       // Captures payantes : il faut aussi pouvoir payer au moins une capture.
       final nb = vsBots;
+      if (nb == 0 && await hasOpenRoom('games')) {
+        if (mounted) {
+          setState(() => error = tr('Tu as déjà une partie en attente sur ce jeu. Termine-la ou annule-la avant d\'en créer une autre.',
+              'You already have a waiting game for this game. Finish or cancel it before creating another.'));
+        }
+        return;
+      }
       final dbl = nb == 0 && teamMode && numPlayers == 4 && doubleSeat;
       final needCreate = stake * (dbl ? 2 : 1) + (nb == 0 && capturePay ? captureAmount : 0);
       bool? useBonus = false;
