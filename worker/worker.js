@@ -1213,7 +1213,7 @@ async function pushToUser(env, uid, title, body) {
 // n'agit que sur les multiplicateurs.
 
 const HL_DEFAULT_CFG = {
-  rtp: 90, rtpMin: 60, rtpMax: 97,
+  rtp: 97, rtpMin: 60, rtpMax: 97,
   minStake: 100, maxStake: 50000, maxWin: 500000, minOdds: 1.05,
   quick: [100, 250, 500, 1000, 2000, 5000],
   realEnabled: false, demoEnabled: true, suspended: false,
@@ -1243,7 +1243,9 @@ async function hlHmac(key, msg) {
 /** Mélange de Fisher-Yates vérifiable : flux HMAC-SHA256(graineServeur, graineClient:nonce:compteur),
  *  tirage par rejet (sans biais modulo). Le joueur peut le rejouer à la fin de la partie. */
 async function hlShuffle(serverSeed, clientSeed, nonce) {
-  const deck = Array.from({ length: 104 }, (_, i) => i); // 2 jeux de 52 cartes
+  // Tirages INDÉPENDANTS (équivalent à un nombre infini de jeux de 52 cartes) : chaque carte a toujours
+  // 1 chance sur 13 d'avoir une valeur donnée, quelles que soient les cartes déjà sorties.
+  const deck = new Array(104).fill(0);
   let buf = new Uint8Array(0);
   let pos = 0;
   let counter = 0;
@@ -1256,13 +1258,11 @@ async function hlShuffle(serverSeed, clientSeed, nonce) {
     pos += 4;
     return v;
   };
-  for (let i = deck.length - 1; i > 0; i--) {
-    const range = i + 1;
-    const limit = Math.floor(4294967296 / range) * range;
+  const limit = Math.floor(4294967296 / 52) * 52;
+  for (let i = 0; i < deck.length; i++) {
     let v;
     do { v = await next32(); } while (v >= limit);
-    const j = v % range;
-    [deck[i], deck[j]] = [deck[j], deck[i]];
+    deck[i] = v % 52;
   }
   return deck;
 }
@@ -1276,13 +1276,16 @@ async function hlShuffle(serverSeed, clientSeed, nonce) {
  *  sens STRICT (l'égalité perd) ; si n = 0, « ou égal » revient à « ÉGAL » seul (flag same).
  *  Cote = RTP ÷ probabilité, avec un plancher d'affichage (minOdds). Un choix dont p x cote >= 1 n'est jamais
  *  proposé : aucun choix ne peut être favorable au joueur. */
-function hlSide(n, T, N, rtp, minOdds, multC) {
+function hlSide(n, T, N, rtp, minOdds, multC, fair = false) {
   const tryW = (w, strict, same) => {
     if (N <= 0 || w <= 0 || w >= N) return null;
     const p = w / N;
-    const cote = Math.max((rtp / 100) / p, minOdds);
-    if (p * cote >= 1) return null;
-    return { avail: true, p, mult: Math.floor(multC * cote) / 100, cote, strict, same };
+    // Comme Spribe : la marge de la maison (RTP) s'applique UNE seule fois, à la 1re prédiction.
+    // Ensuite chaque étape est « juste » (cote = 1 / probabilité), donc le retour reste égal au RTP
+    // quel que soit le nombre de gains enchaînés.
+    const cote = fair ? Math.max(1 / p, minOdds) : Math.max((rtp / 100) / p, minOdds);
+    if (p * cote > 1 + 1e-9) return null;
+    return { avail: true, p, mult: Math.floor(multC * cote) / 100, multExact: multC * cote, cote, strict, same };
   };
   const inc = tryW(n + T, false, n === 0);
   if (inc) return inc;
@@ -1293,26 +1296,22 @@ function hlSide(n, T, N, rtp, minOdds, multC) {
   return { avail: false, p: N ? (n + T) / N : 0, mult: 0 };
 }
 
-function hlOdds(deck, idx, multC, rtp, minOdds = 1.05) {
+function hlOdds(deck, idx, multC, rtp, minOdds = 1.05, fair = false) {
   const cur = deck[idx] % 13;
-  let H = 0, L = 0, T = 0;
-  for (let i = idx + 1; i < deck.length; i++) {
-    const r = deck[i] % 13;
-    if (r > cur) H++; else if (r < cur) L++; else T++;
-  }
-  const N = H + L + T;
-  return { N, H, L, T, high: hlSide(H, T, N, rtp, minOdds, multC), low: hlSide(L, T, N, rtp, minOdds, multC) };
+  // 13 valeurs équiprobables (2 … A, l'As est la plus forte) : plus haut = 12 - cur, plus bas = cur, égal = 1.
+  const H = 12 - cur, L = cur, T = 1, N = 13;
+  return { N, H, L, T, high: hlSide(H, T, N, rtp, minOdds, multC, fair), low: hlSide(L, T, N, rtp, minOdds, multC, fair) };
 }
 
 /** Si la carte courante n'offre aucun choix (cotes sous la cote minimale), elle est passée et la
  *  carte suivante devient la carte courante. Règle fixe, indépendante du joueur : le paquet reste
  *  vérifiable. Renvoie les cotes de la carte courante. */
 function hlAdvance(g, deck) {
-  let o = hlOdds(deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05);
+  let o = hlOdds(deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05, g.steps > 0);
   while (!o.high.avail && !o.low.avail && g.idx < deck.length - 1) {
     g.idx += 1;
     g.cards = [...g.cards, deck[g.idx]].slice(-60);
-    o = hlOdds(deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05);
+    o = hlOdds(deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05, g.steps > 0);
   }
   return o;
 }
@@ -1328,11 +1327,11 @@ async function hlRead(tx, uid, id) {
 
 function hlView(g, sec, extra = {}) {
   const active = g.status === 'active';
-  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05) : null;
+  const o = active ? hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05, g.steps > 0) : null;
   const multC = g.multC;
   return {
     id: g.id, mode: g.mode, stake: g.stake, status: g.status, steps: g.steps, ties: g.ties,
-    mult: multC / 100, payout: Math.floor(g.stake * multC / 100), cards: g.cards,
+    mult: Math.floor(multC) / 100, payout: Math.floor(g.stake * multC / 100), cards: g.cards,
     current: sec.deck[g.idx], rtp: g.rtp, commit: g.commit, clientSeed: g.clientSeed,
     options: o ? { high: o.high, low: o.low, left: o.N } : null,
     canCash: active && g.steps >= 1,
@@ -1402,7 +1401,7 @@ function hlRtpRange(rtp, minOdds) {
   const avg = (safe) => {
     let sum = 0, cnt = 0;
     for (let r = 0; r < 13; r++) {
-      const H = 8 * (12 - r), L = 8 * r, T = 7, N = 103;
+      const H = 12 - r, L = r, T = 1, N = 13;
       const opts = [hlSide(H, T, N, rtp, minOdds, 100), hlSide(L, T, N, rtp, minOdds, 100)].filter((o) => o.avail);
       if (!opts.length) continue;
       opts.sort((a, b) => (safe ? b.p - a.p : a.p - b.p));
@@ -1504,7 +1503,7 @@ async function hiloPredict({ uid, data, env }) {
     const g = { ...gd, id };
     if (g.lastOp === opId && g.lastRes) return JSON.parse(g.lastRes);
     if (g.status !== 'active') throw new HttpError('failed-precondition', 'La partie est terminée.');
-    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05);
+    const o = hlOdds(sec.deck, g.idx, g.multC, g.rtp, g.minOdds || 1.05, g.steps > 0);
     const opt = o[choice];
     if (!opt.avail) throw new HttpError('failed-precondition', 'Ce choix est impossible avec les cartes restantes.');
     const bal = await hlBalances(tx, uid);
@@ -1518,13 +1517,13 @@ async function hiloPredict({ uid, data, env }) {
     const tie = nr === cur;
     const win = choice === 'high' ? (opt.strict ? nr > cur : nr >= cur) : (opt.strict ? nr < cur : nr <= cur);
     // Espérance de cette étape (probabilité x facteur de multiplicateur) : sert au RTP théorique réel.
-    g.theoD = (typeof g.theoD === 'number' ? g.theoD : 0) + g.stake * (g.multC / 100) * (opt.p * ((opt.mult * 100) / g.multC) - 1);
+    g.theoD = (typeof g.theoD === 'number' ? g.theoD : 0) + g.stake * (g.multC / 100) * (opt.p * opt.cote - 1);
     g.preds += 1;
     if (tie) g.ties += 1;
     if (win) {
       event = 'win';
       g.steps += 1;
-      g.multC = Math.round(opt.mult * 100);
+      g.multC = opt.multExact; // multiplicateur exact (pas arrondi à chaque étape)
     } else {
       event = 'lose';
     }
