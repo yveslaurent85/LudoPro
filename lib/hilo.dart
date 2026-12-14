@@ -860,12 +860,12 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
                 'Right call: your multiplier grows, you can CASH OUT or continue. Wrong call: the stake is lost.')),
             _rule(tr('Égalité (même valeur) : la prédiction est gagnée, que tu aies choisi HIGH ou LOW.',
                 'Tie (same value): the prediction is won, whether you picked HIGH or LOW.')),
-            _rule(tr('Sabot de 104 cartes (2 jeux de 52), tirage sans remise. Les cotes sont recalculées après chaque carte d\'après les cartes restantes.',
-                '104-card shoe (2 decks of 52), drawn without replacement. Odds are recalculated after every card from the remaining cards.')),
+            _rule(tr('Chaque carte est tirée indépendamment (comme avec un nombre infini de jeux de 52 cartes) : 13 valeurs équiprobables, de 2 à As (l\'As est la plus forte). Les cotes ne changent pas avec les cartes déjà sorties.',
+                'Every card is drawn independently (like an infinite number of 52-card decks): 13 equally likely values, from 2 to Ace (Ace is highest). Odds do not change with cards already drawn.')),
             _rule(tr('Retour au joueur (RTP) : ${_rtpText(rtp)}. Il agit sur les multiplicateurs, jamais sur les tirages. Le multiplicateur affiché est toujours celui qui sera payé.',
                 'Return to player (RTP): ${_rtpText(rtp)}. It shapes the multipliers, never the draws. The shown multiplier is always the one paid.')),
-            _rule(tr('Cote = RTP ÷ probabilité de gagner (calculée sur les cartes restantes). Un choix trop probable (cote sous ${_dbl(_cfg['minOdds'], 1.05).toStringAsFixed(2)}x) ou certain n\'est pas proposé. Plus tu enchaînes de gains avant d\'encaisser, plus le retour moyen baisse.',
-                'Odds = RTP ÷ win probability (from the remaining cards). A choice that is too likely (odds below ${_dbl(_cfg['minOdds'], 1.05).toStringAsFixed(2)}x) or certain is not offered. The more wins you chain before cashing out, the lower the average return.')),
+            _rule(tr('Cote = 1 ÷ probabilité de gagner. La marge de la maison (RTP) s\'applique une seule fois, à la 1re prédiction : ensuite chaque gain multiplie ton gain par 1 ÷ probabilité, donc le retour reste le même, quel que soit le nombre de gains enchaînés.',
+                'Odds = 1 ÷ win probability. The house margin (RTP) applies once, on the first prediction: after that each win multiplies your winnings by 1 ÷ probability, so the return stays the same however many wins you chain.')),
             _rule(tr('Gain maximal par partie : ${Wallet.format(_int(_cfg['maxWin']))}. Mises : ${Wallet.format(_min)} à ${Wallet.format(_max)}.',
                 'Maximum win per game: ${Wallet.format(_int(_cfg['maxWin']))}. Stakes: ${Wallet.format(_min)} to ${Wallet.format(_max)}.')),
             const Divider(color: Colors.white12, height: 28),
@@ -900,16 +900,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
   /// « de 69 % à 92 % » (selon la prudence du joueur) ; cible du paramétrage entre parenthèses.
   String _rtpText(double rtp) {
     String f(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(1);
-    final r = _cfg['rtpRange'];
-    if (r is Map && (_dbl(r['high']) - _dbl(r['low'])).abs() < 1.5) {
-      return tr('${f(rtp)} % sur une prédiction (il baisse si tu enchaînes les gains avant d\'encaisser)',
-          '${f(rtp)}% on a single prediction (it drops as you chain wins before cashing out)');
-    }
-    if (r is Map) {
-      return tr('de ${f(_dbl(r['low']))} % à ${f(_dbl(r['high']))} % sur une prédiction, selon que tu choisis l\'option risquée ou la plus probable (cible ${f(rtp)} %)',
-          'from ${f(_dbl(r['low']))}% to ${f(_dbl(r['high']))}% on a single prediction, depending on whether you pick the risky or the likeliest option (target ${f(rtp)}%)');
-    }
-    return '${f(rtp)} %';
+    return tr('${f(rtp)} % (constant, même si tu enchaînes les gains)', '${f(rtp)}% (constant, even if you chain wins)');
   }
 
   Widget _rule(String t) => Padding(
