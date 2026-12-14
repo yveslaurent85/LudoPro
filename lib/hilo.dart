@@ -512,12 +512,13 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
               child: GestureDetector(
                 onTap: _reroll,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18), border: Border.all(color: _kGold2)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.autorenew, color: _kGold, size: 16),
-                    const SizedBox(width: 6),
-                    Text(tr('Changer de carte', 'New card'), style: const TextStyle(color: _kGold, fontSize: 12, fontWeight: FontWeight.w800)),
+                  // Comme sur Spribe : une simple icône (flèche circulaire + carte), sans texte.
+                  child: Row(mainAxisSize: MainAxisSize.min, children: const [
+                    Icon(Icons.autorenew, color: _kGold, size: 16),
+                    SizedBox(width: 4),
+                    Icon(Icons.style_outlined, color: _kGold, size: 16),
                   ]),
                 ),
               ),
@@ -852,8 +853,8 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
             const SizedBox(height: 10),
             _rule(tr('Choisis ta mise puis lance la partie : une première carte est montrée.',
                 'Pick your stake and start: a first card is shown.')),
-            _rule(tr('La dernière carte reste sur la table pour la partie suivante (encaissement ou perte). « Changer de carte » en tire une nouvelle.',
-                'The last card stays on the table for the next game (cash-out or loss). “New card” draws another one.')),
+            _rule(tr('La dernière carte reste sur la table pour la partie suivante (encaissement ou perte). L'icône ↻ sous la carte en tire une nouvelle.',
+                'The last card stays on the table for the next game (cash-out or loss). The ↻ icon under the card draws another one.')),
             _rule(tr('Prédis si la prochaine carte sera HIGH ou égale (plus forte ou de même valeur) ou LOW ou égale (plus faible ou de même valeur). Ordre : 2 la plus faible … As la plus forte.',
                 'Predict whether the next card is HIGH or same (higher or equal value) or LOW or same (lower or equal). Order: 2 lowest … Ace highest.')),
             _rule(tr('Bonne prédiction : ton multiplicateur augmente, tu peux ENCAISSER ou continuer. Mauvaise prédiction : la mise est perdue.',
