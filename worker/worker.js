@@ -1005,6 +1005,38 @@ async function referralInfo({ uid, data, env }) {
   return { ...info, referrals, percent: referralPercentFor(referrals), tiers };
 }
 
+/** Mes filleuls et l'avancement de leur prime CPA. */
+async function referralList({ uid, env }) {
+  const list = await queryDocs(env, 'users', eqFilter('referrerUid', uid), 200);
+  const now = Date.now();
+  const items = list.map((u) => {
+    let since = 0;
+    for (const k of ['createdAt', 'referredAt']) {
+      if (typeof u[k] === 'string') { const t = Date.parse(u[k]); if (t > 0) { since = t; break; } }
+    }
+    const end = since ? since + CPA_DAYS * 86400000 : 0;
+    let status = 'pending';
+    if (u.cpaPaid === true) status = 'confirmed';
+    else if (end && now > end) status = 'expired';
+    return {
+      name: tournName(u),
+      status,
+      recharged: u.firstDep !== undefined,
+      wagered: Math.max(0, intOr(u.cpaWagered, 0)),
+      daysLeft: end ? Math.max(0, Math.ceil((end - now) / 86400000)) : 0,
+      since,
+    };
+  }).sort((a, b) => b.since - a.since);
+  const pending = items.filter((i) => i.status === 'pending').length;
+  return {
+    items: items.map(({ since, ...r }) => r),
+    total: items.length,
+    confirmed: items.filter((i) => i.status === 'confirmed').length,
+    pending,
+    pendingAmount: pending * CPA_AMOUNT,
+  };
+}
+
 /** Paie la mise. Salle pleine + tout le monde a payé (+ binômes formés en
  *  équipe) : la partie démarre. */
 async function payStake({ uid, data, env }) {
@@ -9011,8 +9043,8 @@ async function cardsCreate({ uid, data, env }) {
   const maxPlayers = Math.min(game === 'fapfap' || game === 'tchek' ? 4 : game === 'anticote' ? 5 : 6, Math.max(2, intOr(data.maxPlayers, 4)));
   const esc = stake * (isEsc2(game) ? 2 : 1); // 2 x M bloqués
   const open = await queryDocs(env, 'cards', eqFilter('hostUid', uid), 100);
-  if (open.filter((g) => g.status === 'waiting').length >= CARDS_MAX_OPEN_PER_HOST) {
-    throw new HttpError('failed-precondition', `Tu as déjà ${CARDS_MAX_OPEN_PER_HOST} salles ouvertes.`);
+  if (open.some((g) => g.status === 'waiting' && g.game === game)) {
+    throw new HttpError('failed-precondition', 'Tu as déjà une partie en attente sur ce jeu. Termine-la ou annule-la avant d\'en créer une autre.');
   }
   const id = newGameId();
   const fapLoc0 = isFl(game) && maxPlayers >= 3 ? fapLoc(data) : null; // position obligatoire à 3-4 joueurs (pas à 2)
@@ -12418,6 +12450,7 @@ const HANDLERS = {
   ensureWallet,
   applyPromo,
   referralInfo,
+  referralList,
   profileSave,
   roomPresence,
   payStake,
