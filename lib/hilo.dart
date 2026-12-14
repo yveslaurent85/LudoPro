@@ -853,7 +853,7 @@ class _HiLoPageState extends State<HiLoPage> with SingleTickerProviderStateMixin
             const SizedBox(height: 10),
             _rule(tr('Choisis ta mise puis lance la partie : une première carte est montrée.',
                 'Pick your stake and start: a first card is shown.')),
-            _rule(tr('La dernière carte reste sur la table pour la partie suivante (encaissement ou perte). L'icône ↻ sous la carte en tire une nouvelle.',
+            _rule(tr('La dernière carte reste sur la table pour la partie suivante (encaissement ou perte). L\'icône ↻ sous la carte en tire une nouvelle.',
                 'The last card stays on the table for the next game (cash-out or loss). The ↻ icon under the card draws another one.')),
             _rule(tr('Prédis si la prochaine carte sera HIGH ou égale (plus forte ou de même valeur) ou LOW ou égale (plus faible ou de même valeur). Ordre : 2 la plus faible … As la plus forte.',
                 'Predict whether the next card is HIGH or same (higher or equal value) or LOW or same (lower or equal). Order: 2 lowest … Ace highest.')),
