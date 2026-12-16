@@ -12150,6 +12150,7 @@ function kvpDanger(c, cur, abs, safe) {
       if (q < 0 || q >= 51) continue;
       const dist = ((abs - (LUDO_START[o] + q) % 52) + 52) % 52;
       if (dist >= 1 && dist <= 6 && !seen.has(dist)) { seen.add(dist); p += 1 / 6; }
+      else if (dist >= 7 && dist <= 12 && !seen.has(dist)) { seen.add(dist); p += 1 / 36; } // un 6 puis le complément
     }
   }
   return Math.min(1, p);
@@ -12193,13 +12194,13 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
         }
         if (exposed && !ludoIsBlock(c, cur, np)) {
           // risque réel de capture au prochain tour (nombre d'adversaires à portée) × valeur du pion
-          s -= kvpDanger(c, cur, abs, safe) * (35 + np * 0.9 + caut * 0.4);
+          s -= kvpDanger(c, cur, abs, safe) * 2 * (40 + np * 1.3 + caut * 0.5);
         }
         if (old[i] >= 0 && old[i] < 51) {
           // quitter une case menacée est un bonus proportionnel au danger évité
           const ab0 = (LUDO_START[cur] + old[i]) % 52;
           const before = kvpDanger(d, cur, ab0, safe);
-          s += before * (20 + old[i] * 0.6);
+          s += before * 2 * (25 + old[i] * 0.9);
         }
         // menace : se placer 1 à 6 cases derrière un adversaire isolé prépare une capture
         for (const o of ludoColors(c)) {
@@ -12389,7 +12390,17 @@ async function kvpTickDD({ uid, data, env }) {
   return { ok: true, act: 'next' };
 }
 
-async function kvpTick({ uid, data, env }) {
+async function kvpTick(args) {
+  try {
+    return await kvpTickInner(args);
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    console.error('kvpTick', e && e.stack);
+    throw new HttpError('internal', 'Erreur bot : ' + String((e && e.message) || e).slice(0, 120));
+  }
+}
+
+async function kvpTickInner({ uid, data, env }) {
   if (data && data.col === 'deuxdes') return kvpTickDD({ uid, data, env });
   const gameId = idOf(data);
   const d = await readDoc(env, `games/${gameId}`);
@@ -12421,7 +12432,13 @@ async function kvpTick({ uid, data, env }) {
     return { ok: true, act: 'pass' };
   }
   const cfg = await kvpConfig(env);
-  const pawn = kvpPickMove(d, cur, prof, 0); // toujours le meilleur coup
+  let pawn;
+  try {
+    pawn = kvpPickMove(d, cur, prof, 0); // toujours le meilleur coup
+  } catch (e) {
+    console.error('kvpPickMove', e && e.stack);
+    pawn = ludoLegal(d, cur, dv)[0]; // jamais bloqué : on joue le premier coup légal
+  }
   await ludoAct({ uid: botUid, data: { ...base, act: 'move', pawn }, env });
   return { ok: true, act: 'move' };
 }
