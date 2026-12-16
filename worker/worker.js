@@ -11703,7 +11703,7 @@ const KVP_THINK_MS = 650; // délai entre deux actions d'un bot
 const isBotUid = (u) => typeof u === 'string' && u.startsWith('bot_');
 
 // Interrupteur général des bots (mode gratuit : économie de lectures Firestore). Passer à false pour les réactiver.
-const KVP_MASTER_OFF = true;
+const KVP_MASTER_OFF = false;
 
 async function kvpConfig(env) {
   const c = (await readDoc(env, 'app/kvp')) || {};
@@ -11981,7 +11981,6 @@ async function kvpHostMore(env) {
   const WANT = [
     { key: 'deuxdes', col: 'deuxdes', game: '', n: 2 },
     { key: 'tiah', col: 'cards', game: 'tiah', n: 2 },
-    { key: 'boubayah', col: 'cards', game: 'boubayah', n: 2 },
   ];
   const now = Date.now();
   let made = 0;
@@ -12139,6 +12138,23 @@ async function kvpFillTables(env) {
   return n;
 }
 
+/** Risque (0..1) qu'un pion de `cur` posé sur la case absolue `abs` soit capturé au prochain tour adverse :
+ *  chaque adversaire placé 1 à 6 cases derrière a 1 chance sur 6 (et un 6 relance). Une case sûre ou un bloc = 0. */
+function kvpDanger(c, cur, abs, safe) {
+  if (safe.has(abs)) return 0;
+  let p = 0;
+  for (const o of ludoColors(c)) {
+    if (o === cur || ludoIsMate(c, o, cur)) continue;
+    const seen = new Set();
+    for (const q of ludoPawns(c, o)) {
+      if (q < 0 || q >= 51) continue;
+      const dist = ((abs - (LUDO_START[o] + q) % 52) + 52) % 52;
+      if (dist >= 1 && dist <= 6 && !seen.has(dist)) { seen.add(dist); p += 1 / 6; }
+    }
+  }
+  return Math.min(1, p);
+}
+
 /** Choix du pion par un bot, selon son profil (agressivité / prudence). */
 function kvpPickMove(d, cur, prof, blunder = 0) {
   const aggr = intOr(prof && prof.aggression, 50);
@@ -12175,8 +12191,26 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
             if (q >= 0 && q < 51 && ((abs - (LUDO_START[o] + q) % 52 + 52) % 52) >= 1 && ((abs - (LUDO_START[o] + q) % 52 + 52) % 52) <= 6) exposed = true;
           }
         }
-        if (exposed && !ludoIsBlock(c, cur, np)) s -= 30 + caut * 0.6; // ne jamais s'exposer inutilement
-        if (old[i] >= 0 && old[i] < 51) { /* quitter une case menacée est un bonus */ const ab0 = (LUDO_START[cur] + old[i]) % 52; if (!safe.has(ab0)) s += 8; }
+        if (exposed && !ludoIsBlock(c, cur, np)) {
+          // risque réel de capture au prochain tour (nombre d'adversaires à portée) × valeur du pion
+          s -= kvpDanger(c, cur, abs, safe) * (35 + np * 0.9 + caut * 0.4);
+        }
+        if (old[i] >= 0 && old[i] < 51) {
+          // quitter une case menacée est un bonus proportionnel au danger évité
+          const ab0 = (LUDO_START[cur] + old[i]) % 52;
+          const before = kvpDanger(d, cur, ab0, safe);
+          s += before * (20 + old[i] * 0.6);
+        }
+        // menace : se placer 1 à 6 cases derrière un adversaire isolé prépare une capture
+        for (const o of ludoColors(c)) {
+          if (o === cur || ludoIsMate(c, o, cur)) continue;
+          for (const q of ludoPawns(c, o)) {
+            if (q < 0 || q >= 51) continue;
+            const ao = (LUDO_START[o] + q) % 52;
+            const gap = ((ao - abs) + 52) % 52;
+            if (gap >= 1 && gap <= 6 && !safe.has(ao)) s += 3 + aggr * 0.05;
+          }
+        }
       }
     }
     s += Math.random() * 2; // à égalité seulement
@@ -12193,7 +12227,7 @@ function kvpPickMove(d, cur, prof, blunder = 0) {
 /** Fait jouer UNE action au bot dont c'est le tour (appelé par les joueurs de la table). */
 
 // ---- Joueurs virtuels : jeux de cartes (Fap-Fap, Tiah, Anti-Cote) -------------------------
-const KVP_CARDS_GAMES = ['tiah', 'boubayah', 'fapfap', 'anticote', 'tchek']; // jeux de cartes où les bots jouent
+const KVP_CARDS_GAMES = ['tiah']; // jeux de cartes où les bots jouent
 
 /** Un bot rejoint une salle de cartes en attente (mise réelle <= maxStake, mise financée par Katika). */
 async function kvpFillCards(env, gameId) {
