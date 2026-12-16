@@ -4666,6 +4666,41 @@ function assertProfileDone(u) {
   }
 }
 
+/** Numéro enregistré du joueur : seul numéro vers lequel un retrait est possible. */
+function registeredPhone(u) {
+  return normPhone(u && u.payoutPhone) || normPhone(u && u.profPhone) || '';
+}
+
+/** Un numéro ne peut servir qu'à un seul compte (anti multi-comptes). */
+async function assertPhoneFree(env, uid, phone) {
+  const [a, b] = await Promise.all([
+    queryDocs(env, 'users', eqFilter('payoutPhone', phone), 3),
+    queryDocs(env, 'users', eqFilter('profPhone', phone), 3),
+  ]);
+  const other = [...a, ...b].find((u) => idOf(u) !== uid);
+  if (other) throw new HttpError('already-exists', 'Ce numéro est déjà utilisé par un autre compte.');
+}
+
+/** Inscription : enregistre le numéro de téléphone. Il devient le seul numéro de retrait et ne change plus. */
+async function signupPhone({ uid, data, env }) {
+  const phone = normPhone(data.phone);
+  if (!phone) throw new HttpError('invalid-argument', 'Numéro de téléphone invalide (ex : 690000000).');
+  const me0 = await readDoc(env, `users/${uid}`);
+  const reg0 = registeredPhone(me0);
+  if (reg0) {
+    if (reg0 === phone) return { ok: true, phone };
+    throw new HttpError('failed-precondition', 'Ton numéro est déjà enregistré et ne peut plus être modifié.');
+  }
+  await assertPhoneFree(env, uid, phone);
+  await runTx(env, async (tx) => {
+    const me = await tx.get(`users/${uid}`);
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    if (registeredPhone(me)) throw new HttpError('failed-precondition', 'Ton numéro est déjà enregistré et ne peut plus être modifié.');
+    tx.write(`users/${uid}`, { set: { payoutPhone: phone, profPhone: phone } });
+  });
+  return { ok: true, phone };
+}
+
 /** Enregistre le profil du joueur (obligatoire avant tout retrait). */
 async function profileSave({ uid, data, env }) {
   const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
@@ -4686,15 +4721,32 @@ async function profileSave({ uid, data, env }) {
   if (age > 110) throw new HttpError('invalid-argument', 'Date de naissance invalide.');
   const phone = normPhone(data.phone);
   if (!phone) throw new HttpError('invalid-argument', 'Numéro de téléphone invalide (ex : 690000000).');
+  const me0 = await readDoc(env, `users/${uid}`);
+  const reg0 = registeredPhone(me0);
+  if (reg0 && reg0 !== phone) {
+    throw new HttpError('failed-precondition', 'Ton numéro est celui de ton inscription : il ne peut pas être modifié.');
+  }
+  if (!reg0) await assertPhoneFree(env, uid, phone);
   await runTx(env, async (tx) => {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    const reg = registeredPhone(me);
+    if (reg && reg !== phone) throw new HttpError('failed-precondition', 'Ton numéro est celui de ton inscription : il ne peut pas être modifié.');
     tx.write(`users/${uid}`, {
-      set: { profLast: last, profFirst: first, profBirth: String(data.birthDate), profPhone: phone, profileDone: true },
+      set: { profLast: last, profFirst: first, profBirth: String(data.birthDate), profPhone: phone, payoutPhone: phone, profileDone: true },
       serverTime: ['profileAt'],
     });
   });
   return { ok: true };
+}
+
+/** Les retraits ne partent que vers le numéro enregistré à l'inscription. */
+function assertRegisteredPhone(u, phone) {
+  const reg = registeredPhone(u);
+  if (!reg) throw new HttpError('failed-precondition', 'Enregistre d\'abord ton numéro de téléphone (Wallet → Mon profil).');
+  if (reg !== phone) {
+    throw new HttpError('failed-precondition', 'Les retraits se font uniquement vers le numéro enregistré à ton inscription (' + reg.slice(3) + ').');
+  }
 }
 
 function assertWagerDone(u) {
@@ -5853,6 +5905,7 @@ async function manualWithdrawRequest({ uid, data, env }) {
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
     if (balanceOf(me) < tokens) throw new HttpError('failed-precondition', 'Solde insuffisant.');
     assertProfileDone(me);
+    assertRegisteredPhone(me, phone);
     assertWagerDone(me);
     tx.write(`users/${uid}`, { incr: { balance: -tokens } });
     tx.write(`manualWithdrawals/${id}`, {
@@ -6593,6 +6646,7 @@ async function sebpayWithdrawRequest({ uid, data, env }) {
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
     if (balanceOf(me) < tokens) throw new HttpError('failed-precondition', 'Solde insuffisant.');
     assertProfileDone(me);
+    assertRegisteredPhone(me, phone);
     assertWagerDone(me);
     pseudo = typeof me.pseudo === 'string' ? me.pseudo : '';
     tx.write(`users/${uid}`, { incr: { balance: -tokens } });
@@ -12449,6 +12503,7 @@ const HANDLERS = {
   ensureWallet,
   applyPromo,
   referralInfo,
+  signupPhone,
   referralList,
   profileSave,
   roomPresence,
