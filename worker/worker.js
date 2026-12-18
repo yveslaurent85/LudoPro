@@ -11703,7 +11703,7 @@ const KVP_THINK_MS = 650; // délai entre deux actions d'un bot
 const isBotUid = (u) => typeof u === 'string' && u.startsWith('bot_');
 
 // Interrupteur général des bots (mode gratuit : économie de lectures Firestore). Passer à false pour les réactiver.
-const KVP_MASTER_OFF = false;
+const KVP_MASTER_OFF = true;
 
 async function kvpConfig(env) {
   const c = (await readDoc(env, 'app/kvp')) || {};
