@@ -25,7 +25,7 @@
     html, body { margin: 0; height: 100%; background: #061A66; }
     /* Écran de chargement : fond bleu et rond qui tourne, caché dès que l'appli s'affiche. */
     #katika-boot {
-      position: fixed; inset: 0; z-index: 0;
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; z-index: 0; box-sizing: border-box; padding: 0 16px; text-align: center;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       background: linear-gradient(180deg, #1F5BFF 0%, #0B2FA6 55%, #061A66 100%);
       color: #FFC21A; font: italic 900 38px Roboto, Arial, sans-serif; letter-spacing: 1px;
@@ -60,18 +60,25 @@
       position: fixed; top: calc(env(safe-area-inset-top, 0px) + 70px); right: 18px; left: auto; z-index: 2147483000;
       width: 40px; height: 40px; border-radius: 50%; border: 2px solid #FFC21A;
       background: rgba(6, 26, 102, 0.9); color: #FFC21A; cursor: pointer; padding: 0;
-      display: flex; align-items: center; justify-content: center; opacity: 1;
+      display: none; align-items: center; justify-content: center; opacity: 1;
       box-shadow: 0 2px 8px rgba(0,0,0,0.45);
       -webkit-tap-highlight-color: transparent;
     }
     #katika-mu.off { color: #FF8A80; border-color: #FF8A80; }
     #katika-mu:hover { opacity: 1; }
     #katika-mu svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    #katika-boot .warn {
+      display: none; margin-top: 18px; max-width: 320px; color: #fff; font: 500 15px/1.4 Roboto, Arial, sans-serif; font-style: normal;
+    }
+    #katika-boot .warn button {
+      margin-top: 12px; padding: 10px 22px; border: 0; border-radius: 22px; background: #FFC21A; color: #061A66;
+      font: 800 16px Roboto, Arial, sans-serif; cursor: pointer;
+    }
     @keyframes katika-spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
-  <div id="katika-boot"><div>Ludo Prestige</div><div class="bar"><i id="katika-bar"></i></div><div class="pct" id="katika-pct">Chargement 0 %</div></div>
+  <div id="katika-boot"><div>Ludo Prestige</div><div class="bar"><i id="katika-bar"></i></div><div class="pct" id="katika-pct">Chargement 0 %</div><div class="warn" id="katika-warn"></div></div>
   <script>
     // Pourcentage de chargement : progression estimée (rapide au début, elle ralentit vers 95 %) ;
     // 100 % dès que l'appli s'affiche.
@@ -106,7 +113,29 @@
         }
       });
       mo.observe(document.documentElement, { childList: true, subtree: true });
-      setTimeout(finish, 45000);
+      // Si l'appli ne démarre pas (vieux téléphone, réseau lent) : on le dit au lieu de rester bloqué à 94 %.
+      var warn = document.getElementById('katika-warn');
+      function showWarn(msg) {
+        if (done || !warn) return;
+        warn.innerHTML = msg + '<br><button type="button" onclick="location.reload()">Réessayer</button>';
+        warn.style.display = 'block';
+      }
+      var tips = 'Vérifie ta connexion, puis mets à jour Google Chrome (Play Store) ou ouvre le site dans Chrome. ';
+      setTimeout(function () { showWarn('Le chargement est lent… ' + tips); }, 25000);
+      setTimeout(function () { showWarn('L\'appli ne démarre pas sur ce téléphone. ' + tips); }, 50000);
+      // Navigateur trop ancien : message immédiat.
+      try {
+        var cv = document.createElement('canvas');
+        var gl = cv.getContext('webgl') || cv.getContext('experimental-webgl');
+        if (typeof WebAssembly !== 'object' || !gl) {
+          setTimeout(function () { showWarn('Ce navigateur est trop ancien pour Ludo Prestige. ' + tips); }, 1500);
+        }
+      } catch (e) {}
+      window.addEventListener('error', function (ev) {
+        if (!done && ev && ev.message && !/ResizeObserver/.test(ev.message)) {
+          setTimeout(function () { showWarn('Une erreur empêche le démarrage. ' + tips); }, 8000);
+        }
+      });
     })();
   </script>
   <button id="katika-fs" type="button" aria-label="Plein écran" title="Plein écran"></button>
@@ -132,47 +161,6 @@
       // Déjà installée comme application : elle est déjà en plein écran, inutile d'afficher le bouton.
       var standalone = window.matchMedia && window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
       if (!standalone) { paint(); b.style.display = 'flex'; }
-    })();
-  </script>
-  <button id="katika-mu" type="button" aria-label="Musique" title="Musique"></button>
-  <script>
-    // Musique de Katika : démarre au premier toucher (exigence des navigateurs), bouton pour l'arrêter / la relancer.
-    (function () {
-      var b = document.getElementById('katika-mu');
-      var on = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
-      var off = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path d="M3 3l18 18"/></svg>';
-      var a = null, wanted = true, started = false;
-      try { wanted = localStorage.getItem('katika-music') !== 'off'; } catch (e) {}
-      function paint() { var isOn = (wanted && a && !a.paused) || (wanted && !started); b.innerHTML = isOn ? on : off; b.className = isOn ? '' : 'off'; b.title = wanted ? 'Arrêter la musique' : 'Lancer la musique'; }
-      function ensure() {
-        if (a) return a;
-        a = new Audio('katika-music.mp3?v=3'); a.loop = true; a.volume = 0.35; a.preload = 'auto';
-        return a;
-      }
-      function play() { try { var p = ensure().play(); started = true; if (p && p.catch) p.catch(function () { started = false; }); } catch (e) {} paint(); }
-      function stop() { if (a) a.pause(); paint(); }
-      b.addEventListener('click', function (ev) {
-        ev.stopPropagation();
-        wanted = !wanted;
-        try { localStorage.setItem('katika-music', wanted ? 'on' : 'off'); } catch (e) {}
-        if (wanted) play(); else stop();
-      });
-      function first() {
-        if (started) return;
-        if (wanted) play();
-      }
-      ['pointerdown', 'keydown', 'touchstart'].forEach(function (n) {
-        window.addEventListener(n, function once(e) {
-          if (e.target === b || (b.contains && b.contains(e.target))) return;
-          first();
-          if (started) window.removeEventListener(n, once, true);
-        }, true);
-      });
-      document.addEventListener('visibilitychange', function () {
-        if (!a || !wanted) return;
-        if (document.hidden) a.pause(); else if (started) { try { a.play(); } catch (e) {} }
-      });
-      paint();
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
