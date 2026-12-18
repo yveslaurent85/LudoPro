@@ -34,7 +34,7 @@ jobs:
         run: flutter create . --platforms=web --project-name katika
 
       - name: Compiler Katika Web
-        run: flutter build web --release --base-href /jouer/
+        run: flutter build web --release --base-href /jouer/ --no-web-resources-cdn
 
       - name: Ajouter le fichier des notifications
         run: cp web_extra/firebase-messaging-sw.js build/web/firebase-messaging-sw.js
@@ -48,7 +48,17 @@ jobs:
       - name: Publier sur le site
         if: env.SITE_TOKEN != ''
         run: |
-          git clone https://x-access-token:${SITE_TOKEN}@github.com/yveslaurent85/katikagames-web.git site
+          # Le clonage est repris jusqu'à 5 fois (GitHub répond parfois trop lentement).
+          export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=40
+          for c in 1 2 3 4 5; do
+            rm -rf site
+            if timeout 120 git clone --depth 1 https://x-access-token:${SITE_TOKEN}@github.com/yveslaurent85/katikagames-web.git site; then
+              break
+            fi
+            echo "Clonage échoué (essai $c), nouvelle tentative…"
+            if [ "$c" = "5" ]; then exit 1; fi
+            sleep 20
+          done
           cd site
           git config user.name "katika-bot"
           git config user.email "bot@katika.local"
