@@ -1220,6 +1220,8 @@ const HL_DEFAULT_CFG = {
 };
 const HL_DEMO_START = 10000;
 
+// Interrupteur général : true = Hi-Lo désactivé pour tout le monde.
+const HILO_OFF = true;
 async function hlCfg(env) {
   const c = (await readDoc(env, 'hiloConfig/main')) || {};
   const cfg = { ...HL_DEFAULT_CFG };
@@ -1229,6 +1231,7 @@ async function hlCfg(env) {
   if (Array.isArray(c.quick) && c.quick.length) cfg.quick = c.quick.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
   for (const k of ['realEnabled', 'demoEnabled', 'suspended']) if (typeof c[k] === 'boolean') cfg[k] = c[k];
   cfg.rtp = Math.min(cfg.rtpMax, Math.max(cfg.rtpMin, cfg.rtp));
+  if (HILO_OFF) cfg.suspended = true;
   return cfg;
 }
 
