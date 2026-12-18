@@ -4679,3 +4679,16 @@ class _DDuelScoreState extends State<_DDuelScore> {
     );
   }
 }
+
+/// Entrées publiques (listes « Présentiel » et « En ligne » de l'accueil).
+class DamierLocalEntry extends StatelessWidget {
+  const DamierLocalEntry({super.key});
+  @override
+  Widget build(BuildContext context) => const _DamierLocalSetup();
+}
+
+class DamierOnlineEntry extends StatelessWidget {
+  const DamierOnlineEntry({super.key});
+  @override
+  Widget build(BuildContext context) => const _DamierHub();
+}

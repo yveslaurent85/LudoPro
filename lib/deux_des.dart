@@ -2508,3 +2508,16 @@ class _OnlineRoomState extends State<_OnlineRoom> {
     );
   }
 }
+
+/// Entrées publiques (listes « Présentiel » et « En ligne » de l'accueil).
+class DeuxDesLocalEntry extends StatelessWidget {
+  const DeuxDesLocalEntry({super.key});
+  @override
+  Widget build(BuildContext context) => const _LocalSetup();
+}
+
+class DeuxDesOnlineEntry extends StatelessWidget {
+  const DeuxDesOnlineEntry({super.key});
+  @override
+  Widget build(BuildContext context) => const _OnlineHub();
+}
