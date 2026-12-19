@@ -6038,6 +6038,19 @@ function smsNorm(s) {
  *  Your new balance: 129 XAF. Fee was 1 XAF. Financial Transaction Id: 20084194607. External Transaction Id: -. » */
 function smsParse(text) {
   const t = String(text || '').replace(/\s+/g, ' ');
+  // Orange Money, paiement marchand reçu : « Paiement reussi par YVES. Reference de la transaction: SM261219.1121.D83737,
+  // Montant net credite: 500 FCFA Nouveau solde: 500.60 FCFA. » (pas de numéro du payeur dans ce SMS)
+  if (/paiement r[ée]ussi par/i.test(t)) {
+    const pa = t.match(/montant net cr[ée]dit[ée]e?\s*:?\s*([\d][\d\s.,]*?)\s*(?:XAF|FCFA|F\s?CFA)/i);
+    let pamount = -1;
+    if (pa) {
+      const raw = pa[1].trim();
+      const dec = raw.match(/^(\d+)[.,]\d{1,2}$/);
+      pamount = dec ? parseInt(dec[1], 10) : parseInt(raw.replace(/[\s.,]/g, ''), 10);
+    }
+    const px = t.match(/r[ée]f[ée]rence de la transaction\s*:?\s*([A-Z0-9.]{6,30})/i);
+    return { amount: pamount, txId: px ? px[1].replace(/\.$/, '') : '', phone: '' };
+  }
   // Orange Money : « Succes du paiement du commercant abonne de 696999101 NOM a 659738933 NOM. Les details sont les suivants:
   // montant de la transaction: 500 FCFA, ID de transaction: SM261124.1651.C58752, frais: 0 FCFA … »
   if (/succ[eè]s du paiement/i.test(t)) {
