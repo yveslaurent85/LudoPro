@@ -964,44 +964,100 @@ Widget _dClockPicker({
   required ValueChanged<int> onInc,
   String labelMe = '',
   String labelOpp = '',
-}) {
-  final me = labelMe.isEmpty ? tr('Mon temps', 'My time') : labelMe;
-  final opp =
-      labelOpp.isEmpty ? tr("Temps de l'adversaire", "Opponent's time") : labelOpp;
-  Widget minutes(int cur, ValueChanged<int> on) => Wrap(
-        spacing: 8,
-        children: [
-          for (int m = 1; m <= 10; m++)
-            ChoiceChip(
-              label: Text('$m min'),
-              selected: cur == m,
-              selectedColor: _dGold,
-              onSelected: (_) => on(m),
-            ),
-        ],
+}) =>
+    _DClockPicker(
+      timeMin: timeMin,
+      timeOpp: timeOpp,
+      incSec: incSec,
+      onMin: onMin,
+      onOpp: onOpp,
+      onInc: onInc,
+      labelOpp: labelOpp,
+    );
+
+class _DClockPicker extends StatefulWidget {
+  const _DClockPicker({
+    required this.timeMin,
+    required this.timeOpp,
+    required this.incSec,
+    required this.onMin,
+    required this.onOpp,
+    required this.onInc,
+    this.labelOpp = '',
+  });
+
+  final int timeMin, timeOpp, incSec;
+  final ValueChanged<int> onMin, onOpp, onInc;
+  final String labelOpp;
+
+  @override
+  State<_DClockPicker> createState() => _DClockPickerState();
+}
+
+class _DClockPickerState extends State<_DClockPicker> {
+  late bool _open = widget.timeMin != widget.timeOpp;
+
+  // Liste déroulante blanche (lisible sur le fond bleu).
+  Widget _drop(int cur, List<int> values, String Function(int) fmt, ValueChanged<int> on) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<int>(
+            value: values.contains(cur) ? cur : values.first,
+            isExpanded: true,
+            dropdownColor: Colors.white,
+            iconEnabledColor: const Color(0xFF0B2A7A),
+            style: const TextStyle(color: Color(0xFF0B2A7A), fontSize: 17, fontWeight: FontWeight.w800),
+            items: [for (final v in values) DropdownMenuItem<int>(value: v, child: Text(fmt(v)))],
+            onChanged: (v) {
+              if (v != null) on(v);
+            },
+          ),
+        ),
       );
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _dLabel('⏱️ $me'),
-      minutes(timeMin, onMin),
-      _dLabel('⏱️ $opp'),
-      minutes(timeOpp, onOpp),
-      _dLabel(tr('➕ Bonus après chaque coup', '➕ Bonus after each move')),
-      Wrap(
-        spacing: 8,
-        children: [
-          for (int b = 0; b <= 5; b++)
-            ChoiceChip(
-              label: Text('$b s'),
-              selected: incSec == b,
-              selectedColor: _dGold,
-              onSelected: (_) => onInc(b),
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final opp = w.labelOpp.isEmpty ? tr("Temps de l'adversaire", "Opponent's time") : w.labelOpp;
+    final mins = [for (int m = 1; m <= 10; m++) m];
+    final incs = [for (int b = 0; b <= 5; b++) b];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _dLabel(tr('⏱️ Temps de chaque joueur', '⏱️ Time for each player')),
+        _drop(w.timeMin, mins, (m) => '$m min', (v) {
+          w.onMin(v);
+          if (!_open) w.onOpp(v); // par défaut : même temps pour les deux
+        }),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Colors.white54),
             ),
+            onPressed: () {
+              setState(() => _open = !_open);
+              if (!_open) w.onOpp(w.timeMin); // retour au même temps
+            },
+            icon: Icon(_open ? Icons.close : Icons.tune, size: 18),
+            label: Text(_open
+                ? tr('Même temps pour les deux', 'Same time for both')
+                : tr("Régler le temps de l'adversaire", "Set the opponent's time")),
+          ),
+        ),
+        if (_open) ...[
+          _dLabel('⏱️ $opp'),
+          _drop(w.timeOpp, mins, (m) => '$m min', w.onOpp),
         ],
-      ),
-    ],
-  );
+        _dLabel(tr('➕ Bonus après chaque coup', '➕ Bonus after each move')),
+        _drop(w.incSec, incs, (b) => '$b s', w.onInc),
+      ],
+    );
+  }
 }
 
 /// Fréquences possibles de la règle du nul : [numérateur, dénominateur].
