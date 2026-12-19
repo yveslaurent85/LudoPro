@@ -1219,26 +1219,6 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
               lobbyBackButton(() => setState(() => creating = false)),
               const JackpotBanner(),
               _sectionTitle('Créer une partie'),
-              _pickerRow(
-                tr('Jouer contre', 'Play against'),
-                const [0, 1, 2, 3],
-                vsBots,
-                (v) => setState(() {
-                  vsBots = v;
-                  if (v == 0) privateRoom = false;
-                  if (v > 0) {
-                    numPlayers = v + 1;
-                    teamMode = false;
-                    privateRoom = true;
-                    capturePay = false;
-                    doubleSeat = false;
-                  }
-                }),
-                labelOf: (v) => v == 0 ? tr('Joueurs', 'Players') : (v == 1 ? tr('1 bot', '1 bot') : tr('$v bots', '$v bots')),
-              ),
-              if (vsBots > 0)
-                _hint(tr('Les bots rejoignent tout de suite et la partie démarre. Mise limitée.', 'Bots join right away and the game starts. Stake is capped.')),
-              const SizedBox(height: 14),
               if (vsBots == 0) ...[
               _pickerRow(
                 'Nombre de joueurs',

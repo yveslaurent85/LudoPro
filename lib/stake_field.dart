@@ -101,22 +101,6 @@ class _StakeFieldState extends State<StakeField> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            for (final v in [
-              ...Wallet.stakes,
-              if (_min < Wallet.minStake) ...[_min],
-            ]..sort())
-              ChoiceChip(
-                label: Text(Wallet.stakeLabel(v)),
-                selected: stake == v,
-                onSelected: (_) => _pick(v),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
         TextField(
           controller: _ctrl,
           keyboardType: TextInputType.number,

@@ -28,15 +28,30 @@ Widget lobbyCreateButton(VoidCallback onTap, {String? label}) {
 
 /// Retour des options de création vers la liste des parties.
 Widget lobbyBackButton(VoidCallback onTap) {
-  return Align(
-    alignment: Alignment.centerLeft,
-    child: TextButton.icon(
+  return Row(children: [
+    TextButton.icon(
       onPressed: onTap,
       icon: const Icon(Icons.arrow_back, color: Colors.white70, size: 18),
       label: Text(
         tr('Retour aux parties', 'Back to games'),
         style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700),
       ),
+    ),
+    const Spacer(),
+    Builder(
+      builder: (context) => _homeBtn(context),
+    ),
+  ]);
+}
+
+/// Bouton « Accueil » : revient à l'écran d'accueil de l'appli.
+Widget _homeBtn(BuildContext context) {
+  return TextButton.icon(
+    onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+    icon: const Icon(Icons.home_rounded, color: Colors.white, size: 20),
+    label: Text(
+      tr('Accueil', 'Home'),
+      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
     ),
   );
 }
@@ -85,6 +100,13 @@ Widget lobbyHeader(
       border: const Border(left: BorderSide(color: Color(0xFFFFC21A), width: 4)),
     ),
     child: Row(children: [
+      IconButton(
+        tooltip: tr('Accueil', 'Home'),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+        onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+        icon: const Icon(Icons.home_rounded, color: Colors.white, size: 24),
+      ),
       Text(emoji, style: const TextStyle(fontSize: 22)),
       const SizedBox(width: 8),
       Expanded(
