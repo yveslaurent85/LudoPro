@@ -2895,8 +2895,8 @@ class _DamierHubState extends State<_DamierHub> {
 
   // ---- Assistant « Créer une nouvelle partie » (feuille en 4 étapes) ----
   Future<void> _openCreateSheet() async {
-    int step = 0;
     bool hMode = hSeat >= 0;
+    bool oppStakeOpen = stakeOpp != stake && stake != 0;
     const green = Color(0xFF1B8A4A);
     const blue = Color(0xFF1565E6);
     const ink = Color(0xFF111827);
@@ -3025,11 +3025,11 @@ class _DamierHubState extends State<_DamierHub> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: kids),
               );
 
-          Widget body;
-          if (step == 0) {
+          Widget body0, body1, body2, body3;
+          {
             final pot = stake + stakeOpp;
             final both = stake > 0 && stakeOpp > 0;
-            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            body0 = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               head(Icons.payments_outlined, tr('Mises', 'Stakes')),
               panel(green, const Color(0xFFF1F8F4), [
                 StreamBuilder<int>(
@@ -3051,15 +3051,31 @@ class _DamierHubState extends State<_DamierHub> {
                   }),
                 )),
                 if (stake != 0) ...[
-                  lbl(tr("L'adversaire parie", 'Opponent bets')),
-                  dark(StakeField(
-                    stake: stakeOpp,
-                    players: 2,
-                    onChanged: (v) => upd(() {
-                      oppEdited = true;
-                      stakeOpp = v == 0 ? -1 : v;
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () => upd(() {
+                      oppStakeOpen = !oppStakeOpen;
+                      if (!oppStakeOpen) {
+                        oppEdited = false;
+                        stakeOpp = stake;
+                      }
                     }),
-                  )),
+                    icon: Icon(oppStakeOpen ? Icons.close : Icons.tune, size: 18),
+                    label: Text(oppStakeOpen
+                        ? tr('Même mise pour les deux', 'Same stake for both')
+                        : tr("Régler la mise de l'adversaire", "Set the opponent's stake")),
+                  ),
+                  if (oppStakeOpen) ...[
+                    lbl(tr("L'adversaire parie", 'Opponent bets')),
+                    dark(StakeField(
+                      stake: stakeOpp,
+                      players: 2,
+                      onChanged: (v) => upd(() {
+                        oppEdited = true;
+                        stakeOpp = v == 0 ? -1 : v;
+                      }),
+                    )),
+                  ],
                 ],
                 if (both) ...[
                   const SizedBox(height: 14),
@@ -3103,35 +3119,38 @@ class _DamierHubState extends State<_DamierHub> {
                 ],
               ]),
             ]);
-          } else if (step == 1) {
-            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          }
+          {
+            body1 = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               head(Icons.timer_outlined, tr('Temps de jeu', 'Time control')),
-              lbl(tr('Mon temps', 'My time')),
-              chips([for (int m = 1; m <= 10; m++) m], timeMin, 'min', (v) => upd(() {
-                    timeMin = v;
-                    if (sameTime) timeOpp = v;
+              lbl(tr('Temps de chaque joueur', 'Time for each player')),
+              drop<int>(timeMin, [
+                for (int m = 1; m <= 10; m++) DropdownMenuItem(value: m, child: Text('$m min')),
+              ], (v) => upd(() {
+                    timeMin = v ?? timeMin;
+                    if (sameTime) timeOpp = timeMin;
                   })),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                activeColor: green,
-                title: Text(tr("Même temps pour l'adversaire", 'Same time for the opponent'),
-                    style: const TextStyle(color: ink, fontWeight: FontWeight.w800)),
-                subtitle: Text(
-                    tr('Activé : les deux joueurs ont le même temps. Désactive pour régler un temps différent.',
-                        'On: both players get the same time. Turn off to set a different one.'),
-                    style: const TextStyle(color: grey)),
-                value: sameTime,
-                onChanged: (v) => upd(() {
-                  sameTime = v;
-                  if (v) timeOpp = timeMin;
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => upd(() {
+                  sameTime = !sameTime;
+                  if (sameTime) timeOpp = timeMin;
                 }),
+                icon: Icon(sameTime ? Icons.tune : Icons.close, size: 18),
+                label: Text(sameTime
+                    ? tr("Régler le temps de l'adversaire", "Set the opponent's time")
+                    : tr('Même temps pour les deux', 'Same time for both')),
               ),
               if (!sameTime) ...[
                 lbl(tr("Temps de l'adversaire", "Opponent's time")),
-                chips([for (int m = 1; m <= 10; m++) m], timeOpp, 'min', (v) => upd(() => timeOpp = v)),
+                drop<int>(timeOpp, [
+                  for (int m = 1; m <= 10; m++) DropdownMenuItem(value: m, child: Text('$m min')),
+                ], (v) => upd(() => timeOpp = v ?? timeOpp)),
               ],
               lbl(tr('Bonus après chaque coup', 'Bonus after each move')),
-              chips([for (int b = 0; b <= 5; b++) b], incSec, 's', (v) => upd(() => incSec = v)),
+              drop<int>(incSec, [
+                for (int b = 0; b <= 5; b++) DropdownMenuItem(value: b, child: Text('$b s')),
+              ], (v) => upd(() => incSec = v ?? incSec)),
               const SizedBox(height: 10),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -3158,8 +3177,9 @@ class _DamierHubState extends State<_DamierHub> {
                 onChanged: (v) => upd(() => privateRoom = v),
               ),
             ]);
-          } else if (step == 2) {
-            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          }
+          {
+            body2 = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               head(Icons.tune, tr('Mode de jeu', 'Game mode')),
               modeCard(Icons.check_circle_outline, tr('Partie normale', 'Normal game'),
                   tr('Configuration standard avec 20 pions par joueur',
@@ -3176,7 +3196,8 @@ class _DamierHubState extends State<_DamierHub> {
                         if (hSeat < 0) hSeat = 1;
                       })),
             ]);
-          } else {
+          }
+          {
             final freqItems = <DropdownMenuItem<int>>[
               for (int i = 0; i < _kDrawFreqs.length; i++)
                 DropdownMenuItem<int>(
@@ -3189,7 +3210,7 @@ class _DamierHubState extends State<_DamierHub> {
             ];
             int fIdx = _kDrawFreqs.indexWhere((f) => f[0] == drawNum && f[1] == drawDen);
             if (fIdx < 0) fIdx = 0;
-            body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            body3 = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               head(hMode ? Icons.speed : Icons.handshake_outlined,
                   hMode ? tr('Configuration du handicap', 'Handicap setup') : tr('Règle du nul', 'Draw rule')),
               if (hMode)
@@ -3247,7 +3268,15 @@ class _DamierHubState extends State<_DamierHub> {
             ]);
           }
 
-          final last = step == 3;
+          final Widget body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            body0,
+            const SizedBox(height: 18),
+            body1,
+            const SizedBox(height: 18),
+            body2,
+            const SizedBox(height: 8),
+            body3,
+          ]);
           return SizedBox(
             height: MediaQuery.of(ctx).size.height * 0.80,
             child: Padding(
@@ -3278,68 +3307,34 @@ class _DamierHubState extends State<_DamierHub> {
                 const Divider(height: 1),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
-                  child: Row(children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 54,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: green,
-                            side: const BorderSide(color: Color(0xFF1FB57A), width: 2),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          onPressed: busy
-                              ? null
-                              : () {
-                                  if (step == 0) {
-                                    Navigator.of(sheetCtx).pop();
-                                  } else {
-                                    setS(() => step--);
-                                  }
-                                },
-                          icon: const Icon(Icons.arrow_back),
-                          label: Text(tr('Précédent', 'Back'),
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                        ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: green,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
+                      onPressed: busy || !_stakesOk
+                          ? null
+                          : () async {
+                              final f = _create();
+                              setS(() {});
+                              final id = await f;
+                              if (!mounted) return;
+                              setS(() {});
+                              if (id != null) {
+                                Navigator.of(sheetCtx).pop();
+                                _open(id);
+                              }
+                            },
+                      icon: const Icon(Icons.check_circle_outline),
+                      label: Text(
+                          busy ? tr('Patiente...', 'Please wait...') : tr('Créer la partie', 'Create the game'),
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: SizedBox(
-                        height: 54,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: last ? green : const Color(0xFF3B82F6),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          onPressed: busy || (step == 0 && !_stakesOk)
-                              ? null
-                              : () async {
-                                  if (!last) {
-                                    setS(() => step++);
-                                    return;
-                                  }
-                                  final f = _create();
-                                  setS(() {});
-                                  final id = await f;
-                                  if (!mounted) return;
-                                  setS(() {});
-                                  if (id != null) {
-                                    Navigator.of(sheetCtx).pop();
-                                    _open(id);
-                                  }
-                                },
-                          icon: Icon(last ? Icons.check_circle_outline : Icons.arrow_forward),
-                          label: Text(
-                              last
-                                  ? (busy ? tr('Patiente...', 'Please wait...') : tr('Créer la partie', 'Create the game'))
-                                  : tr('Suivant', 'Next'),
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                        ),
-                      ),
-                    ),
-                  ]),
+                  ),
                 ),
               ]),
             ),
