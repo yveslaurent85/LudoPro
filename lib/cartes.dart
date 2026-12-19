@@ -231,7 +231,7 @@ class _PopIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final total = 450 + delayMs;
+    final total = 320 + delayMs;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: Duration(milliseconds: total),
@@ -249,7 +249,7 @@ class _PopIn extends StatelessWidget {
 }
 
 /// Temps pendant lequel la dernière carte et son score restent affichés avant de déclarer le vainqueur.
-const int _kRevealMs = 2000;
+const int _kRevealMs = 1300;
 
 /// Retient quand la fin de manche est vue pour la première fois et dit si les 2 s sont écoulées.
 class _Reveal {
@@ -890,7 +890,7 @@ class _DealOverlay extends StatefulWidget {
 }
 
 class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderStateMixin {
-  int get _gap => widget.fast ? 380 : 520; // ms entre deux cartes (distribution lente, on voit chaque carte)
+  int get _gap => widget.fast ? 260 : 340; // ms entre deux cartes (distribution lente, on voit chaque carte)
   int get _fly => widget.fast ? 750 : 900; // durée d'un vol
   late final AnimationController _c;
   final List<List<int>> _deals = []; // [siège, lot]
@@ -1056,7 +1056,7 @@ class _DrawFlight extends StatefulWidget {
 }
 
 class _DrawFlightState extends State<_DrawFlight> with SingleTickerProviderStateMixin {
-  static const int _gap = 520; // ms entre deux cartes
+  static const int _gap = 340; // ms entre deux cartes
   static const int _fly = 900; // durée d'un vol
   late final AnimationController _c;
   final List<String> _cards = []; // uid de chaque carte, dans l'ordre de pioche
@@ -2047,11 +2047,11 @@ class _TiahLocalPageState extends State<TiahLocalPage> {
       _turnDone = false;
       _autoTaking = true;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
     while (mounted && _pile.isNotEmpty && _total(_hands[seat]) + _pile.last.v <= 21) {
       setState(() => _hands[seat].add(_pile.removeLast()));
       _sfx.land();
-      await Future<void>.delayed(const Duration(milliseconds: 800));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     if (!mounted) return;
     if (_total(_hands[seat]) == 21 || _toucx(_hands[seat])) _sfx.win();
@@ -2645,7 +2645,7 @@ class _BoubayahLocalPageState extends State<BoubayahLocalPage> {
     if (_revealed.length < _n) return;
     // Le résultat du dernier joueur reste visible quelques secondes avant
     // l'annonce du vainqueur.
-    await Future<void>.delayed(const Duration(milliseconds: 2800));
+    await Future<void>.delayed(const Duration(milliseconds: 1800));
     if (!mounted || _over) return;
     // Calcul du résultat
     final fom = [for (final s in _revealed) if (_isFomekou(s)) s]; // dans l'ordre de révélation
@@ -3060,8 +3060,8 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      if (widget.game == 'tchek' && _stake > 0) {
-        final b = await pickStakeSource(context, _stake);
+      if (_stake > 0 && const ['tchek', 'tiah', 'fapfap', 'anticote'].contains(widget.game)) {
+        final b = await pickStakeSource(context, _stake * (widget.game == 'fapfap' || widget.game == 'anticote' ? 2 : 1));
         if (b == null) {
           if (mounted) setState(() => _busy = false);
           return;
@@ -3108,8 +3108,8 @@ class _CardsOnlineHubState extends State<CardsOnlineHub> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      if (widget.game == 'tchek' && stake > 0) {
-        final b = await pickStakeSource(context, stake);
+      if (stake > 0 && const ['tchek', 'tiah', 'fapfap', 'anticote'].contains(widget.game)) {
+        final b = await pickStakeSource(context, stake * (widget.game == 'fapfap' || widget.game == 'anticote' ? 2 : 1));
         if (b == null) {
           if (mounted) setState(() => _busy = false);
           return;
@@ -3455,7 +3455,7 @@ class _CardsOnlineRoomState extends State<CardsOnlineRoom> {
 
   // Fin de manche : le résultat du dernier joueur s'affiche d'abord, puis le
   // vainqueur est annoncé quelques secondes plus tard.
-  static const Duration _verdictDelay = Duration(milliseconds: 2000);
+  static const Duration _verdictDelay = Duration(milliseconds: 1300);
   final Set<String> _overShown = {};
   String? _holdId;
   DateTime? _holdUntil;

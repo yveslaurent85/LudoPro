@@ -409,8 +409,11 @@ class DamierBoardView extends StatefulWidget {
     required this.lastCaps,
     required this.onSettled,
     this.queued,
+    this.premoveMode = false,
   });
 
+  /// Vrai quand ce n'est pas mon tour : le coup choisi est mis en attente (coup anticipé).
+  final bool premoveMode;
   final DMove? queued; // coup anticipé en attente (affiché en bleu)
   final List<int> board;
   final bool flip; // plateau retourné (les noirs en bas)
@@ -490,10 +493,9 @@ class _DamierBoardViewState extends State<DamierBoardView>
       _animPath = List<int>.from(widget.lastPath);
       _animCaps = List<int>.from(widget.lastCaps);
       _animating = true;
-      final ms = min(1000, 140 * _animPath.length + 60);
+      final ms = min(800, 110 * _animPath.length + 50);
       _anim.duration = Duration(milliseconds: ms);
       _anim.forward(from: 0);
-      HapticFeedback.selectionClick();
     } else {
       _animating = false;
       _prev = List<int>.from(widget.board);
@@ -527,8 +529,43 @@ class _DamierBoardViewState extends State<DamierBoardView>
     return false;
   }
 
+  void _play(DMove m) {
+    setState(() {
+      _sel = -1;
+      _steps = [];
+    });
+    // Mon propre coup : pas d'animation. Un coup anticipé garde l'animation du coup adverse.
+    _skipAnim = !widget.premoveMode;
+    widget.onMove(m);
+  }
+
   void _tap(int idx) {
     if (_animating || widget.legal.isEmpty) return;
+    // Toucher directement la case d'arrivée : le pion s'y rend tout seul
+    // (y compris pour une prise multiple).
+    if (!_canPick(idx)) {
+      var dest = <DMove>[
+        for (final m in widget.legal)
+          if (m.path.isNotEmpty && m.path.last == idx && (_sel == -1 || m.from == _sel)) m,
+      ];
+      if (dest.isEmpty && _sel != -1) {
+        dest = [
+          for (final m in widget.legal)
+            if (m.path.isNotEmpty && m.path.last == idx) m,
+        ];
+      }
+      if (dest.length == 1) {
+        _play(dest.first);
+        return;
+      }
+      if (dest.length > 1 && _sel == -1 && dest.map((m) => m.from).toSet().length == 1) {
+        setState(() {
+          _sel = dest.first.from;
+          _steps = [];
+        });
+        return;
+      }
+    }
     if (_sel == -1) {
       if (_canPick(idx)) {
         setState(() {
@@ -560,12 +597,7 @@ class _DamierBoardViewState extends State<DamierBoardView>
     }
     if (next.length == 1) done = next.first;
     if (done != null) {
-      setState(() {
-        _sel = -1;
-        _steps = [];
-      });
-      _skipAnim = true;
-      widget.onMove(done);
+      _play(done);
     } else {
       setState(() => _steps = steps);
     }
@@ -600,11 +632,7 @@ class _DamierBoardViewState extends State<DamierBoardView>
     final targets = <int>{};
     final picks = <int>{};
     if (!_animating && widget.legal.isNotEmpty) {
-      if (_sel == -1) {
-        for (final m in widget.legal) {
-          picks.add(m.from);
-        }
-      } else {
+      if (_sel != -1) {
         for (final m in _cands) {
           if (m.path.length > _steps.length) targets.add(m.path[_steps.length]);
         }
@@ -4293,17 +4321,17 @@ class _DamierRoomState extends State<_DamierRoom> {
           final q = _queued!;
           _queued = null;
           DMove? ok;
-          if (g.lastCaps.isEmpty) {
-            for (final m in g.legal) {
-              if (m.sameAs(q)) {
-                ok = m;
-                break;
-              }
+          for (final m in g.legal) {
+            if (m.sameAs(q)) {
+              ok = m;
+              break;
             }
           }
           final mv = g.moveN;
           final play = ok;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
+          // On laisse l'animation du coup adverse se terminer, puis le coup d'avance part.
+          final wait = g.lastPath.isEmpty ? 0 : min(800, 110 * g.lastPath.length + 50) + 40;
+          Future.delayed(Duration(milliseconds: wait), () {
             if (!mounted) return;
             if (play != null) {
               _playFast(seat, play, mv, 0);
@@ -4491,8 +4519,8 @@ class _DamierRoomState extends State<_DamierRoom> {
                           children: [
                             Expanded(
                               child: Text(
-                                tr('Coup anticipé en attente (annulé si l\'adversaire capture)',
-                                    'Premove queued (cancelled if the opponent captures)'),
+                                tr('Coup anticipé en attente (annulé s\'il n\'est plus possible)',
+                                    'Premove queued (cancelled if no longer possible)'),
                                 style: const TextStyle(
                                     color: Color(0xFF81D4FA),
                                     fontSize: 12,
@@ -4515,6 +4543,7 @@ class _DamierRoomState extends State<_DamierRoom> {
                           flip: seat == 1,
                           legal: myTurn ? legal : preLegal,
                           queued: _queued,
+                          premoveMode: !myTurn,
                           onMove: (m) {
                             if (!myTurn) {
                               setState(() => _queued = m);
