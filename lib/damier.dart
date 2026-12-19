@@ -410,7 +410,11 @@ class DamierBoardView extends StatefulWidget {
     required this.onSettled,
     this.queued,
     this.premoveMode = false,
+    this.onCancelQueued,
   });
+
+  /// Appelé quand le joueur touche son coup anticipé pour l'annuler.
+  final VoidCallback? onCancelQueued;
 
   /// Vrai quand ce n'est pas mon tour : le coup choisi est mis en attente (coup anticipé).
   final bool premoveMode;
@@ -540,6 +544,16 @@ class _DamierBoardViewState extends State<DamierBoardView>
   }
 
   void _tap(int idx) {
+    // Toucher le pion ou la case d'arrivée du coup anticipé l'annule (tant que l'adversaire n'a pas joué).
+    final q = widget.queued;
+    if (widget.premoveMode && q != null && (idx == q.from || q.path.contains(idx))) {
+      setState(() {
+        _sel = -1;
+        _steps = [];
+      });
+      widget.onCancelQueued?.call();
+      return;
+    }
     if (_animating || widget.legal.isEmpty) return;
     // Toucher directement la case d'arrivée : le pion s'y rend tout seul
     // (y compris pour une prise multiple).
@@ -4519,17 +4533,23 @@ class _DamierRoomState extends State<_DamierRoom> {
                           children: [
                             Expanded(
                               child: Text(
-                                tr('Coup anticipé en attente (annulé s\'il n\'est plus possible)',
-                                    'Premove queued (cancelled if no longer possible)'),
+                                tr('Coup anticipé en attente · touche-le pour l\'annuler',
+                                    'Premove queued · tap it to cancel'),
                                 style: const TextStyle(
                                     color: Color(0xFF81D4FA),
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700),
                               ),
                             ),
-                            TextButton(
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Color(0xFF81D4FA)),
+                                visualDensity: VisualDensity.compact,
+                              ),
                               onPressed: () => setState(() => _queued = null),
-                              child: Text(tr('Annuler', 'Cancel')),
+                              icon: const Icon(Icons.close, size: 16),
+                              label: Text(tr('Annuler le coup', 'Cancel move')),
                             ),
                           ],
                         ),
@@ -4544,6 +4564,7 @@ class _DamierRoomState extends State<_DamierRoom> {
                           legal: myTurn ? legal : preLegal,
                           queued: _queued,
                           premoveMode: !myTurn,
+                          onCancelQueued: () => setState(() => _queued = null),
                           onMove: (m) {
                             if (!myTurn) {
                               setState(() => _queued = m);
