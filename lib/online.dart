@@ -1221,14 +1221,23 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
               _sectionTitle('Créer une partie'),
               if (vsBots == 0) ...[
               _pickerRow(
-                'Nombre de joueurs',
-                const [2, 3, 4],
-                numPlayers,
+                'Joueurs (ou 2v2 = 2 contre 2)',
+                const [2, 3, 4, 5],
+                (numPlayers == 4 && teamMode) ? 5 : numPlayers,
                 (v) => setState(() {
-                  numPlayers = v;
-                  if (v != 4) teamMode = false;
+                  if (v == 5) {
+                    numPlayers = 4;
+                    teamMode = true;
+                  } else {
+                    numPlayers = v;
+                    teamMode = false;
+                    doubleSeat = false;
+                  }
                 }),
+                labelOf: (v) => v == 5 ? '2v2' : '$v',
               ),
+              if (numPlayers == 4 && teamMode)
+                _hint('2 contre 2 : 4 joueurs en 2 équipes. Les binômes se choisissent dans la salle d\'attente et ne se capturent pas.'),
               const SizedBox(height: 14),
               ],
               _pickerRow(
@@ -1257,17 +1266,6 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                 (v) => setState(() => capturePay = v),
               ),
               if (capturePay) _captureSection(),
-              if (numPlayers == 4)
-                _switchRow(
-                  'Jouer en équipe (2 contre 2)',
-                  'Les binômes se choisissent par invitation et ne se '
-                      'capturent pas',
-                  teamMode,
-                  (v) => setState(() {
-                    teamMode = v;
-                    if (!v) doubleSeat = false;
-                  }),
-                ),
               if (numPlayers == 4 && teamMode)
                 _switchRow(
                   'Je joue les 2 cases de mon équipe',

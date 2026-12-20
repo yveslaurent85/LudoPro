@@ -40,6 +40,46 @@ import 'replay_core.dart';
 
 const int kDamierTurnSecs = 60;
 const int kDamierQuietPlies = 50;
+
+/// Signaux sonores de l'horloge : une alerte sous 30 s, puis un tic chaque seconde sous 10 s.
+class _DClockBeep {
+  final Sfx _sfx = Sfx();
+  int _move = -1;
+  int _sec = -1;
+  bool _warned = false;
+  void check(int moveN, int remMs) {
+    if (_move != moveN) {
+      _move = moveN;
+      _sec = -1;
+      _warned = false;
+    }
+    if (remMs <= 0) return;
+    final s = (remMs / 1000).ceil();
+    if (s <= 10) {
+      if (s != _sec) {
+        _sec = s;
+        _warned = true;
+        _sfx.tick();
+      }
+    } else if (s <= 30 && !_warned) {
+      _warned = true;
+      _sfx.warn();
+    }
+  }
+}
+
+/// Texte du compteur de coups restants avant le nul (toujours affiché).
+String? _dCounterText(DamierGame g) {
+  final lim = g.nocapLimit;
+  if (lim > 0) {
+    final n = max(0, lim - g.nocap);
+    return tr('⏳ Nul dans $n coup${n > 1 ? 's' : ''} sans prise (règle des $lim coups)',
+        '⏳ Draw in $n move${n > 1 ? 's' : ''} without a capture ($lim-move rule)');
+  }
+  final q = max(0, ((kDamierQuietPlies - g.quiet) / 2).ceil());
+  return tr('⏳ Nul dans $q coup${q > 1 ? 's' : ''} si les dames jouent seules sans prise',
+      '⏳ Draw in $q move${q > 1 ? 's' : ''} if only kings move without a capture');
+}
 const int kDamierMoveCap = 300;
 
 const BoxDecoration _dBg = BoxDecoration(
@@ -497,6 +537,8 @@ class _DamierBoardViewState extends State<DamierBoardView>
     widget.onSettled(widget.moveN);
   }
 
+  final Sfx _moveSfx = Sfx();
+
   @override
   void didUpdateWidget(DamierBoardView old) {
     super.didUpdateWidget(old);
@@ -506,6 +548,7 @@ class _DamierBoardViewState extends State<DamierBoardView>
     }
     _sel = -1;
     _steps = [];
+    _moveSfx.click();
     final mine = _skipAnim;
     _skipAnim = false;
     final oneStep = widget.moveN == old.moveN + 1 && !_animating && !mine;
@@ -2240,6 +2283,7 @@ class _DamierLocalGameState extends State<_DamierLocalGame> {
   late final List<int> _clock = [widget.timeMin * 60000, widget.timeMinOpp * 60000];
   DateTime _turnStart = DateTime.now();
   Timer? _ticker;
+  final _DClockBeep _beep = _DClockBeep();
   int _lostBy = -1;
   bool _timedOut = false;
 
@@ -2267,6 +2311,7 @@ class _DamierLocalGameState extends State<_DamierLocalGame> {
       _timeUp();
       return;
     }
+    if (g.moveN >= 2) _beep.check(g.moveN, _remain(g.cur));
     setState(() {});
   }
 
@@ -2423,6 +2468,13 @@ class _DamierLocalGameState extends State<_DamierLocalGame> {
                     clocks: [_dFmtClock(_remain(0)), _dFmtClock(_remain(1))],
                   ),
                 ),
+                if (!g.over && !_busy)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                    child: Text(_dCounterText(g) ?? '',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w800)),
+                  ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: Padding(
@@ -3824,6 +3876,8 @@ class _DamierRoomState extends State<_DamierRoom> {
     super.dispose();
   }
 
+  final _DClockBeep _beep = _DClockBeep();
+
   void _tick() {
     final d = _last;
     if (!mounted || d == null || widget.replay != null) return;
@@ -3837,6 +3891,7 @@ class _DamierRoomState extends State<_DamierRoom> {
       final elapsed = DateTime.now().difference(_stamp).inMilliseconds;
       final rem = first ? clock[g0.cur] : clock[g0.cur] - elapsed;
       setState(() => _left = max(0, (rem / 1000).ceil()));
+      if (!first) _beep.check(g0.moveN, rem);
       final pl = _dPlayersOf(d);
       final meSeat = pl.indexWhere(
           (p) => p['uid'] == FirebaseAuth.instance.currentUser?.uid);
@@ -4531,7 +4586,16 @@ class _DamierRoomState extends State<_DamierRoom> {
                             : [_fmtClock(remain(0)), _fmtClock(remain(1))],
                       ),
                     ),
-                    if (drawMsg != null && offer < 0)
+                    if (!over && !busy && d['status'] == 'playing' && offer < 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                        child: Text(drawMsg ?? _dCounterText(g) ?? '',
+                            style: TextStyle(
+                                color: drawMsg != null ? const Color(0xFFFFE082) : Colors.white70,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                    if (false && drawMsg != null && offer < 0)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
                         child: Text(drawMsg,
