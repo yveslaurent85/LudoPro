@@ -1729,12 +1729,15 @@ class HostStartButton extends StatefulWidget {
     required this.isHost,
     required this.playerCount,
     required this.paidCount,
+    this.autoStart = false,
   });
 
   final String gameId;
   final bool isHost;
   final int playerCount;
   final int paidCount;
+  /// Revanche : la partie démarre toute seule quand les deux joueurs sont prêts.
+  final bool autoStart;
 
   @override
   State<HostStartButton> createState() => _HostStartButtonState();
@@ -1742,6 +1745,7 @@ class HostStartButton extends StatefulWidget {
 
 class _HostStartButtonState extends State<HostStartButton> {
   bool _busy = false;
+  bool _autoDone = false;
 
   Future<void> _start() async {
     if (_busy) return;
@@ -1774,6 +1778,12 @@ class _HostStartButtonState extends State<HostStartButton> {
     final enough = widget.playerCount >= 2;
     final allPaid = widget.paidCount >= widget.playerCount;
     final can = enough && allPaid && !_busy;
+    if (widget.autoStart && can && !_autoDone) {
+      _autoDone = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _start();
+      });
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Column(

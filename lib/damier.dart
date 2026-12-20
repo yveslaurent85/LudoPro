@@ -281,6 +281,7 @@ class DamierGame {
   List<int> lastPath = [];
   List<int> lastCaps = [];
   int quiet = 0;
+  int nocap = 0; // coups consécutifs sans prise (règles du nul 4 / 8 / 25 coups)
   List<int> hist = [];
   String reason = ''; // '' | repeat | quiet | cap
 
@@ -293,6 +294,30 @@ class DamierGame {
       if (p != 0 && DamierEngine.owner(p) == player) n++;
     }
     return n;
+  }
+
+  /// Limite de coups sans prise qui s'applique à la position actuelle (0 = aucune) :
+  /// 4 : 1 dame contre 1 dame ; 8 : chaque joueur a au plus 2 pièces et au moins 1 dame ;
+  /// 25 : chaque joueur a au plus 3 pièces (l'un en a 3) et les deux ont au moins 1 dame.
+  int get nocapLimit {
+    int n0 = 0, n1 = 0, k0 = 0, k1 = 0;
+    for (final p in board) {
+      if (p == 0) continue;
+      final o = DamierEngine.owner(p);
+      final k = DamierEngine.isKing(p);
+      if (o == 0) {
+        n0++;
+        if (k) k0++;
+      } else {
+        n1++;
+        if (k) k1++;
+      }
+    }
+    if (n0 == 0 || n1 == 0 || k0 == 0 || k1 == 0) return 0;
+    if (n0 == 1 && n1 == 1) return 4;
+    if (n0 <= 2 && n1 <= 2) return 8;
+    if (n0 <= 3 && n1 <= 3) return 25;
+    return 0;
   }
 
   /// Joue le coup [m] s'il est légal. Renvoie faux sinon.
@@ -309,6 +334,7 @@ class DamierGame {
     final piece = board[mv.from];
     final kingQuiet = DamierEngine.isKing(piece) && mv.caps.isEmpty;
     quiet = kingQuiet ? quiet + 1 : 0;
+    nocap = mv.caps.isEmpty ? nocap + 1 : 0;
     board = DamierEngine.apply(board, mv);
     lastFrom = mv.from;
     lastPath = List<int>.from(mv.path);
@@ -328,19 +354,12 @@ class DamierGame {
     for (final x in hist) {
       if (x == h) same++;
     }
-    // Un roi contre un roi : aucun des deux ne peut gagner → nul immédiat.
-    final c0 = count(0), c1 = count(1);
-    bool lonelyKings = false;
-    if (c0 == 1 && c1 == 1) {
-      lonelyKings = true;
-      for (final p in board) {
-        if (p != 0 && !DamierEngine.isKing(p)) lonelyKings = false;
-      }
-    }
-    if (lonelyKings) {
+    // Règles du nul en fin de partie (4 / 8 / 25 coups sans prise).
+    final lim = nocapLimit;
+    if (lim > 0 && nocap >= lim) {
       over = true;
       winners = [0, 1];
-      reason = 'material';
+      reason = 'nocap$lim';
     } else if (same >= 3) {
       over = true;
       winners = [0, 1];
@@ -367,6 +386,7 @@ class DamierGame {
         'lastPath': lastPath,
         'lastCaps': lastCaps,
         'quiet': quiet,
+        'nocap': nocap,
         'hist': hist,
         'reason': reason,
       };
@@ -386,6 +406,7 @@ class DamierGame {
     g.lastPath = _ints(d['lastPath'], <int>[]);
     g.lastCaps = _ints(d['lastCaps'], <int>[]);
     g.quiet = (d['quiet'] as num?)?.toInt() ?? 0;
+    g.nocap = (d['nocap'] as num?)?.toInt() ?? 0;
     g.hist = _ints(d['hist'], <int>[]);
     g.reason = (d['reason'] as String?) ?? '';
     return g;
@@ -1302,7 +1323,18 @@ String _dRulesText() => tr(
           'peut pas sauter deux fois la même pièce.\n'
           'Perd celui qui ne peut plus jouer (plus de pièces ou bloqué).\n'
           'Nulle : même position 3 fois, 25 coups de dame sans prise ni '
-          'mouvement de pion, ou 300 coups.',
+          'mouvement de pion, ou 300 coups.\n'
+          'Règle des 4 / 8 coups : 1 dame contre 1 dame, 4 coups consécutifs sans '
+          'capture = nul. Dans les autres fins de partie où chaque joueur a au '
+          'maximum 2 pièces et au moins 1 dame (1 dame contre 2 dames, 2 dames '
+          'contre 2 dames, dame + pion contre dame…), la limite est de 8 coups '
+          'sans capture.\n'
+          'Règle des 25 coups : quand chaque joueur a au maximum 3 pièces, que '
+          'l\'un en a exactement 3 et que les deux ont au moins 1 dame, 25 coups '
+          'consécutifs sans capture = nul automatique.\n'
+          'Revanche : dès que les deux joueurs touchent « Rejouer », la nouvelle '
+          'partie démarre toute seule et les couleurs s\'inversent : celui qui '
+          'avait les noirs prend les blancs et commence.',
       '10x10 board, 20 pieces each, played on the dark squares. White '
           'starts.\n'
           'A man moves one square diagonally. It captures forwards and '
@@ -1315,7 +1347,16 @@ String _dRulesText() => tr(
           'same piece cannot be jumped twice.\n'
           'You lose if you cannot move (no pieces left or blocked).\n'
           'Draw: same position 3 times, 25 king moves without a capture or '
-          'a man move, or 300 moves. A draw can also be offered and accepted.',
+          'a man move, or 300 moves. A draw can also be offered and accepted.\n'
+          '4 / 8-move rule: 1 king against 1 king, 4 consecutive moves without a '
+          'capture = draw. In other endgames where each player has at most 2 pieces '
+          'and at least 1 king (1 king vs 2 kings, 2 kings vs 2 kings, king + man vs '
+          'king...), the limit is 8 moves without a capture.\n'
+          '25-move rule: when each player has at most 3 pieces, one has exactly 3 and '
+          'both have at least 1 king, 25 consecutive moves without a capture = '
+          'automatic draw.\n'
+          'Rematch: once both players tap "Play again", the new game starts by itself '
+          'and colours swap: the player who had black takes white and moves first.',
     );
 
 void _dShowRules(BuildContext context) {
@@ -1587,6 +1628,15 @@ class _DResultPanel extends StatelessWidget {
             '25 king moves without a capture.');
       case 'cap':
         return tr('Limite de 300 coups atteinte.', '300-move limit reached.');
+      case 'nocap4':
+        return tr('Règle des 4 coups : 1 dame contre 1 dame, 4 coups sans prise.',
+            '4-move rule: 1 king against 1 king, 4 moves without a capture.');
+      case 'nocap8':
+        return tr('Règle des 8 coups : 8 coups sans prise en fin de partie.',
+            '8-move rule: 8 moves without a capture in the endgame.');
+      case 'nocap25':
+        return tr('Règle des 25 coups : 25 coups sans prise en fin de partie.',
+            '25-move rule: 25 moves without a capture in the endgame.');
       case 'material':
         return tr('Un roi contre un roi : nul.', 'King against king: draw.');
       case 'agree':
@@ -3494,17 +3544,22 @@ class _DRematchBarState extends State<_DRematchBar> {
     int n(String k, int def) => (d[k] is num) ? (d[k] as num).toInt() : def;
     String? newId;
     try {
-      final stake = n('stake', 0);
+      // Places inversées : je reprends le temps / la mise que j'avais comme joueur n°2.
+      final stakeOld = n('stake', 0);
+      final stake = stakeOld > 0 ? n('stakeOpp', stakeOld) : 0;
       final bal = await FirebaseFirestore.instance.collection('users').doc(uid).get();
       final b = bal.data()?['balance'];
       if ((b is num ? b.toInt() : 0) < stake) {
         throw tr('Solde insuffisant : il te faut au moins ${Wallet.format(stake)}.',
             'Insufficient balance: you need at least ${Wallet.format(stake)}.');
       }
-      final hSeat = n('hSeat', -1);
+      final hOld = n('hSeat', -1);
+      final hSeat = hOld >= 0 ? 1 - hOld : -1;
       final hN = hSeat >= 0 ? n('hN', 2) : 0;
-      final tm = n('timeMin', 5);
-      final to = n('timeMinOpp', tm);
+      final tmOld = n('timeMin', 5);
+      final tm = n('timeMinOpp', tmOld);
+      final to = tmOld;
+      final drawOld = n('drawSeat', -1);
       final ref = _dRooms.doc(newGameId());
       newId = ref.id;
       await ref.set({
@@ -3513,7 +3568,8 @@ class _DRematchBarState extends State<_DRematchBar> {
         'maxPlayers': 2,
         'private': true,
         'stake': stake,
-        'stakeOpp': stake > 0 ? n('stakeOpp', stake) : 0,
+        'stakeOpp': stake > 0 ? stakeOld : 0,
+        'auto': true,
         'premove': d['premove'] == true,
         'paid': <String>[],
         'pot': 0,
@@ -3528,7 +3584,7 @@ class _DRematchBarState extends State<_DRematchBar> {
         'clockMs': [tm * 60000, to * 60000],
         'hSeat': hSeat,
         'hN': hN,
-        'drawSeat': n('drawSeat', -1),
+        'drawSeat': drawOld >= 0 ? 1 - drawOld : -1,
         'drawNum': n('drawNum', 1),
         'drawDen': n('drawDen', 1),
         ...DamierGame(hSeat: hSeat, hN: hN).toDoc(),
@@ -3591,13 +3647,14 @@ class _DRematchBarState extends State<_DRematchBar> {
     final oppYes = others.isNotEmpty && votes[others.first['uid']] == true;
     final oppNo = others.isNotEmpty && votes[others.first['uid']] == false;
     final next = _next;
-    final iAmHost = widget.data['hostUid'] == uid;
+    // Les couleurs s'inversent : celui qui avait les noirs crée la nouvelle partie (et prend les blancs).
+    final iAmLauncher = players.length >= 2 && players[1]['uid'] == uid;
 
     if (!_started && !_busy && me == true) {
-      if (next == null && iAmHost && oppYes) {
+      if (next == null && iAmLauncher && oppYes) {
         _started = true;
         WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _launch(); });
-      } else if (next != null && !iAmHost) {
+      } else if (next != null && !iAmLauncher) {
         _started = true;
         WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _joinNext(next); });
       }
@@ -4144,6 +4201,7 @@ class _DamierRoomState extends State<_DamierRoom> {
             isHost: isHost,
             playerCount: players.length,
             paidCount: paid.length,
+            autoStart: d['auto'] == true,
           ),
           Container(
             margin: const EdgeInsets.only(top: 14, bottom: 14),
@@ -4372,11 +4430,16 @@ class _DamierRoomState extends State<_DamierRoom> {
         final h0 = DamierEngine.hash(g.board, g.cur);
         final repeats = g.hist.where((x) => x == h0).length;
         final quietMoves = ((kDamierQuietPlies - g.quiet) / 2).ceil();
-        final drawNear = !over && !busy && d['status'] == 'playing' && (g.quiet >= 20 || repeats >= 2);
+        final nLim = g.nocapLimit;
+        final nLeft = nLim > 0 ? nLim - g.nocap : 99;
+        final drawNear = !over && !busy && d['status'] == 'playing' && (g.quiet >= 20 || repeats >= 2 || (nLim > 0 && nLeft <= 6));
         final canOffer = drawNear && seat >= 0 && offer < 0 && g.moveN - refusedAt >= 10;
         String? drawMsg;
         if (drawNear) {
-          if (repeats >= 2) {
+          if (nLim > 0 && nLeft <= 6) {
+            drawMsg = tr('⏳ Fin de partie : nul dans $nLeft coups sans prise (règle des $nLim coups).',
+                '⏳ Endgame: draw in $nLeft moves without a capture ($nLim-move rule).');
+          } else if (repeats >= 2) {
             drawMsg = tr('⏳ Position répétée $repeats fois : nul à la 3e répétition.',
                 '⏳ Position repeated $repeats times: draw on the 3rd.');
           } else {
