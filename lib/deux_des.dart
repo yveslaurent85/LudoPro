@@ -12,6 +12,7 @@ import 'bonus_pick.dart';
 import 'balance_dialog.dart';
 import 'replay_core.dart';
 import 'game_chat.dart';
+import 'spectate_follow.dart';
 import 'dice3d.dart';
 import 'backdrop.dart';
 import 'dice_ui.dart';
@@ -2385,6 +2386,10 @@ class _OnlineRoomState extends State<_OnlineRoom> {
 
         final d = snap.data!.data();
         if (d == null) return _info("Cette partie n'existe plus.");
+        if (widget.spectate && widget.replay == null) {
+          final nx = d['nextGame'];
+          spectatorFollow(context, nx, () => _OnlineRoom(roomId: '$nx', spectate: true));
+        }
 
         final players = _playersOf(d);
         final seat = widget.replay != null

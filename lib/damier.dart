@@ -13,6 +13,7 @@ import 'one_table.dart';
 import 'balance_dialog.dart';
 import 'tournaments_screen.dart';
 import 'game_chat.dart';
+import 'spectate_follow.dart';
 import 'lang.dart';
 import 'share_menu.dart';
 import 'lobby_widgets.dart';
@@ -4363,6 +4364,10 @@ class _DamierRoomState extends State<_DamierRoom> {
               'This game no longer exists.'));
         }
         _last = d;
+        if (widget.spectate && widget.replay == null) {
+          final nx = d['nextGame'];
+          spectatorFollow(context, nx, () => _DamierRoom(roomId: '$nx', spectate: true));
+        }
 
         final players = _dPlayersOf(d);
         final seat = widget.replay != null

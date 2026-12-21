@@ -19,6 +19,7 @@ import 'share_menu.dart';
 import 'lobby_widgets.dart';
 import 'main.dart';
 import 'stake_field.dart';
+import 'spectate_follow.dart';
 
 // ----------------------------------------------------------------------
 // Parties en ligne (Firestore, collection « games »)
@@ -1850,6 +1851,10 @@ class OnlineGameRoom extends StatelessWidget {
 
         final d = snap.data!.data();
         if (d == null) return _info(context, "Cette partie n'existe plus.");
+        if (spectate && replay == null && !adminView) {
+          final nx = d['nextGame'];
+          spectatorFollow(context, nx, () => OnlineGameRoom(gameId: '$nx', spectate: true));
+        }
 
         final players = _playersOf(d);
         final seat = replay != null
@@ -1860,7 +1865,9 @@ class OnlineGameRoom extends StatelessWidget {
           final okStatus = d['status'] == 'playing' ||
               (adminView && d['status'] == 'finished');
           if (!okStatus) {
-            return _info(context, "Cette partie n'est pas (ou plus) en cours.");
+            return _info(context, d['status'] == 'waiting'
+                ? 'La nouvelle partie va bientôt commencer…'
+                : "Cette partie n'est pas (ou plus) en cours.");
           }
           return LudoGame(
             key: ValueKey('watch_$gameId'),

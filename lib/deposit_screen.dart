@@ -145,7 +145,7 @@ class _DepositScreenState extends State<DepositScreen> {
   Future<void> _send() async {
     if (sending) return;
     final phone = phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
-    final ref = refCtrl.text.trim();
+    const ref = '';
     if (_amount < minAmount || _amount > maxAmount) {
       setState(() => error = tr(
           'Montant entre ${_fmt(minAmount)} et ${_fmt(maxAmount)} FCFA.',
@@ -158,12 +158,6 @@ class _DepositScreenState extends State<DepositScreen> {
               'Invalid MTN number (e.g. 670000000).')
           : tr('Numéro Orange invalide (ex : 690000000).',
               'Invalid Orange number (e.g. 690000000).'));
-      return;
-    }
-    if (ref.replaceAll(RegExp(r'[^A-Za-z0-9.]'), '').length < 6) {
-      setState(() => error = tr(
-          "Entre l'identifiant de la transaction reçu par SMS.",
-          'Enter the transaction ID you received by SMS.'));
       return;
     }
     setState(() {
@@ -182,7 +176,6 @@ class _DepositScreenState extends State<DepositScreen> {
             '✅ Request sent. Your balance will be credited as soon as your '
                 'transaction is confirmed.');
         amountCtrl.clear();
-        refCtrl.clear();
       });
       await _loadMine();
     } catch (e) {
@@ -355,10 +348,10 @@ class _DepositScreenState extends State<DepositScreen> {
               'with your PIN.')),
       step(
           '3',
-          tr('Tu reçois un SMS avec l\'identifiant de la transaction : recopie-le '
-              'ici et envoie ta demande.',
-              'You get an SMS with the transaction ID: copy it here and send '
-              'your request.')),
+          tr('Écris ton numéro ci-dessous et envoie ta demande (montant + numéro, '
+              'rien d\'autre).',
+              'Enter your number below and send your request (amount + number, '
+              'nothing else).')),
       step(
           '4',
           tr('Dès que c\'est confirmé, ton solde est crédité.',
@@ -481,16 +474,6 @@ class _DepositScreenState extends State<DepositScreen> {
                 : tr('Numéro (ex : 690000000)', 'Number (e.g. 690000000)'),
             Icons.phone_android),
       ),
-      _label(tr('Identifiant de la transaction (SMS)',
-          'Transaction ID (from the SMS)')),
-      TextField(
-        controller: refCtrl,
-        enabled: !sending,
-        textCapitalization: TextCapitalization.characters,
-        style: const TextStyle(color: Colors.white),
-        decoration: _dec(tr('Ex : MP260101.1234.A12345', 'e.g. MP260101.1234.A12345'),
-            Icons.receipt_long),
-      ),
       if (error != null)
         Padding(
           padding: const EdgeInsets.only(top: 10),
@@ -579,7 +562,7 @@ class _DepositScreenState extends State<DepositScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${_fmt((d['amount'] as num?)?.toInt() ?? 0)} FCFA · ${d['txRef']}',
+                  '${_fmt((d['amount'] as num?)?.toInt() ?? 0)} FCFA · ${d['phone'] ?? ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: Colors.white, fontSize: 13),

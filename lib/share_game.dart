@@ -9,7 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
 import 'cartes.dart';
-import 'damier.dart' show damierRulesSummary, damierIsSpecial;
+import 'damier.dart' show damierRulesSummary, damierIsSpecial, damierRoomPage, DamierSpectator;
 import 'deux_des.dart';
 import 'lang.dart';
 import 'online.dart';
@@ -218,7 +218,7 @@ Future<void> showShareSheet(
 // Ouverture d'un lien partagé : ?g=<jeu>.<id>&m=join|live
 // ----------------------------------------------------------------------
 
-const List<String> _cols = ['games', 'deuxdes', 'cards'];
+const List<String> _cols = ['games', 'deuxdes', 'cards', 'damier'];
 
 class SharedLink {
   static String? _col;
@@ -315,16 +315,19 @@ class SharedLink {
       return;
     }
 
-    final stake = (d['stake'] as num?)?.toInt() ?? 0;
+    final stake = col == 'damier'
+        ? ((d['stakeOpp'] as num?)?.toInt() ?? (d['stake'] as num?)?.toInt() ?? 0)
+        : ((d['stake'] as num?)?.toInt() ?? 0);
+    final rulesTxt = (col == 'damier' && damierIsSpecial(d)) ? '\n\n${damierRulesSummary(d)}' : '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(tr('Rejoindre la partie ?', 'Join the game?')),
         content: Text(tr(
             '${_gameName(col)} · créée par ${d['hostName'] ?? ''}\n'
-                '${stake > 0 ? 'Mise : ${Wallet.format(stake)}' : 'Partie gratuite'}',
+                '${stake > 0 ? 'Mise : ${Wallet.format(stake)}' : 'Partie gratuite'}$rulesTxt',
             '${_gameName(col)} · hosted by ${d['hostName'] ?? ''}\n'
-                '${stake > 0 ? 'Stake: ${Wallet.format(stake)}' : 'Free game'}')),
+                '${stake > 0 ? 'Stake: ${Wallet.format(stake)}' : 'Free game'}$rulesTxt')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -446,6 +449,8 @@ class SharedLink {
     switch (col) {
       case 'deuxdes':
         return spectate ? DeuxDesSpectator(roomId: id) : deuxDesRoomPage(id);
+      case 'damier':
+        return spectate ? DamierSpectator(roomId: id) : damierRoomPage(id);
       default:
         return OnlineGameRoom(gameId: id, spectate: spectate);
     }
@@ -464,18 +469,55 @@ class SharedLinkGate extends StatefulWidget {
 }
 
 class _SharedLinkGateState extends State<SharedLinkGate> {
+  // Tant que le lien est en cours d'ouverture, on montre un écran d'attente
+  // (et non l'accueil) pour que la partie s'ouvre directement.
+  bool _loading = false;
+  Timer? _safety;
+
   @override
   void initState() {
     super.initState();
     if (SharedLink.pending) {
+      _loading = true;
+      // Si personne n'est connecté, on laisse l'accueil (connexion) s'afficher.
+      _safety = Timer(const Duration(seconds: 4), () {
+        if (mounted && _loading && FirebaseAuth.instance.currentUser == null) {
+          setState(() => _loading = false);
+        }
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) SharedLink.handle(context);
+        if (!mounted) return;
+        SharedLink.handle(context).whenComplete(() {
+          if (mounted) setState(() => _loading = false);
+        });
       });
     }
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  void dispose() {
+    _safety?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loading) return widget.child;
+    return Scaffold(
+      backgroundColor: const Color(0xFF061A66),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(color: Color(0xFFFFC21A)),
+            const SizedBox(height: 16),
+            Text(tr('Ouverture de la partie…', 'Opening the game…'),
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 
