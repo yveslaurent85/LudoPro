@@ -333,7 +333,7 @@ class DeuxDesPage extends StatelessWidget {
 // ----------------------------------------------------------------------
 
 /// Choix de la mise + gain du gagnant (partagé entre présentiel et en ligne).
-/// [local] = true : présentiel, commission de 10 % (5 % en ligne).
+/// [local] = true : présentiel, commission de 7,5 % (5 % en ligne).
 Widget _stakeBox(int stake, int players, void Function(int) onPick,
     {bool local = false}) {
   return StakeField(
@@ -424,7 +424,7 @@ class _DiceTable extends StatefulWidget {
   final int stake;
   final int jackpot;
 
-  /// Présentiel : commission de 10 % au lieu de 5 %.
+  /// Présentiel : commission de 7,5 % au lieu de 5 %.
   final bool local;
 
   /// Proposition de rejouer, affichée dans le panneau de fin.

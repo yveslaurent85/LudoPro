@@ -1649,8 +1649,10 @@ class _DResultPanel extends StatelessWidget {
     this.jackpot = 0,
     this.extra,
     this.drawNote,
+    this.local = false,
   });
 
+  final bool local; // présentiel : commission 7,5 %
   final String? drawNote;
   final List<String> names;
   final List<int> counts;
@@ -1743,8 +1745,8 @@ class _DResultPanel extends StatelessWidget {
                   ? tr('Égalité : mises remboursées, aucune commission.',
                       'Draw: stakes refunded, no commission.')
                   : tr(
-                      'Gain : ${Wallet.format(Wallet.prize(pot > 0 ? pot : stake * 2))} (commission ${Wallet.commissionPercent} %)',
-                      'Prize: ${Wallet.format(Wallet.prize(pot > 0 ? pot : stake * 2))} (${Wallet.commissionPercent} % commission)'),
+                      'Gain : ${Wallet.format(Wallet.prize(pot > 0 ? pot : stake * 2, local: local))} (commission ${local ? '7,5' : '${Wallet.commissionPercent}'} %)',
+                      'Prize: ${Wallet.format(Wallet.prize(pot > 0 ? pot : stake * 2, local: local))} (${local ? '7.5' : '${Wallet.commissionPercent}'}% commission)'),
               style: const TextStyle(color: _dGoldSoft, fontSize: 13),
             ),
           if (jackpot > 0)
@@ -2540,6 +2542,7 @@ class _DamierLocalGameState extends State<_DamierLocalGame> {
                         reason: g.reason,
                         forfeit: _lostBy,
                         timeout: _timedOut,
+                        local: true,
                         drawNote: _drawNote,
                         jackpot: jackpot,
                         extra: Padding(
