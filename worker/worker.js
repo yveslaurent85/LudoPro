@@ -5846,10 +5846,8 @@ async function manualDepositRequest({ uid, data, env }) {
       operator === 'mtn' ? 'Numéro MTN invalide (ex : 670000000).' : 'Numéro Orange invalide (ex : 690000000).',
     );
   }
+  // L'identifiant de transaction n'est plus demandé : montant + numéro suffisent (facultatif si fourni).
   const txRef = normTxRef(data.txRef);
-  if (!txRef) {
-    throw new HttpError('invalid-argument', "Entre l'identifiant de la transaction reçu par SMS (6 à 30 caractères).");
-  }
   const mine = await queryDocs(env, 'manualDeposits', eqFilter('uid', uid), 100);
   if (mine.filter((x) => x.status === 'pending').length >= MANUAL_MAX_PENDING_DEPOSITS) {
     throw new HttpError('failed-precondition', 'Tu as déjà trop de demandes en attente. Patiente le temps de la confirmation.');
@@ -5858,9 +5856,11 @@ async function manualDepositRequest({ uid, data, env }) {
   await runTx(env, async (tx) => {
     const me = await tx.get(`users/${uid}`);
     if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
-    const used = await tx.get(`manualRefs/${txRef}`);
-    if (used) throw new HttpError('failed-precondition', 'Cet identifiant de transaction a déjà été utilisé.');
-    tx.write(`manualRefs/${txRef}`, { create: true, set: { uid, depositId: id }, serverTime: ['createdAt'] });
+    if (txRef) {
+      const used = await tx.get(`manualRefs/${txRef}`);
+      if (used) throw new HttpError('failed-precondition', 'Cet identifiant de transaction a déjà été utilisé.');
+      tx.write(`manualRefs/${txRef}`, { create: true, set: { uid, depositId: id }, serverTime: ['createdAt'] });
+    }
     tx.write(`manualDeposits/${id}`, {
       create: true,
       set: { uid, name: typeof me.pseudo === 'string' ? me.pseudo : '', amount, phone, txRef, operator, status: 'pending' },
@@ -5868,7 +5868,7 @@ async function manualDepositRequest({ uid, data, env }) {
     });
   });
   later(env, smsTryDeposit(env, id));
-  const depText = `⬇️ Recharge à confirmer (${operator === 'mtn' ? 'MTN MoMo' : 'Orange Money'})\n${amount} FCFA · ${phone}\nTransaction : ${txRef}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
+  const depText = `⬇️ Recharge à confirmer (${operator === 'mtn' ? 'MTN MoMo' : 'Orange Money'})\n${amount} FCFA · ${phone}${txRef ? `\nTransaction : ${txRef}` : ''}\nOuvre Ludo Prestige > Admin > Recharges et retraits.`;
   // ntfy attendu (même chemin que l'alerte « recharge validée », qui fonctionne) ; autres canaux en arrière-plan.
   await ntfyTx(env, uid, 'inbox_tray', depText);
   later(env, notifyAdmin(env, depText, { skipNtfy: true }));
@@ -6049,7 +6049,7 @@ function smsParse(text) {
       pamount = dec ? parseInt(dec[1], 10) : parseInt(raw.replace(/[\s.,]/g, ''), 10);
     }
     const px = t.match(/r[ée]f[ée]rence de la transaction\s*:?\s*([A-Z0-9.]{6,30})/i);
-    return { amount: pamount, txId: px ? px[1].replace(/\.$/, '') : '', phone: '' };
+    return { amount: pamount, txId: px ? px[1].replace(/\.$/, '') : '', phone: '', op: 'orange' };
   }
   // Orange Money : « Succes du paiement du commercant abonne de 696999101 NOM a 659738933 NOM. Les details sont les suivants:
   // montant de la transaction: 500 FCFA, ID de transaction: SM261124.1651.C58752, frais: 0 FCFA … »
@@ -6063,7 +6063,7 @@ function smsParse(text) {
     }
     const ox = t.match(/ID de transaction\s*:?\s*([A-Z0-9.]{6,30})/i);
     const op = t.match(/abonn[ée]\s+de\s+(\+?\d{9,13})/i);
-    return { amount: oamount, txId: ox ? ox[1].replace(/\.$/, '') : '', phone: op ? op[1].replace(/\D/g, '') : '' };
+    return { amount: oamount, txId: ox ? ox[1].replace(/\.$/, '') : '', phone: op ? op[1].replace(/\D/g, '') : '', op: 'orange' };
   }
   const a = t.match(/(?:you have received|vous avez re[çc]u)\s+([\d][\d\s.,]*)\s*(?:XAF|FCFA|F\s?CFA)/i);
   let amount = -1;
@@ -6074,24 +6074,39 @@ function smsParse(text) {
   }
   const x = t.match(/financial\s+transaction\s+id\s*[:.]?\s*([A-Z0-9.]{6,30})/i);
   const p = t.match(/\((\+?\d{9,13})\)/);
-  return { amount, txId: x ? x[1] : '', phone: p ? p[1].replace(/\D/g, '') : '' };
+  return { amount, txId: x ? x[1] : '', phone: p ? p[1].replace(/\D/g, '') : '', op: 'mtn' };
 }
 
-/** Le SMS correspond à la demande : même identifiant de transaction, même montant reçu,
- *  et même numéro payeur que celui déclaré. */
+/** Le SMS correspond à la demande : même opérateur, même montant reçu et même numéro payeur
+ *  (quand le SMS le contient). L'identifiant de transaction n'est plus demandé au joueur ;
+ *  s'il a été saisi (anciennes demandes), il doit encore correspondre. */
 function smsMatches(smsText, dep) {
-  const ref = normTxRef(dep.txRef);
-  if (!ref) return false;
   const p = smsParse(smsText);
-  if (!p.txId || smsNorm(p.txId) !== smsNorm(ref)) return false;
-  if (p.amount !== intOr(dep.amount, -1)) return false;
+  if (p.op && p.op !== dep.operator) return false;
+  if (p.amount !== intOr(dep.amount, -1) || p.amount <= 0) return false;
+  const ref = normTxRef(dep.txRef);
+  if (ref && p.txId && smsNorm(p.txId) !== smsNorm(ref)) return false;
   const last9 = (s) => String(s || '').replace(/\D/g, '').slice(-9);
   if (p.phone && last9(p.phone) !== last9(dep.phone)) return false;
   return true;
 }
 
+/** SMS sans numéro de payeur (Orange marchand) : si plusieurs demandes en attente ont le même
+ *  montant, on ne peut pas savoir laquelle est la bonne => validation manuelle par l'admin. */
+async function smsAmbiguous(env, dep, body) {
+  const p = smsParse(body);
+  if (p.phone) return false;
+  const pend = await queryDocs(env, 'manualDeposits', eqFilter('status', 'pending'), 200).catch(() => []);
+  const same = pend.filter((x) => x.operator === dep.operator && intOr(x.amount, -1) === intOr(dep.amount, -2));
+  if (same.length > 1) {
+    await notifyAdmin(env, `📩 SMS ${dep.operator === 'orange' ? 'Orange' : 'MTN'} de ${dep.amount} FCFA reçu, mais ${same.length} demandes en attente ont ce même montant : à valider à la main.`).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
 /** Crédite une recharge MTN en attente à partir d'un SMS. Renvoie true si créditée. */
-async function smsCreditDeposit(env, depId, smsId) {
+async function smsCreditDeposit(env, depId, smsId, body) {
   const cap = intOr(env.SMS_AUTO_MAX, SMS_AUTO_MAX);
   const pre = await readDoc(env, `manualDeposits/${depId}`);
   if (!pre || pre.status !== 'pending' || !SMS_OPERATORS.includes(pre.operator)) return false;
@@ -6099,6 +6114,7 @@ async function smsCreditDeposit(env, depId, smsId) {
     await notifyAdmin(env, `📩 SMS ${pre.operator === 'orange' ? 'Orange' : 'MTN'} reçu pour ${pre.amount} FCFA (${pre.name || ''}) : au-dessus du plafond automatique, à valider à la main.`).catch(() => {});
     return false;
   }
+  if (body && await smsAmbiguous(env, pre, body)) return false;
   const firstFlag = pre.uid ? await isFirstDeposit(env, pre.uid) : false;
   const ok = await runTx(env, async (tx) => {
     const d = await tx.get(`manualDeposits/${depId}`);
@@ -6128,7 +6144,7 @@ async function smsTryDeposit(env, depId) {
   if (!dep || dep.status !== 'pending' || !SMS_OPERATORS.includes(dep.operator)) return false;
   const inbox = await queryDocs(env, 'smsInbox', eqFilter('status', 'unmatched'), 100).catch(() => []);
   for (const s of inbox) {
-    if (smsMatches(s.body, dep)) return smsCreditDeposit(env, depId, s.id);
+    if (smsMatches(s.body, dep)) return smsCreditDeposit(env, depId, s.id, s.body);
   }
   return false;
 }
@@ -6167,7 +6183,7 @@ async function smsGateway(request, env) {
   let credited = false;
   for (const dep of pend) {
     if (SMS_OPERATORS.includes(dep.operator) && smsMatches(body, dep)) {
-      credited = await smsCreditDeposit(env, dep.id, id);
+      credited = await smsCreditDeposit(env, dep.id, id, body);
       if (credited) break;
     }
   }
