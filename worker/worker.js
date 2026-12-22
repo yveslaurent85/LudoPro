@@ -9217,6 +9217,16 @@ async function cardsJoin({ uid, data, env }) {
   } catch (e) {
     console.error('cards bot-host start', gid, e && e.message);
   }
+  // Revanche : tous les joueurs de la manche précédente sont revenus => la manche démarre seule.
+  try {
+    const ga = await readDoc(env, `cards/${gid}`);
+    if (ga && ga.status === 'waiting' && ga.auto === true && ga.hostUid && !isBotUid(ga.hostUid)
+        && playersOf(ga).length >= Math.max(2, intOr(ga.expect, 99))) {
+      await cardsStart({ uid: ga.hostUid, data: { gameId: gid }, env });
+    }
+  } catch (e) {
+    console.error('cards auto start', gid, e && e.message);
+  }
   return cardsFetch(env, gid, uid);
 }
 
@@ -9542,6 +9552,9 @@ async function cardsRematch({ uid, data, env }) {
       order: Array.isArray(g.order) ? g.order : [],
       dealerUid: g.nextDealerUid || uid,
     });
+    // Revanche : la manche démarre toute seule quand tous les joueurs précédents ont rejoint.
+    doc.auto = true;
+    doc.expect = playersOf(g).filter((p) => !isBotUid(p.uid)).length + playersOf(g).filter((p) => isBotUid(p.uid)).length;
     if (rLoc) doc.locs = { [uid]: rLoc };
     // Les bots de la manche finie rejouent : ils rejoignent aussitôt la nouvelle salle.
     const rbots = playersOf(g).filter((p) => isBotUid(p.uid) && p.uid !== uid).slice(0, Math.max(0, doc.maxPlayers - 1));
