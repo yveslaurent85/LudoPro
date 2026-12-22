@@ -2329,6 +2329,7 @@ class _OnlineRoomState extends State<_OnlineRoom> {
             isHost: isHost,
             playerCount: players.length,
             paidCount: paid.length,
+            autoStart: d['auto'] == true && players.length >= ((d['maxPlayers'] as num?)?.toInt() ?? 99),
           ),
           Container(
             margin: const EdgeInsets.only(top: 14, bottom: 14),

@@ -119,6 +119,7 @@ Future<String> createLudoRematchRoom(Map<String, dynamic> old, int count) async 
       'capturePay': (old['capturePay'] as num?)?.toInt() ?? 0,
       'autoSecs': (old['autoSecs'] as num?)?.toInt() ?? 10,
       'private': true,
+      'auto': true, // revanche : démarre seule quand tout le monde est revenu
       'teamMode': team,
       'stake': stake,
       'paid': <String>[],
@@ -171,6 +172,7 @@ Future<String> createDeuxDesRematchRoom(
       'hostName': _userName(user),
       'maxPlayers': count,
       'private': true,
+      'auto': true,
       'stake': stake,
       'paid': <String>[],
       'pot': 0,

@@ -964,7 +964,9 @@ class _DShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Le clavier (chat) ne doit jamais écraser le plateau : on ne redimensionne pas la page.
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: Container(
         width: double.infinity,
         height: double.infinity,

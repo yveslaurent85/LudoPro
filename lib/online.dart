@@ -1807,6 +1807,7 @@ class OnlineGameRoom extends StatelessWidget {
                   isHost: d['hostUid'] == uid,
                   playerCount: players.length,
                   paidCount: paidSeats,
+                  autoStart: d['auto'] == true && players.length >= ((d['maxPlayers'] as num?)?.toInt() ?? 99),
                 ),
                 if (d['code'] != null) _codeCard(context, d),
                 ShareMenuButton(collection: 'games', gameId: gameId),
