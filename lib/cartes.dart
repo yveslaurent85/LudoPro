@@ -172,7 +172,6 @@ class _CardView extends StatelessWidget {
     final c = card!;
     final col = c.red ? const Color(0xFFD32F2F) : const Color(0xFF111111);
     final big = w >= 60;
-    final nameFs = (w * 0.17).clamp(9.5, 15.0).toDouble();
     Widget index() => Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -192,17 +191,11 @@ class _CardView extends StatelessWidget {
       child: Stack(
         children: [
           Positioned(left: w * 0.07, top: w * 0.04, child: index()),
-          // Autant de symboles que la valeur de la carte (5 pour le 5, 9 pour le 9…).
-          ..._pips(c, w, col),
-          // Nom de la famille : bandeau de couleur en bas, bien lisible (visible aussi dans l'éventail).
-          Positioned(
-            left: w * 0.05,
-            bottom: w * 0.04,
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: w * 0.05, vertical: 1),
-              decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(4)),
-              child: Text(c.family,
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: nameFs, height: 1.15)),
+          // Un seul grand symbole : il matérialise la famille.
+          Positioned.fill(
+            child: Align(
+              alignment: const Alignment(0.25, 0.1),
+              child: Text(c.symbol, style: TextStyle(color: col, fontSize: w * 0.58, height: 1)),
             ),
           ),
           if (big)
@@ -2050,7 +2043,7 @@ class _TiahLocalPageState extends State<TiahLocalPage> {
     await Future<void>.delayed(const Duration(milliseconds: 700));
     while (mounted && _pile.isNotEmpty && _total(_hands[seat]) + _pile.last.v <= 21) {
       setState(() => _hands[seat].add(_pile.removeLast()));
-      _sfx.land();
+      _sfx.cardDraw();
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     if (!mounted) return;
@@ -2641,6 +2634,7 @@ class _BoubayahLocalPageState extends State<BoubayahLocalPage> {
       _left = 30;
       _leftSeat = -1;
     });
+    _sfx.cardPlay();
     if (_isFomekou(seat)) _sfx.win();
     if (_revealed.length < _n) return;
     // Le résultat du dernier joueur reste visible quelques secondes avant
@@ -3407,6 +3401,7 @@ class _CardsOnlineRoomState extends State<CardsOnlineRoom> {
         if (mounted) setState(() {});
       });
   final Sfx _sfx = Sfx();
+  String _tbSig = '';
   Timer? _timer;
   Map<String, dynamic>? _v;
   DateTime _rx = DateTime.now();
@@ -3513,6 +3508,15 @@ class _CardsOnlineRoomState extends State<CardsOnlineRoom> {
           _overShown.add(oid);
         }
       }
+    }
+    // Un son quand une main ou le tour change (carte prise, ouverture, révélation…)
+    {
+      final sig = [
+        for (final p in (v['players'] as List? ?? [])) '${(p as Map)['total']}/${p['opened']}/${p['count']}/${p['revealed']}',
+        '${v['turnUid']}',
+      ].join('|');
+      if (_v != null && sig != _tbSig && v['status'] == 'playing') _sfx.cardDraw();
+      _tbSig = sig;
     }
     // « TIAH ! » / « MILLION ! » : son dès qu'une main spéciale apparaît
     final pl = v['players'] as List? ?? [];
@@ -4501,9 +4505,9 @@ class _FeltTable extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(40),
-        gradient: const RadialGradient(colors: [Color(0xFF22A346), Color(0xFF0B5E22)], radius: 0.9),
-        border: Border.all(color: const Color(0xFFD4AF37), width: 4),
+        borderRadius: BorderRadius.circular(60),
+        gradient: const RadialGradient(colors: [Color(0xFF23B070), Color(0xFF127C4B)], radius: 0.9),
+        border: Border.all(color: const Color(0xFF8A5A2B), width: 7),
         boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 10, offset: Offset(0, 4))],
       ),
       child: Column(children: [
@@ -4724,7 +4728,7 @@ class _AntiCoteOnlineRoomState extends State<AntiCoteOnlineRoom> with WidgetsBin
     final cnt = _tableCount(v);
     final id = '${v['id']}';
     if (_v == null && v['status'] != 'waiting' && (cnt > 0 || v['over'] == true)) _dealtFor = id;
-    if (_v != null && cnt > _lastCount) _sfx.land();
+    if (_v != null && cnt > _lastCount) _sfx.cardPlay();
     final firstOver = v['over'] == true && _sounded.add(id) && _v != null;
     if (firstOver) {
       // Le dernier total reste affiché 2 s avant le résultat final.
@@ -4768,7 +4772,7 @@ class _AntiCoteOnlineRoomState extends State<AntiCoteOnlineRoom> with WidgetsBin
 
   void _playCard(_Card c) {
     if (_busy) return;
-    _sfx.land();
+    _sfx.cardPlay();
     setState(() => _flyCode = c.code);
     _do(() => Wallet.cardsPlay(widget.gameId, c.code)).whenComplete(() {
       if (mounted) setState(() => _flyCode = -1);
@@ -5364,6 +5368,45 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
   List<MapEntry<String, int>> _drawJobs = [];
   int _drawSeq = 0;
   int _lastCount = 0;
+  String _lastSig = '';
+  bool _selfSound = false; // son déjà joué pour mon propre coup
+
+  String _evSig(Map<String, dynamic> v) {
+    final e = v['evt'] as List?;
+    if (e == null || e.isEmpty) return '';
+    final m = e.last as Map;
+    return '${e.length}|${m['k']}|${m['u']}|${m['c']}|${m['n']}';
+  }
+
+  /// Un son par action : carte posée, pioche, TCHEK, pénalité.
+  void _eventSound(Map<String, dynamic> v) {
+    final e = v['evt'] as List?;
+    if (e == null || e.isEmpty) return;
+    final m = e.last as Map;
+    if (_selfSound && '${m['u']}' == _me) {
+      _selfSound = false;
+      return;
+    }
+    switch ('${m['k']}') {
+      case 'play':
+        _sfx.cardPlay();
+        break;
+      case 'draw':
+      case 'aceDraw':
+        _sfx.cardDraw();
+        break;
+      case 'tchek':
+        _sfx.tchek();
+        break;
+      case 'pen':
+      case 'late':
+      case 'out':
+        _sfx.penalty();
+        break;
+      default:
+        _sfx.land();
+    }
+  }
   final Set<String> _sounded = {};
   final String _me = FirebaseAuth.instance.currentUser?.uid ?? '';
   Timer? _geoT;
@@ -5490,7 +5533,8 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
     final cnt = _tableCount(v);
     final id = '${v['id']}';
     if (_v == null && v['status'] != 'waiting' && (cnt > 0 || v['over'] == true)) _dealtFor = id;
-    if (_v != null && cnt > _lastCount) _sfx.land();
+    if (_v != null && (cnt > _lastCount || _evSig(v) != _lastSig)) _eventSound(v);
+    _lastSig = _evSig(v);
     if (v['over'] == true && _sounded.add(id) && _v != null) {
       _playResultSound(_sfx, v, _me);
     }
@@ -6242,64 +6286,97 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
           child: Text(last, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12.5)),
         ),
       const SizedBox(height: 8),
-      // tapis vert
-      Container(
-        margin: const EdgeInsets.symmetric(horizontal: 10),
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(26),
-          gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1FA463), Color(0xFF0F7E4A)]),
-          border: Border.all(color: const Color(0xFF0A5C36), width: 3),
-          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 12, offset: Offset(0, 6))],
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-            Stack(clipBehavior: Clip.none, children: [
-              const _TcCard(code: -1, w: 62, back: true),
-              Positioned(
-                right: -8,
-                top: -8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: const Color(0xFF14202B), borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white, width: 1.5)),
-                  child: Text('$drawCount', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 11)),
+      // table ronde (bois + tapis vert) : pioche à gauche, défausse à droite, famille en cours en haut
+      LayoutBuilder(builder: (context, cons) {
+        final d = min(cons.maxWidth - 24, 330.0);
+        final cardW = d * 0.27;
+        return SizedBox(
+          width: d,
+          height: d + 22,
+          child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+            Positioned(
+              top: 22,
+              child: Container(
+                width: d,
+                height: d,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF8A5A2B),
+                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 14, offset: Offset(0, 6))],
                 ),
-              ),
-            ]),
-            Transform.rotate(angle: 0.08, child: top >= 0 ? _TcCard(code: top, w: 66) : const SizedBox(width: 66, height: 92)),
-            Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
-              Container(
-                width: 38,
-                height: 38,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)]),
-                child: curSuit >= 0
-                    ? Text(suitSym, style: TextStyle(color: suitRed ? const Color(0xFFD32F2F) : Colors.black, fontSize: 22, fontWeight: FontWeight.w900, height: 1))
-                    : Icon(Icons.circle, color: suitRed ? const Color(0xFFD32F2F) : Colors.black, size: 20),
-              ),
-              if (pen > 0)
-                Positioned(
-                  right: -16,
-                  bottom: -18,
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE53935),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                      boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
-                    ),
-                    child: Text('+$pen', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15)),
+                padding: const EdgeInsets.all(7),
+                child: Container(
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(colors: [Color(0xFF23B070), Color(0xFF127C4B)], radius: 0.85),
                   ),
                 ),
-            ]),
+              ),
+            ),
+            Positioned(
+              top: 22 + d * 0.22,
+              left: d * 0.1,
+              right: d * 0.1,
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Stack(clipBehavior: Clip.none, children: [
+                  _TcCard(code: -1, w: cardW, back: true),
+                  Positioned(
+                    right: -8,
+                    top: -8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: const BoxDecoration(color: Color(0xFF14202B), shape: BoxShape.circle),
+                      child: Text('$drawCount', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                    ),
+                  ),
+                ]),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: Curves.easeOutBack,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: ScaleTransition(scale: Tween<double>(begin: 1.35, end: 1).animate(anim), child: child),
+                  ),
+                  child: top >= 0
+                      ? Transform.rotate(angle: 0.07, key: ValueKey('top$top'), child: _TcCard(code: top, w: cardW * 1.08))
+                      : SizedBox(key: const ValueKey('none'), width: cardW, height: cardW * 1.4),
+                ),
+              ]),
+            ),
+            // famille en cours
+            Positioned(
+              top: 0,
+              child: Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black38, blurRadius: 5)]),
+                child: curSuit >= 0
+                    ? Text(suitSym, style: TextStyle(color: suitRed ? const Color(0xFFD32F2F) : Colors.black, fontSize: 28, fontWeight: FontWeight.w900, height: 1))
+                    : Icon(Icons.circle, color: suitRed ? const Color(0xFFD32F2F) : Colors.black, size: 24),
+              ),
+            ),
+            if (pen > 0)
+              Positioned(
+                top: 22 + d * 0.12,
+                right: d * 0.08,
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE53935),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
+                  ),
+                  child: Text('+$pen', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+                ),
+              ),
+            Positioned(bottom: d * 0.14, child: const Icon(Icons.rotate_right, color: Colors.white54, size: 22)),
           ]),
-          const SizedBox(height: 4),
-          const Icon(Icons.rotate_right, color: Colors.white54, size: 18),
-        ]),
-      ),
+        );
+      }),
       const Spacer(),
       // état du tour
       Padding(
@@ -6318,7 +6395,7 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
       // ma main en éventail
       if (me != null)
         LayoutBuilder(builder: (context, c) {
-          final cw = 58.0;
+          final cw = 66.0;
           final cnt = myHand.length;
           final avail = c.maxWidth - 24 - cw;
           final step = cnt <= 1 ? 0.0 : (avail / (cnt - 1)).clamp(18.0, 44.0);
@@ -6377,7 +6454,13 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
                   backgroundColor: myTurn ? (pen > 0 ? const Color(0xFFE53935) : const Color(0xFF3A6FF2)) : Colors.white24,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23)),
                 ),
-                onPressed: myTurn && !_busy ? () => _do(() => Wallet.cardsDraw(widget.gameId)) : null,
+                onPressed: myTurn && !_busy
+                    ? () {
+                        _selfSound = true;
+                        _sfx.cardDraw();
+                        _do(() => Wallet.cardsDraw(widget.gameId));
+                      }
+                    : null,
                 child: Text(
                   pen > 0 ? tr('Prendre +$pen', 'Take +$pen') : tr('Piocher', 'Draw'),
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
@@ -6445,6 +6528,8 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
     }
     final announce = _tchek;
     _tchek = false;
+    _selfSound = true;
+    _sfx.cardPlay();
     await _do(() => Wallet.cardsPlay(widget.gameId, c, suit: suit, tchek: announce));
   }
 
@@ -6540,24 +6625,34 @@ class _TcCard extends StatelessWidget {
     final r = code >> 2;
     final s = code & 3;
     final red = joker ? code == 0 : (s == 1 || s == 2);
-    final col = red ? const Color(0xFFD32F2F) : Colors.black;
-    final label = joker ? '🃏' : (r == 1 ? 'A' : (r == 11 ? 'J' : (r == 12 ? 'Q' : (r == 13 ? 'K' : '$r'))));
+    final col = red ? const Color(0xFFD32F2F) : const Color(0xFF111111);
+    final label = joker ? '' : (r == 1 ? 'A' : (r == 11 ? 'J' : (r == 12 ? 'Q' : (r == 13 ? 'K' : '$r'))));
+    final sym = joker ? '' : const ['♠', '♥', '♦', '♣'][s];
+    Widget corner() => Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(label, style: TextStyle(color: col, fontSize: w * (label.length > 1 ? 0.27 : 0.32), fontWeight: FontWeight.w900, height: 1)),
+          Text(sym, style: TextStyle(color: col, fontSize: w * 0.22, height: 1)),
+        ]);
     return Container(
       width: w,
       height: h,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(w * 0.14),
-        border: Border.all(color: const Color(0xFF9E9E9E), width: 1.2),
+        borderRadius: BorderRadius.circular(w * 0.12),
+        border: Border.all(color: const Color(0xFFB0B0B0), width: 1),
+        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(0, 1))],
       ),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Text(label, style: TextStyle(color: col, fontSize: w * (joker ? 0.5 : 0.4), fontWeight: FontWeight.w900, height: 1)),
-        if (!joker) Text(const ['♠', '♥', '♦', '♣'][s], style: TextStyle(color: col, fontSize: w * 0.4, height: 1.1)),
-        if (!joker && w >= 40)
-          Text(const ['Black', 'Koubi', 'Zing', 'Tchaka'][s],
-              style: TextStyle(color: col, fontSize: w * 0.15, fontWeight: FontWeight.w900, height: 1.1)),
-        if (joker) Text(code == 0 ? 'ROUGE' : 'NOIR', style: TextStyle(color: col, fontSize: w * 0.17, fontWeight: FontWeight.w900)),
-      ]),
+      child: joker
+          ? Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('🃏', style: TextStyle(fontSize: w * 0.5, height: 1)),
+                Text(code == 0 ? 'ROUGE' : 'NOIR', style: TextStyle(color: col, fontSize: w * 0.16, fontWeight: FontWeight.w900)),
+              ]),
+            )
+          : Stack(children: [
+              Positioned(left: w * 0.08, top: w * 0.06, child: corner()),
+              Positioned(right: w * 0.08, bottom: w * 0.06, child: Transform.rotate(angle: pi, child: corner())),
+              Center(child: Text(sym, style: TextStyle(color: col, fontSize: w * 0.62, height: 1))),
+            ]),
     );
   }
 }
@@ -6724,7 +6819,7 @@ class _FapFapOnlineRoomState extends State<FapFapOnlineRoom> with WidgetsBinding
     final cnt = _tableCount(v);
     final id = '${v['id']}';
     if (_v == null && v['status'] != 'waiting' && (cnt > 0 || v['over'] == true)) _dealtFor = id;
-    if (_v != null && cnt > _lastCount) _sfx.land();
+    if (_v != null && cnt > _lastCount) _sfx.cardPlay();
     if (v['over'] == true && _sounded.add(id) && _v != null) {
       _playResultSound(_sfx, v, _me);
     }
@@ -6760,7 +6855,7 @@ class _FapFapOnlineRoomState extends State<FapFapOnlineRoom> with WidgetsBinding
 
   void _playCard(_Card c, {bool early = false}) {
     if (_busy) return;
-    _sfx.land();
+    _sfx.cardPlay();
     setState(() => _flyCode = c.code);
     _do(() => Wallet.cardsPlay(widget.gameId, c.code, early: early)).whenComplete(() {
       if (mounted) setState(() => _flyCode = -1);
@@ -6770,7 +6865,7 @@ class _FapFapOnlineRoomState extends State<FapFapOnlineRoom> with WidgetsBinding
   /// « Passe » au 4e pli : le serveur joue la carte qui ne peut pas gagner.
   void _passTurn() {
     if (_busy) return;
-    _sfx.land();
+    _sfx.cardDraw();
     _do(() => Wallet.cardsPlay(widget.gameId, 0, pass: true));
   }
 
