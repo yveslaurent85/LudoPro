@@ -375,6 +375,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
   int pawnCount = 4;
   bool doorSafe = true;
   bool starSafe = true;
+  bool capForced = true; // capture obligatoire (sinon facultative, avec pénalité si ratée)
   bool startOut = false; // pions déjà dehors au départ (pas besoin de 6)
   String variant = 'king'; // toujours 'king' (Ludo Prestige) : le Ludo Africain est supprimé
   bool startDoor = false; // pions sur la case de départ (pas besoin de 6)
@@ -514,6 +515,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
         'pawnCount': pawns,
         'doorSafe': doorSafe,
         'starSafe': starSafe,
+        'capOpt': !capForced,
         'startOut': startOut,
         'startDoor': startDoor,
         'variant': variant,
@@ -1259,6 +1261,16 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen> {
                 ),
               _stakeSection(),
               const SizedBox(height: 6),
+              _switchRow(
+                'Capture obligatoire',
+                capForced
+                    ? 'Tu dois capturer quand c\'est possible.'
+                    : 'Capture facultative : si tu rates une capture, le jeu la joue à ta '
+                        'place et tu dois doubler ta mise (ajoutée à la cagnotte) '
+                        'ou perdre par forfait.',
+                capForced,
+                (v) => setState(() => capForced = v),
+              ),
               _switchRow(
                 'Captures payantes',
                 'Chaque pion capturé rapporte de l\'argent au joueur qui '

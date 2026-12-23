@@ -120,6 +120,7 @@ Future<String> createLudoRematchRoom(Map<String, dynamic> old, int count) async 
       'autoSecs': (old['autoSecs'] as num?)?.toInt() ?? 10,
       'private': true,
       'auto': true, // revanche : démarre seule quand tout le monde est revenu
+      'capOpt': old['capOpt'] == true,
       'teamMode': team,
       'stake': stake,
       'paid': <String>[],

@@ -534,13 +534,15 @@ class Wallet {
 
   /// Ludo « serveur » : act = roll | move | pass | forfeit.
   static Future<Map<String, dynamic>> ludoAct(String gameId, String act,
-          {int? pawn, int? seat, bool proxy = false}) =>
+          {int? pawn, int? seat, bool proxy = false, bool? dbl, bool auto = false}) =>
       _call('ludoAct', <String, dynamic>{
         'gameId': gameId,
         'act': act,
         if (pawn != null) 'pawn': pawn,
         if (seat != null) 'seat': seat,
         if (proxy) 'proxy': true,
+        if (dbl != null) 'double': dbl,
+        if (auto) 'auto': true,
       });
 
   /// Administrateur : marque un joueur comme vérifié (on) ou le remet sous surveillance (off).
@@ -712,6 +714,10 @@ class Wallet {
   /// Captures payantes : montant minimum par capture et montants proposés.
   static const int minCapture = 100;
   static const List<int> captureAmounts = [100, 200, 500, 1000, 2000];
+
+  /// Présentiel : capture facultative manquée, le joueur double sa mise (ajoutée à la cagnotte).
+  static Future<Map<String, dynamic>> localCapDouble(String gameId, String playerUid) =>
+      _call('localCapDouble', <String, dynamic>{'gameId': gameId, 'playerUid': playerUid});
 
   /// Capture payante (partie en ligne) : le serveur prend le montant de la
   /// capture sur le solde du joueur capturé et le verse au joueur qui capture.
