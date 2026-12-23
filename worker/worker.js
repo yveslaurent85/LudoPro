@@ -12799,7 +12799,7 @@ async function flPublic(env, cfg) {
     await flSettle(env, st.id).catch(() => {});
   }
   const hist = await readDoc(env, 'flightState/hist');
-  const keepPlayers = FL_MEM && st && FL_MEM.st && FL_MEM.st.id === st.id && now - FL_MEM.pt < 2500;
+  const keepPlayers = FL_MEM && st && FL_MEM.st && FL_MEM.st.id === st.id && now - FL_MEM.pt < 1000;
   let players = keepPlayers ? FL_MEM.players : [];
   let pt = keepPlayers ? FL_MEM.pt : 0;
   if (!keepPlayers && st) {
