@@ -9,10 +9,10 @@ import 'accounts.dart';
 import 'lang.dart';
 import 'main.dart' show Sfx;
 
-/// AVIATOR+ — jeu Crash (KATIKAGAMES). Le serveur décide de tout : point de crash fixé avant la manche
+/// AVIATOR PRESTIGE — jeu Crash (KATIKAGAMES). Le serveur décide de tout : point de crash fixé avant la manche
 /// (Provably Fair), encaissements horodatés côté serveur, gains crédités par le serveur.
 /// L'écran ne fait qu'afficher et envoyer les demandes de mise / d'encaissement.
-const String kFlightName = 'Aviator+';
+const String kFlightName = 'Aviator Prestige';
 const Color _gold = Color(0xFFFFC21A);
 const Color _gold2 = Color(0xFFB8860B);
 const Color _black = Color(0xFF07070A);
@@ -36,7 +36,7 @@ String _x(double m) => '${m.toStringAsFixed(2)}x';
 
 Color _chipColor(double c) => c < 2 ? const Color(0xFF8E9AAF) : (c < 10 ? _gold : const Color(0xFFB388FF));
 
-const String kFlightRules = 'AVIATOR+ — RÈGLES\n\n'
+const String kFlightRules = 'AVIATOR PRESTIGE — RÈGLES\n\n'
     '1. Une fusée décolle et le multiplicateur monte. Encaisse avant qu\'elle disparaisse : tu reçois ta mise × le multiplicateur atteint. Si elle disparaît avant, la mise est perdue.\n\n'
     '2. Mises : 8 secondes avant chaque décollage. Tu disposes de deux emplacements, A et B, indépendants (montant, encaissement manuel ou automatique).\n\n'
     '3. Encaissement automatique : choisis un multiplicateur (ex. 2,00x). Le serveur encaisse pour toi dès qu\'il est atteint, même si ton téléphone se déconnecte.\n\n'
@@ -58,6 +58,8 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   final Sfx _sfx = Sfx();
   Map<String, dynamic>? _s;
   int _off = 0; // heure serveur - heure locale (ms)
+  int _bestRtt = 100000; // meilleur aller-retour mesuré (ms) : sert à filtrer les mesures d'horloge
+  static const int _lagMs = 90; // l'affichage retarde un peu sur le serveur : jamais de multiplicateur affiché au-delà du crash
   Timer? _pollT;
   int _pollN = 0;
   bool _polling = false;
@@ -116,7 +118,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
 
   // ---------------------------------------------------------------- horloge et phases
 
-  int get _nowS => DateTime.now().millisecondsSinceEpoch + _off;
+  int get _nowS => DateTime.now().millisecondsSinceEpoch + _off - _lagMs;
   Map<String, dynamic> get _round => Map<String, dynamic>.from((_s?['round'] as Map?) ?? const {});
   double get _k => _d((_s?['cfg'] as Map?)?['k'], 0.07);
 
@@ -148,7 +150,13 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
       final t0 = DateTime.now().millisecondsSinceEpoch;
       final r = await Wallet.flightState();
       final t1 = DateTime.now().millisecondsSinceEpoch;
-      _off = _i(r['serverNow']) - ((t0 + t1) ~/ 2);
+      final rtt = t1 - t0;
+      _bestRtt = min(_bestRtt + 3, rtt);
+      if (rtt <= _bestRtt + 40) {
+        // Horloge serveur au moment de la réception = heure d'envoi serveur + trajet retour (≈ rtt/2).
+        final sample = _i(r['serverNow']) + (rtt ~/ 2) - t1;
+        _off = _off == 0 ? sample : ((_off + sample) / 2).round();
+      }
       if (!mounted) return;
       final rid = '${(r['round'] as Map?)?['id'] ?? ''}';
       if (rid != _roundId) {
@@ -442,7 +450,8 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text(kFlightName,
-                style: TextStyle(color: _gold, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+                maxLines: 1,
+                style: TextStyle(color: _gold, fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 1)),
             Text('RTP ${rtp.toStringAsFixed(rtp == rtp.roundToDouble() ? 0 : 1)} % · Provably Fair',
                 style: const TextStyle(color: Colors.white54, fontSize: 10)),
           ]),

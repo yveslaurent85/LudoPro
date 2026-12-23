@@ -313,7 +313,7 @@ class _AdminHomeState extends State<AdminHome> {
                   _gap(_module(Icons.style, 'Prestige High & Low',
                       'RTP, limites, statistiques, journal', _blue,
                       () => _open(const AdminHiLoScreen()))),
-                  _gap(_module(Icons.rocket_launch, 'Aviator+',
+                  _gap(_module(Icons.rocket_launch, 'Aviator Prestige',
                       'RTP, limites, suspension, statistiques, journal', _blue,
                       () => _open(const AdminFlightScreen()))),
                   _section('Bientôt'),

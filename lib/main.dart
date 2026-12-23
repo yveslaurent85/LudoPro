@@ -2292,7 +2292,7 @@ class _GamesGrid extends StatelessWidget {
         _GameTile(
           color: const Color(0xFF0B0B10),
           icon: Icons.rocket_launch,
-          title: 'AVIATOR+',
+          title: 'AVIATOR PRESTIGE',
           subtitle: tr('Encaisse avant que la fusée disparaisse', 'Cash out before the rocket is gone'),
           badge: tr('NOUVEAU', 'NEW'),
           onTap: () => requireLogin(context, (_) => const FlightPage()),
@@ -2483,7 +2483,7 @@ class _ModeGamesPage extends StatelessWidget {
             (_) => const CardsOnlineHub(game: 'fapfap')),
         _row(context, 'ANTI-COTE', tr('Cagnotte et Corat', 'Jackpot and Corat'), Icons.casino, const Color(0xFF00897B),
             (_) => const CardsOnlineHub(game: 'anticote')),
-        _row(context, 'AVIATOR+', tr('Encaisse avant le crash', 'Cash out before the crash'), Icons.rocket_launch, const Color(0xFF0B0B10),
+        _row(context, 'AVIATOR PRESTIGE', tr('Encaisse avant le crash', 'Cash out before the crash'), Icons.rocket_launch, const Color(0xFF0B0B10),
             (_) => const FlightPage()),
         if (kHiLoOn)
           _row(context, 'HIGH & LOW', tr('HIGH ou LOW ?', 'HIGH or LOW?'), Icons.swap_vert, const Color(0xFF111111),

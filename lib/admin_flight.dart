@@ -3,7 +3,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'accounts.dart';
 import 'lang.dart';
 
-/// Administrateur : AVIATOR+ — RTP, limites, durées, suspension, statistiques et journal d'audit.
+/// Administrateur : AVIATOR PRESTIGE — RTP, limites, durées, suspension, statistiques et journal d'audit.
 /// Le RTP s'applique aux manches créées APRÈS l'enregistrement ; chaque manche publie son RTP.
 /// Aucun réglage ne permet de choisir le multiplicateur d'une manche.
 class AdminFlightScreen extends StatefulWidget {
@@ -144,7 +144,7 @@ class _AdminFlightScreenState extends State<AdminFlightScreen> {
     final audit = (_o['audit'] as List? ?? const []);
     final hist = (_o['history'] as List? ?? const []);
     return Scaffold(
-      appBar: AppBar(title: const Text('AVIATOR+ · administration')),
+      appBar: AppBar(title: const Text('AVIATOR PRESTIGE · administration')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(14), children: [

@@ -573,7 +573,7 @@ class Wallet {
   static Future<Map<String, dynamic>> adminHiloOverview() => _call('adminHiloOverview', <String, dynamic>{});
   static Future<Map<String, dynamic>> adminHiloConfig(Map<String, dynamic> cfg) => _call('adminHiloConfig', cfg);
 
-  // --- AVIATOR+ (jeu Crash) ---
+  // --- AVIATOR PRESTIGE (jeu Crash) ---
   static Future<Map<String, dynamic>> flightState() => _call('flightState', <String, dynamic>{});
   static Future<Map<String, dynamic>> flightBet(String slot, int stake, double auto) =>
       _call('flightBet', <String, dynamic>{'slot': slot, 'stake': stake, 'auto': auto});
