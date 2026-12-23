@@ -12648,7 +12648,373 @@ async function kvpAdminSet({ uid, data, env }) {
   return { config: await kvpConfig(env), profiles: await kvpProfilesWithStats(env) };
 }
 
+// ======================================================================
+// AVIATOR+ — jeu Crash, moteur Provably Fair (indépendant de Ludo et de Hi-Lo)
+// ======================================================================
+// flightConfig/main     : paramètres (RTP, mises, limites, durées, suspension)
+// flightState/main      : manche en cours { id, no, bettingEnd, launchAt, crashAt, nextAt } (serveur seul)
+// flightRounds/{id}     : manche publique (engagement sha256 avant la manche ; graine révélée après le crash)
+// flightSecret/{id}     : graine serveur + point de crash (jamais envoyés avant le crash)
+// flightBets/{id}       : mise d'un joueur sur un emplacement (A ou B) : {roundId}_{uid}_{slot}
+// flightStats/*, flightAudit/* : comptes financiers et journal des modifications
+// Le point de crash est calculé AVANT la manche : HMAC-SHA256(graineServeur, graineClient:numéro) puis
+// crash = RTP / (1 - r). Il ne dépend jamais des mises, du nombre de joueurs, des soldes ni de l'identité.
+// Le RTP est un réglage global (audité), figé dans chaque manche au moment de sa création et publié.
+
+const FL_NAME = 'Aviator+';
+const FL_K = 0.07; // multiplicateur(t) = exp(K × t en secondes)
+const FL_DEFAULT_CFG = {
+  rtp: 96, rtpMin: 50, rtpMax: 99,
+  minStake: 100, maxStake: 50000, maxWin: 1000000, maxMult: 1000,
+  bettingMs: 8000, cooldownMs: 4000,
+  quick: [100, 200, 500, 1000, 2000, 5000],
+  suspended: false,
+};
+const FL_SEED0 = 'KATIKA-AVIATOR-PLUS';
+
+async function flCfg(env) {
+  const c = (await readDoc(env, 'flightConfig/main')) || {};
+  const cfg = { ...FL_DEFAULT_CFG };
+  for (const k of ['rtp', 'minStake', 'maxStake', 'maxWin', 'maxMult', 'bettingMs', 'cooldownMs']) {
+    if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
+  }
+  if (Array.isArray(c.quick) && c.quick.length) cfg.quick = c.quick.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+  if (typeof c.suspended === 'boolean') cfg.suspended = c.suspended;
+  cfg.rtp = Math.min(cfg.rtpMax, Math.max(cfg.rtpMin, cfg.rtp));
+  return cfg;
+}
+
+/** Multiplicateur (en centièmes : 250 = 2,50x) au bout de `ms` millisecondes de vol. */
+function flMultAt(ms) { return Math.max(100, Math.floor(100 * Math.exp((FL_K * Math.max(0, ms)) / 1000))); }
+/** Durée de vol (ms) pour atteindre le point de crash C (en centièmes). */
+function flCrashMs(C) { return C <= 100 ? 0 : Math.ceil((1000 * Math.log(C / 100)) / FL_K); }
+
+/** Point de crash en centièmes (>= 100), vérifiable par n'importe qui après la manche. */
+async function flCrashCents(serverSeed, clientSeed, no, rtp, maxMult) {
+  const h = await hlHmac(serverSeed, `${clientSeed}:${no}`);
+  let r = 0;
+  for (let i = 0; i < 6; i++) r = r * 256 + h[i];
+  r /= 2 ** 48; // [0 ; 1)
+  let c = Math.floor((100 * (rtp / 100)) / (1 - r));
+  if (c < 100) c = 100; // crash immédiat (probabilité = 1 - RTP)
+  return Math.min(c, Math.floor(maxMult * 100));
+}
+
+let FL_MEM = null; // cache de lecture du serveur (quelques centaines de ms)
+
+/** Renvoie la manche en cours ; en crée une nouvelle quand la précédente (crash + pause) est terminée. */
+async function flAdvance(env, cfg) {
+  const now0 = Date.now();
+  let st = await readDoc(env, 'flightState/main');
+  if (st && now0 < st.nextAt) return st;
+  if (cfg.suspended) return st; // jeu suspendu : on termine la manche, pas de nouvelle
+  const prevId = st ? st.id : '';
+  const out = await runTx(env, async (tx) => {
+    const cur = await tx.get('flightState/main');
+    const now = Date.now();
+    if (cur && now < cur.nextAt) return { st: cur, created: false };
+    const prevSec = cur ? await tx.get(`flightSecret/${cur.id}`) : null;
+    const no = (cur ? cur.no : 0) + 1;
+    const id = `fl_${String(no).padStart(8, '0')}`;
+    const serverSeed = hlHex(crypto.getRandomValues(new Uint8Array(32)));
+    const clientSeed = prevSec && prevSec.serverSeed ? prevSec.serverSeed.slice(0, 32) : FL_SEED0;
+    const commit = await hlSha256(serverSeed);
+    const crash = await flCrashCents(serverSeed, clientSeed, no, cfg.rtp, cfg.maxMult);
+    const bettingEnd = now + cfg.bettingMs;
+    const launchAt = bettingEnd;
+    const crashAt = launchAt + flCrashMs(crash);
+    const nextAt = crashAt + cfg.cooldownMs;
+    const next = { id, no, bettingEnd, launchAt, crashAt, nextAt, maxWin: cfg.maxWin };
+    tx.write('flightState/main', { set: next });
+    tx.write(`flightRounds/${id}`, {
+      set: { no, commit, clientSeed, rtp: cfg.rtp, maxMult: cfg.maxMult, bettingEnd, launchAt, status: 'open', settled: false },
+      serverTime: ['createdAt'],
+    });
+    tx.write(`flightSecret/${id}`, { set: { serverSeed, crash, crashAt, launchAt, rtp: cfg.rtp } });
+    return { st: next, created: true };
+  });
+  if (out.created && prevId) await flSettle(env, prevId).catch(() => {});
+  return out.st;
+}
+
+/** Règle la manche : crédite les encaissements automatiques, clôt les mises perdantes, révèle la graine. */
+async function flSettle(env, roundId) {
+  const rd = await readDoc(env, `flightRounds/${roundId}`);
+  if (!rd || rd.settled) return;
+  const sec = await readDoc(env, `flightSecret/${roundId}`);
+  if (!sec || Date.now() < sec.crashAt) return; // jamais avant le crash
+  const C = sec.crash;
+  for (let pass = 0; pass < 4; pass++) {
+    const open = (await queryDocs(env, 'flightBets', eqFilter('roundId', roundId), 300)).filter((b) => b.status === 'open');
+    if (!open.length) break;
+    for (let i = 0; i < open.length; i += 25) {
+      const chunk = open.slice(i, i + 25);
+      await runTx(env, async (tx) => {
+        const cur = await tx.getMany(chunk.map((b) => `flightBets/${b.id}`));
+        for (let j = 0; j < cur.length; j++) {
+          const b = cur[j];
+          if (!b || b.status !== 'open') continue;
+          if (b.auto > 0 && b.auto < C) {
+            const payout = Math.min(Math.floor((b.stake * b.auto) / 100), b.maxWin || 1e12);
+            tx.write(`users/${b.uid}`, { incr: { balance: payout } });
+            tx.write(`flightBets/${chunk[j].id}`, { set: { status: 'won', cashMult: b.auto, payout, auto_paid: true } });
+          } else {
+            tx.write(`flightBets/${chunk[j].id}`, { set: { status: 'lost', payout: 0 } });
+          }
+        }
+      });
+    }
+    if (open.length < 300) break;
+  }
+  const all = await queryDocs(env, 'flightBets', eqFilter('roundId', roundId), 300);
+  let staked = 0, paid = 0, bets = 0;
+  for (const b of all) { if (b.status === 'won' || b.status === 'lost') { staked += b.stake; paid += b.payout || 0; bets++; } }
+  await runTx(env, async (tx) => {
+    const [r, hist] = await tx.getMany([`flightRounds/${roundId}`, 'flightState/hist']);
+    if (!r || r.settled) return;
+    tx.write(`flightRounds/${roundId}`, { set: { settled: true, status: 'crashed', crash: C, serverSeed: sec.serverSeed, bets, staked, paid } });
+    const list = (hist && Array.isArray(hist.list) ? hist.list : []).filter((x) => x.id !== roundId);
+    list.unshift({ id: roundId, no: r.no, c: C });
+    tx.write('flightState/hist', { set: { list: list.slice(0, 40) } });
+    const incr = { rounds: 1, bets, staked, paid, instant: C <= 100 ? 1 : 0 };
+    tx.write('flightStats/global', { incr });
+    tx.write(`flightStats/d_${hlDay()}`, { incr, set: { day: hlDay() } });
+  });
+}
+
+function flBetView(b) {
+  if (!b) return null;
+  return {
+    slot: b.slot, stake: b.stake, auto: b.auto || 0, status: b.status,
+    mult: b.cashMult ? b.cashMult / 100 : 0, payout: b.payout || 0,
+  };
+}
+
+async function flPublic(env, cfg) {
+  const t = Date.now();
+  if (FL_MEM && t - FL_MEM.t < 450) return FL_MEM;
+  const st = await flAdvance(env, cfg);
+  const now = Date.now();
+  if (st && now >= st.crashAt && !(FL_MEM && FL_MEM.settledId === st.id)) {
+    await flSettle(env, st.id).catch(() => {});
+  }
+  const hist = await readDoc(env, 'flightState/hist');
+  const keepPlayers = FL_MEM && st && FL_MEM.st && FL_MEM.st.id === st.id && now - FL_MEM.pt < 2500;
+  let players = keepPlayers ? FL_MEM.players : [];
+  let pt = keepPlayers ? FL_MEM.pt : 0;
+  if (!keepPlayers && st) {
+    const bs = await queryDocs(env, 'flightBets', eqFilter('roundId', st.id), 60);
+    players = bs.map((b) => ({ n: b.name || '', s: b.slot, k: b.stake, st: b.status, m: b.cashMult ? b.cashMult / 100 : 0, p: b.payout || 0 }));
+    pt = now;
+  }
+  const rd = st ? await readDoc(env, `flightRounds/${st.id}`) : null;
+  FL_MEM = {
+    t: Date.now(), st, players, pt, hist: hist && hist.list ? hist.list : [], rd,
+    settledId: st && now >= st.crashAt && rd && rd.settled ? st.id : (FL_MEM ? FL_MEM.settledId : ''),
+  };
+  return FL_MEM;
+}
+
+async function flightState({ uid, data, env }) {
+  const cfg = await flCfg(env);
+  const mem = await flPublic(env, cfg);
+  const st = mem.st;
+  const now = Date.now();
+  const me = await readDoc(env, `users/${uid}`);
+  const out = {
+    name: FL_NAME, serverNow: now, suspended: cfg.suspended, balance: balanceOf(me),
+    cfg: { rtp: cfg.rtp, minStake: cfg.minStake, maxStake: cfg.maxStake, maxWin: cfg.maxWin, maxMult: cfg.maxMult, bettingMs: cfg.bettingMs, quick: cfg.quick, k: FL_K },
+    history: mem.hist.slice(0, 30).map((x) => ({ no: x.no, c: x.c / 100 })), players: mem.players, round: null, phase: 'idle',
+  };
+  if (!st) return out;
+  const crashed = now >= st.crashAt;
+  out.phase = now < st.bettingEnd ? 'betting' : crashed ? 'crashed' : 'flying';
+  out.round = {
+    id: st.id, no: st.no, bettingEnd: st.bettingEnd, launchAt: st.launchAt, nextAt: st.nextAt,
+    commit: mem.rd ? mem.rd.commit : '', clientSeed: mem.rd ? mem.rd.clientSeed : '', rtp: mem.rd ? mem.rd.rtp : cfg.rtp,
+  };
+  if (crashed) {
+    const sec = await readDoc(env, `flightSecret/${st.id}`);
+    out.crash = sec ? sec.crash / 100 : 1;
+    out.crashAt = st.crashAt;
+    out.round.serverSeed = mem.rd && mem.rd.settled ? mem.rd.serverSeed : sec ? sec.serverSeed : '';
+  } else if (out.phase === 'flying') {
+    out.mult = flMultAt(now - st.launchAt) / 100;
+  }
+  const mine = await Promise.all(['A', 'B'].map((s) => readDoc(env, `flightBets/${st.id}_${uid}_${s}`)));
+  out.mine = { A: flBetView(mine[0]), B: flBetView(mine[1]) };
+  return out;
+}
+
+async function flightBet({ uid, data, env }) {
+  const cfg = await flCfg(env);
+  if (cfg.suspended) throw new HttpError('failed-precondition', `${FL_NAME} est temporairement suspendu.`);
+  const slot = data.slot === 'B' ? 'B' : 'A';
+  const stake = Math.floor(Number(data.stake));
+  const auto = data.auto ? Math.round(Number(data.auto) * 100) : 0;
+  if (!Number.isFinite(stake) || stake < cfg.minStake || stake > cfg.maxStake) {
+    throw new HttpError('invalid-argument', `La mise doit être entre ${cfg.minStake} et ${cfg.maxStake} FCFA.`);
+  }
+  if (auto && (!Number.isFinite(auto) || auto < 101 || auto > cfg.maxMult * 100)) {
+    throw new HttpError('invalid-argument', `Encaissement automatique entre 1,01x et ${cfg.maxMult}x.`);
+  }
+  const st = await flAdvance(env, cfg);
+  if (!st || Date.now() >= st.bettingEnd) throw new HttpError('failed-precondition', 'Les mises sont fermées pour cette manche. Attends la suivante.');
+  return runTx(env, async (tx) => {
+    const id = `${st.id}_${uid}_${slot}`;
+    const [me, old, cur] = await tx.getMany([`users/${uid}`, `flightBets/${id}`, 'flightState/main']);
+    if (!cur || cur.id !== st.id || Date.now() >= cur.bettingEnd) throw new HttpError('failed-precondition', 'Les mises sont fermées pour cette manche.');
+    if (old) throw new HttpError('failed-precondition', `Tu as déjà misé sur l'emplacement ${slot}.`);
+    if (balanceOf(me) < stake) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    tx.write(`users/${uid}`, { incr: { balance: -stake } });
+    tx.write(`flightBets/${id}`, {
+      create: true,
+      set: {
+        roundId: st.id, no: st.no, uid, slot, stake, auto, status: 'open', maxWin: cfg.maxWin,
+        name: String((me && (me.pseudo || me.name)) || 'Joueur').slice(0, 20), payout: 0,
+      },
+      serverTime: ['createdAt'],
+    });
+    return { ok: true, balance: balanceOf(me) - stake, bet: { slot, stake, auto, status: 'open', mult: 0, payout: 0 } };
+  });
+}
+
+async function flightCancel({ uid, data, env }) {
+  const slot = data.slot === 'B' ? 'B' : 'A';
+  const roundId = hlClean(data.roundId, 40);
+  return runTx(env, async (tx) => {
+    const id = `${roundId}_${uid}_${slot}`;
+    const [me, bet, st] = await tx.getMany([`users/${uid}`, `flightBets/${id}`, 'flightState/main']);
+    if (!bet || bet.status !== 'open') throw new HttpError('not-found', 'Aucune mise à annuler.');
+    if (!st || st.id !== roundId || Date.now() >= st.bettingEnd) throw new HttpError('failed-precondition', 'Trop tard : la manche a décollé.');
+    tx.write(`users/${uid}`, { incr: { balance: bet.stake } });
+    tx.delete(`flightBets/${id}`);
+    return { ok: true, balance: balanceOf(me) + bet.stake };
+  });
+}
+
+/** Encaissement : traité côté serveur à l'heure serveur ; l'horodatage fait foi. */
+async function flightCashout({ uid, data, env }) {
+  const slot = data.slot === 'B' ? 'B' : 'A';
+  const roundId = hlClean(data.roundId, 40);
+  if (!roundId) throw new HttpError('invalid-argument', 'Manche invalide.');
+  return runTx(env, async (tx) => {
+    const id = `${roundId}_${uid}_${slot}`;
+    const [me, bet, sec] = await tx.getMany([`users/${uid}`, `flightBets/${id}`, `flightSecret/${roundId}`]);
+    if (!bet || !sec) throw new HttpError('not-found', 'Mise introuvable.');
+    const bal = balanceOf(me);
+    if (bet.status !== 'open') return { status: bet.status, mult: (bet.cashMult || 0) / 100, payout: bet.payout || 0, balance: bal, crash: bet.status === 'lost' ? sec.crash / 100 : undefined };
+    const now = Date.now();
+    if (now < sec.launchAt) throw new HttpError('failed-precondition', 'La fusée n\'a pas encore décollé.');
+    if (now >= sec.crashAt) {
+      tx.write(`flightBets/${id}`, { set: { status: 'lost', payout: 0 } });
+      return { status: 'lost', crashed: true, crash: sec.crash / 100, balance: bal, payout: 0 };
+    }
+    let m = flMultAt(now - sec.launchAt);
+    if (bet.auto > 0 && bet.auto <= m) m = bet.auto;
+    const payout = Math.min(Math.floor((bet.stake * m) / 100), bet.maxWin || 1e12);
+    tx.write(`users/${uid}`, { incr: { balance: payout } });
+    tx.write(`flightBets/${id}`, { set: { status: 'won', cashMult: m, payout, cashedAt: now } });
+    return { status: 'won', mult: m / 100, payout, balance: bal + payout };
+  });
+}
+
+async function flightMyHistory({ uid, env }) {
+  const rows = await queryDocs(env, 'flightBets', eqFilter('uid', uid), 200);
+  rows.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  return {
+    items: rows.filter((b) => b.status === 'won' || b.status === 'lost').slice(0, 60).map((b) => ({
+      no: b.no, slot: b.slot, stake: b.stake, status: b.status, mult: b.cashMult ? b.cashMult / 100 : 0, payout: b.payout || 0,
+    })),
+  };
+}
+
+/** Vérification publique d'une manche terminée. */
+async function flightVerify({ data, env }) {
+  const id = hlClean(data.roundId, 40);
+  const rd = await readDoc(env, `flightRounds/${id}`);
+  if (!rd || !rd.settled) throw new HttpError('not-found', 'Manche introuvable ou pas encore terminée.');
+  return {
+    id, no: rd.no, commit: rd.commit, serverSeed: rd.serverSeed, clientSeed: rd.clientSeed, rtp: rd.rtp, maxMult: rd.maxMult,
+    crash: rd.crash / 100,
+    formula: 'h = HMAC-SHA256(clé = graine serveur, message = "graineClient:numéro") ; r = (6 premiers octets de h, base 256) / 2^48 ; crash = max(1, floor(100 × RTP / (1 − r)) / 100), plafonné au multiplicateur maximum ; engagement = SHA-256(graine serveur).',
+  };
+}
+
+async function adminFlightOverview({ uid, env }) {
+  requireAdmin(uid, env);
+  const cfg = await flCfg(env);
+  const [glob, days, audit, hist] = await Promise.all([
+    readDoc(env, 'flightStats/global'),
+    queryDocs(env, 'flightStats', undefined, 60),
+    queryDocs(env, 'flightAudit', undefined, 200),
+    readDoc(env, 'flightState/hist'),
+  ]);
+  const part = (g0) => {
+    const g = g0 || {};
+    const staked = intOr(g.staked, 0), paid = intOr(g.paid, 0);
+    return { rounds: intOr(g.rounds, 0), bets: intOr(g.bets, 0), instant: intOr(g.instant, 0), staked, paid, result: staked - paid, rtpObs: staked > 0 ? Math.round((paid / staked) * 1000) / 10 : null };
+  };
+  const total = part(glob);
+  const alerts = [];
+  if (total.staked >= 200000 && total.rtpObs !== null && Math.abs(total.rtpObs - cfg.rtp) > 10) alerts.push(`RTP observé ${total.rtpObs} % pour ${cfg.rtp} % réglé.`);
+  if (total.bets >= 20 && total.paid > total.staked) alerts.push(`⚠️ Les joueurs ont gagné plus qu'ils n'ont misé (résultat ${total.result} FCFA).`);
+  const daily = days.filter((d) => String(d.id).startsWith('d_')).sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 14).map((d) => ({ day: d.day, ...part(d) }));
+  audit.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return { cfg, total, daily, alerts, audit: audit.slice(0, 40), history: (hist && hist.list ? hist.list : []).slice(0, 30).map((x) => ({ no: x.no, c: x.c / 100 })) };
+}
+
+async function adminFlightConfig({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const reason = String(data.reason || '').trim().slice(0, 200);
+  if (reason.length < 3) throw new HttpError('invalid-argument', 'Indique le motif de la modification.');
+  const cfg = await flCfg(env);
+  const next = {};
+  const num = (k, lo, hi) => {
+    if (data[k] === undefined || data[k] === null || data[k] === '') return;
+    const v = Number(data[k]);
+    if (!Number.isFinite(v) || v < lo || v > hi) throw new HttpError('invalid-argument', `Valeur invalide pour ${k}.`);
+    next[k] = v;
+  };
+  num('rtp', cfg.rtpMin, cfg.rtpMax);
+  num('minStake', 50, 1000000);
+  num('maxStake', 50, 10000000);
+  num('maxWin', 100, 100000000);
+  num('maxMult', 2, 10000);
+  num('bettingMs', 4000, 30000);
+  num('cooldownMs', 2000, 15000);
+  if (typeof data.suspended === 'boolean') next.suspended = data.suspended;
+  if (Array.isArray(data.quick)) {
+    const q = data.quick.map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+    if (q.length) next.quick = q;
+  }
+  const minS = next.minStake !== undefined ? next.minStake : cfg.minStake;
+  const maxS = next.maxStake !== undefined ? next.maxStake : cfg.maxStake;
+  if (minS > maxS) throw new HttpError('invalid-argument', 'La mise minimale dépasse la mise maximale.');
+  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(cfg[k]));
+  if (!changed.length) return { ok: true, changed: 0 };
+  await runTx(env, async (tx) => {
+    const set = {};
+    for (const k of changed) {
+      set[k] = next[k];
+      tx.write(`flightAudit/${newId()}`, { set: { key: k, old: JSON.stringify(cfg[k]), new: JSON.stringify(next[k]), by: uid, reason }, serverTime: ['at'] });
+    }
+    tx.write('flightConfig/main', { set });
+  });
+  FL_MEM = null;
+  return { ok: true, changed: changed.length, note: 'Le nouveau réglage s\'applique à partir de la prochaine manche créée.' };
+}
+
+
 const HANDLERS = {
+  flightState,
+  flightBet,
+  flightCancel,
+  flightCashout,
+  flightMyHistory,
+  flightVerify,
+  adminFlightOverview,
+  adminFlightConfig,
   hiloStatus,
   hiloCreate,
   hiloPredict,
