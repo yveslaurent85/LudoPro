@@ -83,6 +83,9 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   };
   final Set<String> _busy = {};
   List<dynamic> _hist = const [];
+  final List<_Chute> _chutes = []; // parachutistes : un par encaissement
+  final Set<String> _seenWon = {};
+  String _seenRound = '';
   bool _histLoading = false;
 
   @override
@@ -169,6 +172,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
         _s = r;
         _err = null;
       });
+      _spawnChutes(r);
       if (r['phase'] == 'crashed' && !wasCrashSeen) {
         _crashSeen = true;
         _afterCrash(r);
@@ -182,6 +186,32 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     } finally {
       _polling = false;
     }
+  }
+
+  /// Chaque encaissement (le tien, celui des autres, les automatiques) devient un parachutiste
+  /// qui quitte la fusée au point de la courbe où le joueur a encaissé, avec sa cote sur lui.
+  void _spawnChutes(Map<String, dynamic> r) {
+    final rid = '${(r['round'] as Map?)?['id'] ?? ''}';
+    final silent = _seenRound != rid; // première lecture de la manche : pas de pluie d'anciens encaissements
+    _seenRound = rid;
+    final ph = _phase();
+    final mCur = _mult();
+    final tCur = ph == 'crashed' ? 1000 * log(max(1.0, mCur)) / _k : max(0, _nowS - _i(_round['launchAt'])).toDouble();
+    final nowL = DateTime.now().millisecondsSinceEpoch;
+    var n = 0;
+    for (final p in (r['players'] as List? ?? const [])) {
+      final mp = p as Map;
+      if (mp['st'] != 'won') continue;
+      final key = '$rid|${mp['n']}|${mp['s']}';
+      if (!_seenWon.add(key) || silent) continue;
+      final mp2 = max(1.0, _d(mp['m'], 1));
+      final tP = min(tCur, 1000 * log(mp2) / _k);
+      _chutes.add(_Chute('${mp['n']}', mp2, tCur, mCur, tP, nowL + n * 140, (key.hashCode % 100) / 10.0));
+      n++;
+    }
+    _chutes.removeWhere((c) => nowL - c.born > 4200);
+    if (_chutes.length > 14) _chutes.removeRange(0, _chutes.length - 14);
+    if (_seenWon.length > 400) _seenWon.clear();
   }
 
   void _afterCrash(Map<String, dynamic> r) {
@@ -398,6 +428,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
                   _top(s),
                   _history(s),
                   _sky(),
+                  _strip(s),
                   Expanded(
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(10, 6, 10, 16),
@@ -524,6 +555,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
                       mult: m,
                       crashMs: crashElapsed,
                       clock: _nowS,
+                      chutes: _chutes,
                     ),
                   ),
                 ),
@@ -545,6 +577,55 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
           ),
         ),
       ),
+    );
+  }
+
+  /// Bandeau « qui joue » : tous les joueurs de la manche avec leur mise et leur état en direct.
+  Widget _strip(Map<String, dynamic> s) {
+    final pl = (s['players'] as List?) ?? const [];
+    var total = 0;
+    for (final p in pl) {
+      total += _i((p as Map)['k']);
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      child: Row(children: [
+        Text('${pl.length} ${tr('joueur(s)', 'player(s)')}${pl.isEmpty ? '' : ' · ${_f(total)}'}',
+            style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w800)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SizedBox(
+            height: 26,
+            child: pl.isEmpty
+                ? Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(tr('Personne n\'a encore misé', 'No bets yet'), style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                  )
+                : ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: pl.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 5),
+                    itemBuilder: (c, i) {
+                      final p = pl[i] as Map;
+                      final st = '${p['st']}';
+                      final col = st == 'won' ? _green : (st == 'lost' ? _red : Colors.white70);
+                      final extra = st == 'won' ? ' ${_x(_d(p['m']))}' : '';
+                      return Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: col.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: col.withOpacity(0.7)),
+                        ),
+                        child: Text('${p['n']} · ${_f(_i(p['k']))}$extra',
+                            style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                      );
+                    },
+                  ),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -811,7 +892,9 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
 
 /// Ciel étoilé, courbe du multiplicateur, fusée et explosion.
 class _SkyPainter extends CustomPainter {
-  _SkyPainter({required this.phase, required this.tMs, required this.k, required this.mult, required this.crashMs, required this.clock});
+  _SkyPainter({required this.phase, required this.tMs, required this.k, required this.mult, required this.crashMs, required this.clock, required this.chutes});
+
+  final List<_Chute> chutes;
 
   final String phase;
   final double tMs;
@@ -900,6 +983,71 @@ class _SkyPainter extends CustomPainter {
       if (phase != 'flying') ang = -pi / 5;
       _rocket(canvas, phase == 'flying' ? tip : at(0), ang, (clock % 200) / 200.0, phase == 'flying' ? 1.0 : 0.45);
     }
+    _drawChutes(canvas, size);
+  }
+
+  /// Point de la courbe (échelle de l'écran au moment du saut) où le joueur a encaissé.
+  static Offset _pointOn(Size size, double scaleT, double scaleM, double k, double pointT) {
+    const pad = 22.0;
+    final horizon = max(8000.0, scaleT * 1.1);
+    final ymax = max(2.0, scaleM * 1.25);
+    final m = exp(k * pointT / 1000);
+    return Offset(
+      pad + (size.width - 2 * pad) * (pointT / horizon),
+      size.height - pad - (size.height - 2 * pad) * (log(max(1.0, m)) / log(ymax)),
+    );
+  }
+
+  void _drawChutes(Canvas c, Size size) {
+    final nowL = DateTime.now().millisecondsSinceEpoch;
+    for (final ch in chutes) {
+      final age = nowL - ch.born;
+      if (age < 0 || age > 4000) continue;
+      if (ch.fx == null) {
+        final p = _pointOn(size, ch.scaleT, ch.scaleM, k, ch.pointT);
+        ch.fx = p.dx / size.width;
+        ch.fy = p.dy / size.height;
+      }
+      final dir = ch.seed > 5 ? 1.0 : -1.0;
+      final x = ch.fx! * size.width + sin(age / 430 + ch.seed) * 8 + age * 0.011 * dir;
+      final y = ch.fy! * size.height + 6 + age * 0.03;
+      final op = age > 3200 ? (1 - (age - 3200) / 800).clamp(0.0, 1.0) : 1.0;
+      final col = ch.mult < 2 ? const Color(0xFF8E9AAF) : (ch.mult < 10 ? const Color(0xFFFFC21A) : const Color(0xFFB388FF));
+      // voilure
+      final canopy = Rect.fromCircle(center: Offset(x, y), radius: 13);
+      c.drawArc(canopy, pi, pi, true, Paint()..color = col.withOpacity(0.92 * op));
+      c.drawArc(canopy, pi, pi, true, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = Colors.white.withOpacity(0.8 * op));
+      // suspentes et parachutiste
+      final line = Paint()
+        ..color = Colors.white.withOpacity(0.75 * op)
+        ..strokeWidth = 0.9;
+      c.drawLine(Offset(x - 13, y), Offset(x, y + 20), line);
+      c.drawLine(Offset(x + 13, y), Offset(x, y + 20), line);
+      c.drawLine(Offset(x, y), Offset(x, y + 20), line);
+      c.drawCircle(Offset(x, y + 22), 3.2, Paint()..color = Colors.white.withOpacity(op));
+      c.drawLine(Offset(x, y + 25), Offset(x, y + 31), Paint()
+        ..color = Colors.white.withOpacity(op)
+        ..strokeWidth = 1.6);
+      // étiquette : pseudo + cote
+      final nm = ch.name.length > 9 ? ch.name.substring(0, 9) : ch.name;
+      final tp = TextPainter(
+        text: TextSpan(children: [
+          TextSpan(text: '$nm ', style: TextStyle(color: Colors.white.withOpacity(op), fontSize: 10, fontWeight: FontWeight.w700)),
+          TextSpan(text: '${ch.mult.toStringAsFixed(2)}x', style: TextStyle(color: col.withOpacity(op), fontSize: 11, fontWeight: FontWeight.w900)),
+        ]),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final lx = (x - tp.width / 2).clamp(2.0, size.width - tp.width - 2);
+      final ly = y + 34;
+      c.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(lx - 4, ly - 1, tp.width + 8, tp.height + 2), const Radius.circular(8)),
+        Paint()..color = Colors.black.withOpacity(0.6 * op),
+      );
+      tp.paint(c, Offset(lx, ly));
+    }
   }
 
   void _rocket(Canvas c, Offset p, double ang, double flick, double power) {
@@ -983,4 +1131,19 @@ class _SkyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SkyPainter old) => true;
+}
+
+/// Un parachutiste = un encaissement. Il part du point de la courbe où le joueur a encaissé.
+class _Chute {
+  _Chute(this.name, this.mult, this.scaleT, this.scaleM, this.pointT, this.born, this.seed);
+
+  final String name;
+  final double mult;
+  final double scaleT; // échelle de l'écran au moment du saut
+  final double scaleM;
+  final double pointT; // instant de vol (ms) de l'encaissement
+  final int born;
+  final double seed;
+  double? fx; // position de départ (fraction de l'écran), calculée à la première image
+  double? fy;
 }
