@@ -510,7 +510,9 @@ function seatsOf(d, uid) {
 
 /** Mise totale d'un joueur = mise par place x nombre de places. */
 function stakeTotal(d, uid) {
-  return stakeFor(d, uid) * seatsOf(d, uid);
+  // + mises doublées pendant la partie (capture facultative manquée)
+  const extra = d && d.extraStake && typeof d.extraStake === 'object' ? intOr(d.extraStake[uid], 0) : 0;
+  return stakeFor(d, uid) * seatsOf(d, uid) + Math.max(0, extra);
 }
 
 /** Joueurs réellement débités : en salle d'attente « différée », personne n'a
@@ -2461,6 +2463,33 @@ async function startLocalGame({ uid: hostUid, data, env }) {
  *  envoyés par l'appli et renvoie le jackpot éventuel + le résumé des paris.
  *  Les commissions (partie + paris) et la part des parrains sont enregistrées
  *  pour le tableau de bord. */
+/** Présentiel, capture facultative manquée : le joueur double sa mise (déduite de son solde et
+ *  ajoutée à la cagnotte). Appelé par le joueur principal (comme les captures payantes). */
+async function localCapDouble({ uid, data, env }) {
+  const gameId = idOf(data);
+  const target = typeof data.playerUid === 'string' ? data.playerUid : '';
+  if (!gameId || !target) throw new HttpError('invalid-argument', 'Demande invalide.');
+  return runTx(env, async (tx) => {
+    const path = `localGames/${gameId}`;
+    const d = await tx.get(path);
+    if (!d) throw new HttpError('not-found', "Cette partie n'existe plus.");
+    if (d.hostUid !== uid) throw new HttpError('permission-denied', 'Seul le joueur principal peut le déclarer.');
+    if (d.settled === true || d.status !== 'playing') throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
+    const uids = Array.isArray(d.uids) ? d.uids : [];
+    if (!uids.includes(target)) throw new HttpError('permission-denied', 'Ce joueur ne fait pas partie de la partie.');
+    const extra = Math.max(0, intOr(d.stake, 0));
+    const ex = d.extraStake && typeof d.extraStake === 'object' ? { ...d.extraStake } : {};
+    const n = Object.values(ex).reduce((a, b) => a + intOr(b, 0), 0);
+    if (n >= extra * 30) throw new HttpError('failed-precondition', 'Trop de mises doublées pour cette partie.');
+    const ud = await tx.get(`users/${target}`);
+    if (!ud || balanceOf(ud) < extra) throw new HttpError('failed-precondition', 'Solde insuffisant pour doubler la mise.');
+    if (extra > 0) tx.write(`users/${target}`, { incr: { balance: -extra } });
+    ex[target] = intOr(ex[target], 0) + extra;
+    tx.write(path, { set: { pot: Math.max(0, intOr(d.pot, 0)) + extra, extraStake: ex } });
+    return { ok: true, extra };
+  });
+}
+
 async function settleLocalGame({ uid, data, env }) {
   const gameId = idOf(data);
   const raw = data.winners || data.winnerUids || data.uids;
@@ -10744,13 +10773,23 @@ function ludoCaptureWith(d, c, i, dv) {
   return false;
 }
 
-/** Coups autorisés (la capture est obligatoire quand elle existe). */
+/** Coups autorisés : la capture est obligatoire quand elle existe, sauf en « capture facultative »
+ *  (d.capOpt) où tous les coups sont permis ; une capture manquée est alors sanctionnée dans ludoAct. */
 function ludoLegal(d, c, dv) {
   const pawns = ludoPawns(d, c);
   const all = [];
   for (let i = 0; i < pawns.length; i++) if (ludoCanMoveWith(pawns[i], dv, d)) all.push(i);
+  if (d && d.capOpt === true) return all;
   const caps = all.filter((i) => ludoCaptureWith(d, c, i, dv));
   return caps.length > 0 ? caps : all;
+}
+
+/** Pions qui pourraient capturer avec la face dv. */
+function ludoCapMoves(d, c, dv) {
+  const pawns = ludoPawns(d, c);
+  const out = [];
+  for (let i = 0; i < pawns.length; i++) if (ludoCaptureWith(d, c, i, dv)) out.push(i);
+  return out;
 }
 
 function ludoFaceCaptures(d, c, f) {
@@ -10879,6 +10918,7 @@ function ludoApplyMove(d, i) {
 function ludoApplyForfeit(d, who) {
   const f = Array.isArray(d.forfeited) ? d.forfeited.slice() : [];
   if (f.includes(who)) return false;
+  if (d.capMiss) d.capMiss = null; // décision de mise en attente : annulée
   const mate = ludoMateOf(d, who);
   const order = ludoColors(d);
   f.push(who);
@@ -11065,6 +11105,7 @@ async function ludoChainNext({ uid, data, env }) {
       private: true,
       teamMode: d.teamMode === true,
       capturePay: intOr(d.capturePay, 0),
+      capOpt: d.capOpt === true,
       stake: Math.max(0, intOr(d.stake, 0)),
       paid: ids,
       pot,
@@ -11106,7 +11147,7 @@ async function ludoChainNext({ uid, data, env }) {
 async function ludoAct({ uid, data, env, sys = false }) {
   const gameId = idOf(data);
   const act = String(data.act || '');
-  if (!gameId || !['roll', 'move', 'pass', 'forfeit'].includes(act)) {
+  if (!gameId || !['roll', 'move', 'pass', 'forfeit', 'capdecide'].includes(act)) {
     throw new HttpError('invalid-argument', 'Action invalide.');
   }
   const out = await runTx(env, async (tx) => {
@@ -11126,6 +11167,9 @@ async function ludoAct({ uid, data, env, sys = false }) {
 
     // Qui agit ? Le propriétaire du siège, ou (proxy) un joueur quand le
     // propriétaire est absent depuis plus de 20 s.
+    if (d.capMiss && act !== 'capdecide' && act !== 'forfeit') {
+      throw new HttpError('failed-precondition', 'Une décision (doubler la mise) est en attente.');
+    }
     const target = act === 'forfeit' ? intOr(data.seat, -1) : cur;
     if (!colors.includes(target)) throw new HttpError('invalid-argument', 'Siège invalide.');
     const owner = seatUid(target);
@@ -11187,15 +11231,75 @@ async function ludoAct({ uid, data, env, sys = false }) {
         if (dv === 6) d.hasRolled = false;
         else if (allBase2 && intOr(d.bt, 0) < 2) d.hasRolled = false; // 2e lancer à la base
         else ludoAdvance(d);
-      } else {
+      } else if (act === 'move') {
         if (d.hasRolled !== true) throw new HttpError('failed-precondition', "Lance d'abord le dé.");
-        const i = intOr(data.pawn, -1);
-        const legal = ludoLegal(d, cur, intOr(d.dice, 1));
+        let i = intOr(data.pawn, -1);
+        const dv0 = intOr(d.dice, 1);
+        const legal = ludoLegal(d, cur, dv0);
         if (!legal.includes(i)) throw new HttpError('failed-precondition', 'Coup interdit.');
-        const r = ludoApplyMove(d, i);
-        info.victims = r.victims;
-        info.pos = r.pos;
-        info.won = r.won;
+        let missed = false;
+        if (d.capOpt === true) {
+          const caps = ludoCapMoves(d, cur, dv0);
+          if (caps.length > 0 && !caps.includes(i)) {
+            const extra = stakeFor(d, owner);
+            if (extra <= 0) {
+              // partie gratuite : aucune pénalité, la capture est vraiment facultative
+            } else if (data.auto === true || sys || isBotUid(owner)) {
+              i = caps[0]; // pilotage automatique : la capture est jouée d'office, sans pénalité
+            } else {
+              // Capture facultative manquée : le coup est annulé, on attend la décision du joueur.
+              d.capMiss = { seat: cur, pawn: caps[0], caps, dv: dv0, t: Date.now(), extra };
+              info.capMiss = d.capMiss;
+              missed = true;
+            }
+          }
+        }
+        if (!missed) {
+          const r = ludoApplyMove(d, i);
+          info.victims = r.victims;
+          info.pos = r.pos;
+          info.won = r.won;
+        }
+      }
+    }
+    if (act === 'capdecide') {
+      const cm = d.capMiss;
+      if (!cm || intOr(cm.seat, -1) !== cur) throw new HttpError('failed-precondition', 'Aucune décision en attente.');
+      const dbl = data.double === true;
+      const isOwner = sys ? false : owner === uid;
+      if (!isOwner) {
+        // Un autre joueur (ou le système) ne peut que refuser, et seulement après 30 s sans réponse.
+        if (dbl) throw new HttpError('permission-denied', 'Seul le joueur concerné peut doubler sa mise.');
+        if (Date.now() - intOr(cm.t, 0) < 30000) throw new HttpError('failed-precondition', 'Le joueur a encore le temps de décider.');
+      }
+      if (dbl) {
+        const extra = Math.max(0, intOr(cm.extra, 0));
+        if (extra > 0) {
+          const ud = await tx.get(`users/${uid}`);
+          if (!ud || balanceOf(ud) < extra) throw new HttpError('failed-precondition', 'Solde insuffisant pour doubler la mise.');
+          tx.write(`users/${uid}`, { incr: { balance: -extra } });
+        }
+        d.pot = Math.max(0, intOr(d.pot, 0)) + extra;
+        const ex = d.extraStake && typeof d.extraStake === 'object' ? { ...d.extraStake } : {};
+        ex[uid] = intOr(ex[uid], 0) + extra;
+        d.extraStake = ex;
+        set.pot = d.pot;
+        set.extraStake = ex;
+      }
+      // Dans les deux cas : le coup du joueur est annulé et le système joue la capture à sa place.
+      const r = ludoApplyMove(d, intOr(cm.pawn, 0));
+      d.capMiss = null;
+      info.victims = r.victims;
+      info.pos = r.pos;
+      info.won = r.won;
+      info.capForced = true;
+      info.capDouble = dbl;
+      set.msg = dbl
+        ? `${ludoNameOf(d, owner)} a manqué une capture : mise doublée, la capture est jouée d'office.`
+        : `${ludoNameOf(d, owner)} a manqué une capture et refuse de doubler : capture jouée d'office, forfait.`;
+      if (!dbl) {
+        ludoApplyForfeit(d, cur);
+        info.forfeit = cur;
       }
     }
 
@@ -11211,7 +11315,7 @@ async function ludoAct({ uid, data, env, sys = false }) {
     }
     if (act === 'roll') d.lastRoller = cur;
     for (const k of ['p0', 'p1', 'p2', 'p3', 'cur', 'hasRolled', 'dice', 'lastRoll', 'over',
-      'forfeited', 'finishOrder', 'winner', 'winColors', 'ft', 'bt', 'btv', 'double1', 'corridorOrder', 'tapActive', 'lastRoller']) {
+      'forfeited', 'finishOrder', 'winner', 'winColors', 'ft', 'bt', 'btv', 'double1', 'corridorOrder', 'tapActive', 'lastRoller', 'capMiss']) {
       if (d[k] !== undefined) set[k] = d[k];
     }
     set.writer = uid;
@@ -12614,6 +12718,7 @@ const HANDLERS = {
   kvpAdminSet,
   startGame,
   captureFee,
+  localCapDouble,
   adminPlayers,
   leaveGame,
   settleGame,
