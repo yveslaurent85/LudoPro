@@ -573,6 +573,20 @@ class Wallet {
   static Future<Map<String, dynamic>> adminHiloOverview() => _call('adminHiloOverview', <String, dynamic>{});
   static Future<Map<String, dynamic>> adminHiloConfig(Map<String, dynamic> cfg) => _call('adminHiloConfig', cfg);
 
+  // --- AVIATOR+ (jeu Crash) ---
+  static Future<Map<String, dynamic>> flightState() => _call('flightState', <String, dynamic>{});
+  static Future<Map<String, dynamic>> flightBet(String slot, int stake, double auto) =>
+      _call('flightBet', <String, dynamic>{'slot': slot, 'stake': stake, 'auto': auto});
+  static Future<Map<String, dynamic>> flightCancel(String roundId, String slot) =>
+      _call('flightCancel', <String, dynamic>{'roundId': roundId, 'slot': slot});
+  static Future<Map<String, dynamic>> flightCashout(String roundId, String slot) =>
+      _call('flightCashout', <String, dynamic>{'roundId': roundId, 'slot': slot});
+  static Future<Map<String, dynamic>> flightMyHistory() => _call('flightMyHistory', <String, dynamic>{});
+  static Future<Map<String, dynamic>> flightVerify(String roundId) =>
+      _call('flightVerify', <String, dynamic>{'roundId': roundId});
+  static Future<Map<String, dynamic>> adminFlightOverview() => _call('adminFlightOverview', <String, dynamic>{});
+  static Future<Map<String, dynamic>> adminFlightConfig(Map<String, dynamic> cfg) => _call('adminFlightConfig', cfg);
+
   /// Administrateur : notification push à tous les joueurs (ou à moi seul pour un essai).
   static Future<Map<String, dynamic>> adminBroadcast(String title, String body, {bool testOnly = false}) =>
       _call('adminBroadcast', <String, dynamic>{'title': title, 'body': body, 'testOnly': testOnly});
