@@ -12649,7 +12649,7 @@ async function kvpAdminSet({ uid, data, env }) {
 }
 
 // ======================================================================
-// AVIATOR+ — jeu Crash, moteur Provably Fair (indépendant de Ludo et de Hi-Lo)
+// AVIATOR PRESTIGE — jeu Crash, moteur Provably Fair (indépendant de Ludo et de Hi-Lo)
 // ======================================================================
 // flightConfig/main     : paramètres (RTP, mises, limites, durées, suspension)
 // flightState/main      : manche en cours { id, no, bettingEnd, launchAt, crashAt, nextAt } (serveur seul)
@@ -12661,7 +12661,7 @@ async function kvpAdminSet({ uid, data, env }) {
 // crash = RTP / (1 - r). Il ne dépend jamais des mises, du nombre de joueurs, des soldes ni de l'identité.
 // Le RTP est un réglage global (audité), figé dans chaque manche au moment de sa création et publié.
 
-const FL_NAME = 'Aviator+';
+const FL_NAME = 'Aviator Prestige';
 const FL_K = 0.07; // multiplicateur(t) = exp(K × t en secondes)
 const FL_DEFAULT_CFG = {
   rtp: 96, rtpMin: 50, rtpMax: 99,
@@ -12843,6 +12843,7 @@ async function flightState({ uid, data, env }) {
   }
   const mine = await Promise.all(['A', 'B'].map((s) => readDoc(env, `flightBets/${st.id}_${uid}_${s}`)));
   out.mine = { A: flBetView(mine[0]), B: flBetView(mine[1]) };
+  out.serverNow = Date.now(); // horodatage pris au plus tard, pour une synchro d'horloge précise côté appli
   return out;
 }
 
