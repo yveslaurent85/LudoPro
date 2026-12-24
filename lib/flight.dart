@@ -42,7 +42,7 @@ const String kFlightRules = 'AVIATOR PRESTIGE — RÈGLES\n\n'
     '3. Encaissement automatique : choisis un multiplicateur (ex. 2,00x). Le serveur encaisse pour toi dès qu\'il est atteint, même si ton téléphone se déconnecte.\n\n'
     '4. L\'encaissement est traité par le serveur, à l\'heure du serveur. Si ta demande arrive après le crash, la mise est perdue. Un double clic ne paie qu\'une fois.\n\n'
     '5. Équité (Provably Fair) : avant la manche, le serveur publie une empreinte SHA-256 de sa graine secrète. Le point de crash est calculé avec cette graine et ne dépend jamais des mises, du nombre de joueurs, des soldes, des gains passés ni de l\'identité des joueurs. Après le crash, la graine est révélée : touche un résultat de l\'historique pour la vérifier.\n\n'
-    '6. Le RTP (retour théorique aux joueurs) est affiché dans le jeu. Il peut être modifié par l\'administration uniquement pour les manches futures ; chaque manche publie son RTP et chaque changement est enregistré. Aucune commission supplémentaire n\'est prélevée.\n\n'
+    '6. Le retour théorique aux joueurs (RTP) est un réglage global de l\'administration. Il ne change jamais pendant une manche, ne dépend d\'aucun joueur ni d\'aucune mise, et chaque modification est enregistrée. Il est publié dans la vérification de chaque manche terminée. Aucune commission supplémentaire n\'est prélevée.\n\n'
     '7. Gain maximal par mise et multiplicateur maximal : voir l\'onglet Équité. L\'historique ne permet pas de prévoir le prochain crash.\n\n'
     '8. Panne : si le jeu est suspendu, la manche en cours se termine et aucune nouvelle manche ne démarre.\n\n'
     'Jeu d\'argent réservé aux personnes majeures (18 ans et plus). Joue avec modération et ne mise que ce que tu peux perdre.';
@@ -422,7 +422,6 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   }
 
   void _rules() {
-    final rtp = _d((_s?['cfg'] as Map?)?['rtp'], 0);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: _panel,
@@ -435,9 +434,6 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
           padding: const EdgeInsets.all(18),
           children: [
             Text(kFlightRules, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.45)),
-            const SizedBox(height: 10),
-            Text('RTP actuel : ${rtp.toStringAsFixed(rtp == rtp.roundToDouble() ? 0 : 1)} %',
-                style: const TextStyle(color: _gold, fontWeight: FontWeight.w900)),
           ],
         ),
       ),
@@ -514,7 +510,6 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   }
 
   Widget _top(Map<String, dynamic> s) {
-    final rtp = _d((s['cfg'] as Map?)?['rtp'], 0);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 8, 0),
       child: Row(children: [
@@ -524,8 +519,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
             const Text(kFlightName,
                 maxLines: 1,
                 style: TextStyle(color: _gold, fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 1)),
-            Text('RTP ${rtp.toStringAsFixed(rtp == rtp.roundToDouble() ? 0 : 1)} % · Provably Fair',
-                style: const TextStyle(color: Colors.white54, fontSize: 10)),
+            const Text('Provably Fair', style: TextStyle(color: Colors.white54, fontSize: 10)),
           ]),
         ),
         Container(
@@ -892,7 +886,6 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
             ]),
           );
       body = Column(children: [
-        line('RTP', '${cfg['rtp']} %'),
         line(tr('Mise min / max', 'Min / max stake'), '${_f(_i(cfg['minStake']))} / ${_f(_i(cfg['maxStake']))}'),
         line(tr('Gain max par mise', 'Max win per bet'), _f(_i(cfg['maxWin']))),
         line(tr('Multiplicateur max', 'Max multiplier'), '${cfg['maxMult']}x'),
