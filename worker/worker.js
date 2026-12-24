@@ -10683,11 +10683,15 @@ async function ntfyAfterHandler(env, name, uid, data, result) {
       return ntfyTx(env, uid, 'bank', `🏦 Retrait des commissions Katika : ${fcfaText(amount)}`);
     case 'sebpayWithdrawRequest':
       return ntfyTx(env, uid, 'hourglass', `⏳ Demande de retrait International : ${fcfaText(intOr(data && data.amount, 0))}`);
+    case 'flightBet': {
+      const au = result && result.bet && result.bet.auto > 0 ? ` · auto ${(result.bet.auto / 100).toFixed(2)}x` : '';
+      return ntfyTx(env, uid, 'rocket', `🚀 ${FL_NAME} : mise ${fcfaText(intOr(data && data.stake, 0))} (emplacement ${data && data.slot === 'B' ? 'B' : 'A'}${au})`);
+    }
     default:
       return undefined;
   }
 }
-const NTFY_HANDLERS = new Set(['transfer', 'referralWithdraw', 'partnerWithdraw', 'adminHouseWithdraw', 'sebpayWithdrawRequest']);
+const NTFY_HANDLERS = new Set(['transfer', 'referralWithdraw', 'partnerWithdraw', 'adminHouseWithdraw', 'sebpayWithdrawRequest', 'flightBet']);
 
 // ======================================================================
 // Ludo serveur : règles du jeu (copie fidèle des règles de l'appli) et
