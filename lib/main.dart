@@ -1315,6 +1315,11 @@ class _HomeShellState extends State<_HomeShell> {
                     _bigTile(tr('Jouer en présentiel', 'Play face to face'), tr('Tous les jeux entre amis, sur place, sur le même appareil', 'All games with friends, on the spot, on the same device'),
                         Icons.location_on_rounded, const [Color(0xFFE0F7F2), Color(0xFF9EDFD0)],
                         () => _h._openModeList(context, false)),
+                    const SizedBox(height: 12),
+                    // AVIATOR PRESTIGE : sur l'accueil, ni dans « Jouer en ligne » ni dans « Présentiel ».
+                    _bigTile('AVIATOR PRESTIGE', tr('Encaisse avant que la fusée disparaisse', 'Cash out before the rocket is gone'),
+                        Icons.rocket_launch_rounded, const [Color(0xFFFFF3CC), Color(0xFFFFD15C)],
+                        () => _h._requireLogin(context, (_) => const FlightPage())),
                   ]),
                 ),
                 const SizedBox(height: 90),
@@ -2482,10 +2487,6 @@ class _ModeGamesPage extends StatelessWidget {
       ],
       _row(context, 'Damier', tr('Dames 10x10', 'Draughts 10x10'), Icons.apps_rounded, const Color(0xFF6D4C41),
           (_) => online ? const DamierOnlineEntry() : const DamierLocalEntry()),
-      // AVIATOR PRESTIGE : tout en bas de la liste « Présentiel » (pas dans « Jouer en ligne »).
-      if (!online)
-        _row(context, 'AVIATOR PRESTIGE', tr('Encaisse avant le crash', 'Cash out before the crash'), Icons.rocket_launch, const Color(0xFF0B0B10),
-            (_) => const FlightPage()),
     ];
     return Scaffold(
       backgroundColor: const Color(0xFFF1E2C2),

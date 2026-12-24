@@ -584,6 +584,9 @@ class Wallet {
       _call('flightCancel', <String, dynamic>{'roundId': roundId, 'slot': slot});
   static Future<Map<String, dynamic>> flightCashout(String roundId, String slot) =>
       _call('flightCashout', <String, dynamic>{'roundId': roundId, 'slot': slot});
+  /// Connexion d'attente : répond à l'instant du crash (ou après 18 s sans crash).
+  static Future<Map<String, dynamic>> flightWatch(String roundId) =>
+      _call('flightWatch', <String, dynamic>{'roundId': roundId});
   static Future<Map<String, dynamic>> flightMyHistory() => _call('flightMyHistory', <String, dynamic>{});
   static Future<Map<String, dynamic>> flightVerify(String roundId) =>
       _call('flightVerify', <String, dynamic>{'roundId': roundId});

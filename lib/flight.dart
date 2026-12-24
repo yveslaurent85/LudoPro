@@ -59,7 +59,9 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   Map<String, dynamic>? _s;
   int _off = 0; // heure serveur - heure locale (ms)
   int _bestRtt = 100000; // meilleur aller-retour mesuré (ms) : sert à filtrer les mesures d'horloge
-  static const int _lagMs = 90; // l'affichage retarde un peu sur le serveur : jamais de multiplicateur affiché au-delà du crash
+  int _lagMs = 120; // retard d'affichage = trajet réseau aller simple + marge (réglé à chaque mesure)
+  String _watchRound = ''; // manche suivie par la connexion d'attente du crash
+  Map<String, dynamic>? _pushCrash; // crash annoncé par le serveur : {id, crash, crashAt}
   Timer? _pollT;
   int _pollN = 0;
   bool _polling = false;
@@ -157,6 +159,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
       _bestRtt = min(_bestRtt + 3, rtt);
       if (rtt <= _bestRtt + 40) {
         // Horloge serveur au moment de la réception = heure d'envoi serveur + trajet retour (≈ rtt/2).
+        _lagMs = ((_bestRtt ~/ 2) + 45).clamp(60, 350).toInt();
         final sample = _i(r['serverNow']) + (rtt ~/ 2) - t1;
         _off = _off == 0 ? sample : ((_off + sample) / 2).round();
       }
@@ -167,12 +170,20 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
         _crashSeen = false;
         _launchSnd = false;
       }
+      // Si le serveur a déjà annoncé le crash de cette manche, une lecture plus ancienne ne le défait pas.
+      final pc = _pushCrash;
+      if (pc != null && pc['id'] == rid && r['phase'] != 'crashed') {
+        r['phase'] = 'crashed';
+        r['crash'] = pc['crash'];
+        r['crashAt'] = pc['crashAt'];
+      }
       final wasCrashSeen = _crashSeen;
       setState(() {
         _s = r;
         _err = null;
       });
       _spawnChutes(r);
+      if (r['phase'] == 'betting' || r['phase'] == 'flying') _startWatch(rid);
       if (r['phase'] == 'crashed' && !wasCrashSeen) {
         _crashSeen = true;
         _afterCrash(r);
@@ -212,6 +223,36 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     _chutes.removeWhere((c) => nowL - c.born > 4200);
     if (_chutes.length > 14) _chutes.removeRange(0, _chutes.length - 14);
     if (_seenWon.length > 400) _seenWon.clear();
+  }
+
+  /// Connexion d'attente : le serveur répond à l'instant du crash. L'affichage passe alors tout de suite
+  /// à la cote exacte de disparition (au lieu d'attendre la prochaine lecture).
+  void _startWatch(String rid) {
+    if (rid.isEmpty || _watchRound == rid) return;
+    _watchRound = rid;
+    _watchLoop(rid);
+  }
+
+  Future<void> _watchLoop(String rid) async {
+    while (mounted && _watchRound == rid) {
+      try {
+        final r = await Wallet.flightWatch(rid);
+        if (!mounted || _watchRound != rid) return;
+        if (r['ended'] == true) return;
+        if (r['crashed'] == true) {
+          _pushCrash = <String, dynamic>{'id': rid, 'crash': _d(r['crash'], 1), 'crashAt': _i(r['crashAt'])};
+          final s = Map<String, dynamic>.from(_s ?? const {});
+          s['phase'] = 'crashed';
+          s['crash'] = _d(r['crash'], 1);
+          s['crashAt'] = _i(r['crashAt']);
+          setState(() => _s = s);
+          _poll(); // récupère les résultats réglés (mes mises, joueurs, historique)
+          return;
+        }
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
   }
 
   void _afterCrash(Map<String, dynamic> r) {
