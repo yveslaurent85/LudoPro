@@ -857,7 +857,11 @@ class _DealOverlay extends StatefulWidget {
     this.grouped = false,
     this.deckSize = 0,
     this.fast = false,
+    this.turbo = false,
   });
+
+  /// Distribution très rapide (Tchek Games).
+  final bool turbo;
 
   /// false : 1 carte par joueur à chaque tour de table (TIAH).
   /// true : chaque joueur reçoit d'un coup son lot de cartes (BOUBAYAH : 3 par 3, puis 2 par 2).
@@ -883,8 +887,8 @@ class _DealOverlay extends StatefulWidget {
 }
 
 class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderStateMixin {
-  int get _gap => widget.fast ? 260 : 340; // ms entre deux cartes (distribution lente, on voit chaque carte)
-  int get _fly => widget.fast ? 750 : 900; // durée d'un vol
+  int get _gap => widget.turbo ? 75 : widget.fast ? 260 : 340; // ms entre deux cartes (distribution lente, on voit chaque carte)
+  int get _fly => widget.turbo ? 320 : widget.fast ? 750 : 900; // durée d'un vol
   late final AnimationController _c;
   final List<List<int>> _deals = []; // [siège, lot]
   late final int _totalMs;
@@ -908,7 +912,7 @@ class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderSta
         }
       }
     }
-    _totalMs = _deals.length * _gap + _fly + 500;
+    _totalMs = _deals.length * _gap + _fly + (widget.turbo ? 120 : 500);
     _c = AnimationController(vsync: this, duration: Duration(milliseconds: _totalMs))
       ..addStatusListener((st) {
         if (st == AnimationStatus.completed) _finish();
@@ -1033,7 +1037,10 @@ class _DealOverlayState extends State<_DealOverlay> with SingleTickerProviderSta
 // ----------------------------------------------------------------------
 
 class _DrawFlight extends StatefulWidget {
-  const _DrawFlight({super.key, required this.jobs, required this.me, required this.order, required this.onDone, this.sfx});
+  const _DrawFlight({super.key, required this.jobs, required this.me, required this.order, required this.onDone, this.sfx, this.turbo = false});
+
+  /// Pioche accélérée (Tchek Games).
+  final bool turbo;
 
   /// [uid, nombre de cartes prises]
   final List<MapEntry<String, int>> jobs;
@@ -1049,8 +1056,8 @@ class _DrawFlight extends StatefulWidget {
 }
 
 class _DrawFlightState extends State<_DrawFlight> with SingleTickerProviderStateMixin {
-  static const int _gap = 340; // ms entre deux cartes
-  static const int _fly = 900; // durée d'un vol
+  int get _gap => widget.turbo ? 90 : 340; // ms entre deux cartes
+  int get _fly => widget.turbo ? 340 : 900; // durée d'un vol
   late final AnimationController _c;
   final List<String> _cards = []; // uid de chaque carte, dans l'ordre de pioche
   late final int _totalMs;
@@ -1064,7 +1071,7 @@ class _DrawFlightState extends State<_DrawFlight> with SingleTickerProviderState
         _cards.add(j.key);
       }
     }
-    _totalMs = _cards.length * _gap + _fly + 150;
+    _totalMs = _cards.length * _gap + _fly + (widget.turbo ? 40 : 150);
     _c = AnimationController(vsync: this, duration: Duration(milliseconds: _totalMs))
       ..addStatusListener((st) {
         if (st == AnimationStatus.completed && !_done) {
@@ -5509,7 +5516,7 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
       _rx = DateTime.now();
     }
     _fetch();
-    _pollT = Timer.periodic(const Duration(milliseconds: 500), (_) => _smartPoll());
+    _pollT = Timer.periodic(const Duration(milliseconds: 300), (_) => _smartPoll());
     _tickT = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _v != null && _v!['over'] != true) setState(() {});
     });
@@ -5553,7 +5560,8 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
     final v = _v;
     final playing = v != null && v['status'] == 'playing' && v['over'] != true;
     final mine = playing && '${v['turnUid']}' == _me;
-    final every = mine ? 5 : (playing ? 1 : 2);
+    // Tour adverse : toutes les 300 ms ; à mon tour : toutes les 3 s.
+    final every = mine ? 10 : (playing ? 1 : 4);
     if (_pollTick % every == 0) _fetch();
   }
 
@@ -5680,6 +5688,7 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
         grouped: true,
         deckSize: 54,
         fast: true,
+        turbo: true,
         labels: [tr('Distribution · 4 cartes chacun', 'Deal · 4 cards each')],
         sfx: _sfx,
         onDone: () {
@@ -5713,6 +5722,7 @@ class _TchekOnlineRoomState extends State<TchekOnlineRoom> with WidgetsBindingOb
       if (_drawJobs.isNotEmpty) {
         overlay = _DrawFlight(
           key: ValueKey('draw-$id-$_drawSeq'),
+          turbo: true,
           jobs: _drawJobs,
           me: _me,
           order: [for (final p in plv) if ('${p['uid']}' != _me) '${p['uid']}'],

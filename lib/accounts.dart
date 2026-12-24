@@ -8,6 +8,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart' hide Text;
 import 'package:http/http.dart' as http;
 
+import 'connection_watch.dart';
 import 'geo_guard.dart';
 import 'lang.dart';
 
@@ -107,8 +108,10 @@ class Wallet {
           )
           .timeout(const Duration(seconds: 25));
     } catch (_) {
+      ConnState.fail();
       throw WalletException('Pas de connexion. Réessaie.');
     }
+    ConnState.ok();
     Map<String, dynamic> j = {};
     try {
       j = Map<String, dynamic>.from(jsonDecode(res.body) as Map);

@@ -41,6 +41,7 @@ import 'backdrop.dart';
 import 'damier.dart';
 import 'hilo.dart';
 import 'flight.dart';
+import 'connection_watch.dart';
 import 'replay.dart' show MyGamesScreen;
 import 'shop.dart' show diceSkinColor;
 import 'dice_ui.dart';
@@ -114,7 +115,7 @@ class LudoProApp extends StatelessWidget {
       // Ordinateur / grand écran : l'application garde la forme d'un téléphone, centrée, pour que
       // tous les jeux soient visibles d'un coup, sans avoir à faire défiler ni bouger la souris.
       navigatorObservers: [_HomeRouteObserver()],
-      builder: (context, child) => _UiClick(child: _appFrame(context, child)),
+      builder: (context, child) => ConnectionWatch(child: _UiClick(child: _appFrame(context, child))),
       home: const SharedLinkGate(child: CashierGate(child: CityGate(child: HomeScreen()))),
     );
   }
@@ -2289,14 +2290,6 @@ class _GamesGrid extends StatelessWidget {
           badge: tr('NOUVEAU', 'NEW'),
           onTap: () => requireLogin(context, (_) => const CardGamePage(game: 'anticote')),
         ),
-        _GameTile(
-          color: const Color(0xFF0B0B10),
-          icon: Icons.rocket_launch,
-          title: 'AVIATOR PRESTIGE',
-          subtitle: tr('Encaisse avant que la fusée disparaisse', 'Cash out before the rocket is gone'),
-          badge: tr('NOUVEAU', 'NEW'),
-          onTap: () => requireLogin(context, (_) => const FlightPage()),
-        ),
         if (kHiLoOn)
         _GameTile(
           color: const Color(0xFF111111),
@@ -2483,14 +2476,16 @@ class _ModeGamesPage extends StatelessWidget {
             (_) => const CardsOnlineHub(game: 'fapfap')),
         _row(context, 'ANTI-COTE', tr('Cagnotte et Corat', 'Jackpot and Corat'), Icons.casino, const Color(0xFF00897B),
             (_) => const CardsOnlineHub(game: 'anticote')),
-        _row(context, 'AVIATOR PRESTIGE', tr('Encaisse avant le crash', 'Cash out before the crash'), Icons.rocket_launch, const Color(0xFF0B0B10),
-            (_) => const FlightPage()),
         if (kHiLoOn)
           _row(context, 'HIGH & LOW', tr('HIGH ou LOW ?', 'HIGH or LOW?'), Icons.swap_vert, const Color(0xFF111111),
               (_) => const HiLoPage()),
       ],
       _row(context, 'Damier', tr('Dames 10x10', 'Draughts 10x10'), Icons.apps_rounded, const Color(0xFF6D4C41),
           (_) => online ? const DamierOnlineEntry() : const DamierLocalEntry()),
+      // AVIATOR PRESTIGE : tout en bas de la liste « Présentiel » (pas dans « Jouer en ligne »).
+      if (!online)
+        _row(context, 'AVIATOR PRESTIGE', tr('Encaisse avant le crash', 'Cash out before the crash'), Icons.rocket_launch, const Color(0xFF0B0B10),
+            (_) => const FlightPage()),
     ];
     return Scaffold(
       backgroundColor: const Color(0xFFF1E2C2),
