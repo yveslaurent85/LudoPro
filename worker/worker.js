@@ -5075,7 +5075,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
+  'flightBet', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -12724,7 +12724,7 @@ async function flAdvance(env, cfg) {
     const launchAt = bettingEnd;
     const crashAt = launchAt + flCrashMs(crash);
     const nextAt = crashAt + cfg.cooldownMs;
-    const next = { id, no, bettingEnd, launchAt, crashAt, nextAt, maxWin: cfg.maxWin };
+    const next = { id, no, bettingEnd, launchAt, crashAt, nextAt, maxWin: cfg.maxWin, crash }; // état serveur seul : jamais renvoyé tel quel aux joueurs
     tx.write('flightState/main', { set: next });
     tx.write(`flightRounds/${id}`, {
       set: { no, commit, clientSeed, rtp: cfg.rtp, maxMult: cfg.maxMult, bettingEnd, launchAt, status: 'open', settled: false },
@@ -12920,6 +12920,32 @@ async function flightCashout({ uid, data, env }) {
   });
 }
 
+/** Attente du crash (connexion longue) : la réponse part à l'instant exact du crash, ce qui permet à
+ *  l'appli d'afficher la disparition sans retard et à la même cote que celle du serveur.
+ *  Elle ne révèle rien avant : tant que la fusée vole, la réponse n'arrive pas. */
+async function flightWatch({ data, env }) {
+  const roundId = hlClean(data.roundId, 40);
+  const st = await readDoc(env, 'flightState/main');
+  if (!st || st.id !== roundId) return { ended: true, serverNow: Date.now() };
+  const t0 = Date.now();
+  let slept = false;
+  if (t0 < st.crashAt) {
+    const wait = Math.min(st.crashAt - t0, 18000); // < 25 s : délai maximal d'un appel côté appli
+    await new Promise((r) => setTimeout(r, wait));
+    slept = wait === st.crashAt - t0;
+  }
+  const now = Date.now();
+  if (slept || now >= st.crashAt) {
+    let c = st.crash;
+    if (typeof c !== 'number') {
+      const sec = await readDoc(env, `flightSecret/${roundId}`);
+      c = sec ? sec.crash : 100;
+    }
+    return { crashed: true, crash: c / 100, crashAt: st.crashAt, serverNow: Math.max(now, st.crashAt) };
+  }
+  return { crashed: false, serverNow: now };
+}
+
 async function flightMyHistory({ uid, env }) {
   const rows = await queryDocs(env, 'flightBets', eqFilter('uid', uid), 200);
   rows.sort((a, b) => String(b.id).localeCompare(String(a.id)));
@@ -13012,6 +13038,7 @@ const HANDLERS = {
   flightBet,
   flightCancel,
   flightCashout,
+  flightWatch,
   flightMyHistory,
   flightVerify,
   adminFlightOverview,
