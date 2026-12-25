@@ -41,6 +41,7 @@ import 'backdrop.dart';
 import 'damier.dart';
 import 'hilo.dart';
 import 'flight.dart';
+import 'roulette.dart';
 import 'connection_watch.dart';
 import 'replay.dart' show MyGamesScreen;
 import 'shop.dart' show diceSkinColor;
@@ -1320,6 +1321,10 @@ class _HomeShellState extends State<_HomeShell> {
                     _bigTile('AVIATOR PRESTIGE', tr('Encaisse avant que la fusée disparaisse', 'Cash out before the rocket is gone'),
                         Icons.rocket_launch_rounded, const [Color(0xFFFFF3CC), Color(0xFFFFD15C)],
                         () => _h._requireLogin(context, (_) => const FlightPage())),
+                    const SizedBox(height: 12),
+                    _bigTile('PRESTIGE ROULETTE', tr('Roulette européenne · 37 numéros', 'European roulette · 37 numbers'),
+                        Icons.casino_rounded, const [Color(0xFFD7F5E3), Color(0xFF6FCF97)],
+                        () => _h._requireLogin(context, (_) => const RoulettePage())),
                   ]),
                 ),
                 const SizedBox(height: 90),
