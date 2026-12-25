@@ -780,21 +780,17 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
     );
   }
 
+  /// Écran de la salle : uniquement la caisse et son nombre de tickets (aucun montant de mise ni de gain).
   Widget _tillBar(Map<String, dynamic> s) {
     final t = Map<String, dynamic>.from((s['till'] as Map?) ?? const {});
-    final ph = _phase();
-    final pay = _i(t['payout']);
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(14), border: Border.all(color: _gold2)),
-      child: Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: 4, children: [
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         Text('${tr('Caisse', 'Till')} : ${t['name'] ?? ''}', style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 15)),
-        Text('${tr('Tickets', 'Tickets')} : ${_i(t['tickets'])} · ${tr('Mises', 'Bets')} : ${_f(_i(t['total']))}', style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 14)),
-        if (ph == 'result' && _i(t['total']) > 0)
-          Text(pay > 0 ? '${tr('Gains de la caisse', 'Till winnings')} : ${_f(pay)}' : tr('Aucun gain pour cette caisse', 'No winnings for this till'),
-              style: TextStyle(color: pay > 0 ? const Color(0xFF3DDC84) : Colors.white54, fontWeight: FontWeight.w900, fontSize: 14)),
+        Text('${tr('Tickets', 'Tickets')} : ${_i(t['tickets'])}', style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 14)),
       ]),
     );
   }
@@ -1891,8 +1887,8 @@ class _ScreenCodePanelState extends State<_ScreenCodePanel> {
           const SizedBox(height: 4),
           SelectableText(_link, style: const TextStyle(color: Colors.white60, fontSize: 11)),
           const SizedBox(height: 4),
-          Text(tr('Sur l\'écran : ouvre ce lien (ou le site avec ?ecran puis saisis le code). Seule la roue s\'affiche, avec les tickets et mises de ta caisse.',
-              'On the screen: open this link (or the site with ?ecran then enter the code). Only the wheel is shown, with your till\'s tickets and bets.'),
+          Text(tr('Sur l\'écran : ouvre ce lien (ou le site avec ?ecran puis saisis le code). Seule la roue s\'affiche, avec le nom de ta caisse et son nombre de tickets (aucun montant).',
+              'On the screen: open this link (or the site with ?ecran then enter the code). Only the wheel is shown, with your till name and ticket count (no amounts).'),
               style: const TextStyle(color: Colors.white54, fontSize: 11)),
         ] else if (!_busy && _err == null)
           Text(tr('Aucun écran activé.', 'No screen activated.'), style: const TextStyle(color: Colors.white54)),
