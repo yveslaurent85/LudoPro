@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import 'accounts.dart';
 import 'lang.dart';
@@ -288,8 +289,89 @@ class _Anim {
   final bool showBall;
 }
 
+/// Entrée de l'écran « salle de jeux » : code d'activation (donné par la caissière), sans compte.
+class RouletteDisplayEntry extends StatefulWidget {
+  const RouletteDisplayEntry({super.key, this.code = ''});
+  final String code;
+  @override
+  State<RouletteDisplayEntry> createState() => _RouletteDisplayEntryState();
+}
+
+class _RouletteDisplayEntryState extends State<RouletteDisplayEntry> {
+  late final TextEditingController _c = TextEditingController(text: widget.code);
+  bool _go = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _go = RegExp(r'^[0-9]{4,12}$').hasMatch(widget.code);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_go) return RoulettePage(display: _c.text.trim());
+    return Scaffold(
+      backgroundColor: _black,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Image.asset('assets/roulette_logo.png', width: 130, height: 130, errorBuilder: (_, __, ___) => const Icon(Icons.casino_rounded, color: _gold, size: 90)),
+                const SizedBox(height: 14),
+                const Text(kRouletteName, style: TextStyle(color: _gold, fontSize: 24, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 6),
+                Text(tr('Écran de salle de jeux', 'Game room screen'), style: const TextStyle(color: Colors.white70)),
+                const SizedBox(height: 20),
+                TextField(
+                  controller: _c,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 28, letterSpacing: 6, fontWeight: FontWeight.w900),
+                  decoration: InputDecoration(
+                    hintText: tr('Code d\'activation', 'Activation code'),
+                    hintStyle: const TextStyle(color: Colors.white38, fontSize: 16, letterSpacing: 0),
+                    enabledBorder: OutlineInputBorder(borderSide: const BorderSide(color: _gold2), borderRadius: BorderRadius.circular(14)),
+                    focusedBorder: OutlineInputBorder(borderSide: const BorderSide(color: _gold), borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onSubmitted: (_) => _open(),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _open,
+                    style: ElevatedButton.styleFrom(backgroundColor: _gold, foregroundColor: Colors.black),
+                    child: Text(tr('AFFICHER LA ROUE', 'SHOW THE WHEEL'), style: const TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _open() {
+    final v = _c.text.trim();
+    if (RegExp(r'^[0-9]{4,12}$').hasMatch(v)) setState(() => _go = true);
+  }
+}
+
 class RoulettePage extends StatefulWidget {
-  const RoulettePage({super.key});
+  /// [display] : code d'activation d'une caisse → mode « écran de salle de jeux » (seulement la roue, sans compte).
+  const RoulettePage({super.key, this.display});
+  final String? display;
 
   @override
   State<RoulettePage> createState() => _RoulettePageState();
@@ -297,6 +379,7 @@ class RoulettePage extends StatefulWidget {
 
 class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderStateMixin {
   final Sfx _sfx = Sfx();
+  bool get _display => widget.display != null;
   Map<String, dynamic>? _s;
   int _off = 0;
   int _bestRtt = 100000;
@@ -374,7 +457,7 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
     _polling = true;
     try {
       final t0 = DateTime.now().millisecondsSinceEpoch;
-      final r = await Wallet.rouState();
+      final r = _display ? await Wallet.rouScreenState(widget.display!) : await Wallet.rouState();
       final t1 = DateTime.now().millisecondsSinceEpoch;
       final rtt = t1 - t0;
       _bestRtt = min(_bestRtt + 3, rtt);
@@ -438,7 +521,7 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
   Future<void> _watchLoop(String rid) async {
     while (mounted && _watchRound == rid) {
       try {
-        final r = await Wallet.rouWatch(rid);
+        final r = _display ? await Wallet.rouScreenWatch(widget.display!, rid) : await Wallet.rouWatch(rid);
         if (!mounted || _watchRound != rid) return;
         if (r['ended'] == true) return;
         if (r['closed'] == true) {
@@ -658,8 +741,67 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
 
   // ---------------------------------------------------------------- interface
 
+  Widget _displayBuild() {
+    final s = _s;
+    return Scaffold(
+      backgroundColor: _black,
+      body: SafeArea(
+        child: s == null
+            ? Center(
+                child: _err != null
+                    ? Column(mainAxisSize: MainAxisSize.min, children: [
+                        Padding(padding: const EdgeInsets.all(24), child: Text(_err!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 18))),
+                        TextButton(onPressed: _poll, child: Text(tr('Réessayer', 'Retry'))),
+                        TextButton(onPressed: () => Navigator.of(context).maybePop(), child: Text(tr('Changer de code', 'Change code'))),
+                      ])
+                    : const CircularProgressIndicator(color: _gold),
+              )
+            : Column(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  child: Row(children: [
+                    GestureDetector(
+                      onLongPress: () => Navigator.of(context).maybePop(),
+                      child: Image.asset('assets/roulette_logo.png', width: 44, height: 44, errorBuilder: (_, __, ___) => const Icon(Icons.casino_rounded, color: _gold, size: 36)),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(child: Text(kRouletteName, style: TextStyle(color: _gold, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1))),
+                    if (s['round'] != null)
+                      Text('${tr('Manche', 'Round')} #${_round['no']}', style: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.w800)),
+                  ]),
+                ),
+                _historyStrip(s),
+                Expanded(
+                  child: LayoutBuilder(builder: (c, box) => Center(child: _wheelArea(maxH: box.maxHeight, maxW: box.maxWidth))),
+                ),
+                _tillBar(s),
+              ]),
+      ),
+    );
+  }
+
+  Widget _tillBar(Map<String, dynamic> s) {
+    final t = Map<String, dynamic>.from((s['till'] as Map?) ?? const {});
+    final ph = _phase();
+    final pay = _i(t['payout']);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(14), border: Border.all(color: _gold2)),
+      child: Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: 4, children: [
+        Text('${tr('Caisse', 'Till')} : ${t['name'] ?? ''}', style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 15)),
+        Text('${tr('Tickets', 'Tickets')} : ${_i(t['tickets'])} · ${tr('Mises', 'Bets')} : ${_f(_i(t['total']))}', style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 14)),
+        if (ph == 'result' && _i(t['total']) > 0)
+          Text(pay > 0 ? '${tr('Gains de la caisse', 'Till winnings')} : ${_f(pay)}' : tr('Aucun gain pour cette caisse', 'No winnings for this till'),
+              style: TextStyle(color: pay > 0 ? const Color(0xFF3DDC84) : Colors.white54, fontWeight: FontWeight.w900, fontSize: 14)),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_display) return _displayBuild();
     final s = _s;
     return Scaffold(
       backgroundColor: _black,
@@ -814,9 +956,10 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
     return _Anim(tw, tw + phi, br, zoom, true);
   }
 
-  Widget _wheelArea() {
+  Widget _wheelArea({double? maxH, double? maxW}) {
     return LayoutBuilder(builder: (context, box) {
-      final w = box.maxWidth;
+      var w = maxW != null ? min(maxW, box.maxWidth) : box.maxWidth;
+      if (maxH != null && maxH.isFinite) w = min(w, maxH / 0.98);
       return SizedBox(
         width: w,
         height: w * 0.98,
@@ -905,13 +1048,13 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
   }
 
   Widget _resultOverlay(int n) {
-    final mine = _s?['mine'];
+    final mine = _display ? null : _s?['mine'];
     final settled = mine is Map && mine['status'] == 'settled';
     final total = mine is Map ? _i(mine['total']) : 0;
     final payout = mine is Map ? _i(mine['payout']) : 0;
     Widget line;
     if (total <= 0) {
-      line = Text(tr('Tu n\'as pas misé sur cette manche.', 'You did not bet this round.'), style: const TextStyle(color: Colors.white60, fontSize: 12));
+      line = _display ? const SizedBox() : Text(tr('Tu n\'as pas misé sur cette manche.', 'You did not bet this round.'), style: const TextStyle(color: Colors.white60, fontSize: 12));
     } else if (!settled) {
       line = Text(tr('Calcul des gains…', 'Calculating winnings…'), style: const TextStyle(color: Colors.white70, fontSize: 13));
     } else if (payout > 0) {
@@ -1266,6 +1409,8 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
               label: Text(tr('Imprimer les 20 derniers résultats', 'Print last 20 results')),
               style: ElevatedButton.styleFrom(backgroundColor: _gold, foregroundColor: Colors.black),
             ),
+            const SizedBox(height: 16),
+            _ScreenCodePanel(),
             const SizedBox(height: 16),
             Text(tr('TICKETS CLIENTS (cette session)', 'CUSTOMER TICKETS (this session)'), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 12)),
             const SizedBox(height: 6),
@@ -1685,4 +1830,90 @@ class _TablePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TablePainter old) => true;
+}
+
+
+/// Caissière : code d'activation de l'écran « salle de jeux » relié à sa caisse.
+class _ScreenCodePanel extends StatefulWidget {
+  @override
+  State<_ScreenCodePanel> createState() => _ScreenCodePanelState();
+}
+
+class _ScreenCodePanelState extends State<_ScreenCodePanel> {
+  String? _code;
+  String? _err;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _run(const {});
+  }
+
+  Future<void> _run(Map<String, bool> o) async {
+    setState(() => _busy = true);
+    try {
+      final r = await Wallet.rouScreenCode(renew: o['renew'] == true, revoke: o['revoke'] == true);
+      if (mounted) setState(() {
+        _code = '${r['code'] ?? ''}';
+        _err = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _err = Wallet.errorText(e));
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  String get _link {
+    try {
+      return '${Uri.base.origin}/?ecran=$_code';
+    } catch (_) {
+      return '?ecran=$_code';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final has = _code != null && _code!.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: _black, borderRadius: BorderRadius.circular(12), border: Border.all(color: _gold2)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(tr('ÉCRAN DE SALLE DE JEUX (TV / écran)', 'GAME ROOM SCREEN (TV)'), style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 12)),
+        const SizedBox(height: 6),
+        if (_err != null) Text(_err!, style: const TextStyle(color: Color(0xFFFF6B6B))),
+        if (has) ...[
+          Center(child: Text(_code!, style: const TextStyle(color: Colors.white, fontSize: 34, letterSpacing: 8, fontWeight: FontWeight.w900))),
+          const SizedBox(height: 4),
+          SelectableText(_link, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+          const SizedBox(height: 4),
+          Text(tr('Sur l\'écran : ouvre ce lien (ou le site avec ?ecran puis saisis le code). Seule la roue s\'affiche, avec les tickets et mises de ta caisse.',
+              'On the screen: open this link (or the site with ?ecran then enter the code). Only the wheel is shown, with your till\'s tickets and bets.'),
+              style: const TextStyle(color: Colors.white54, fontSize: 11)),
+        ] else if (!_busy && _err == null)
+          Text(tr('Aucun écran activé.', 'No screen activated.'), style: const TextStyle(color: Colors.white54)),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, children: [
+          if (has)
+            OutlinedButton.icon(
+              onPressed: () => Clipboard.setData(ClipboardData(text: _link)),
+              icon: const Icon(Icons.copy, size: 16),
+              label: Text(tr('Copier le lien', 'Copy link')),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+            ),
+          OutlinedButton(
+            onPressed: _busy ? null : () => _run({'renew': true}),
+            style: OutlinedButton.styleFrom(foregroundColor: _gold),
+            child: Text(has ? tr('Nouveau code', 'New code') : tr('Activer un écran', 'Activate a screen')),
+          ),
+          if (has)
+            OutlinedButton(
+              onPressed: _busy ? null : () => _run({'revoke': true}),
+              style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFFF6B6B)),
+              child: Text(tr('Désactiver', 'Deactivate')),
+            ),
+        ]),
+      ]),
+    );
+  }
 }

@@ -99,6 +99,99 @@ Color shade(Color color, double amount) {
   return hsl.withLightness(lightness).toColor();
 }
 
+/// Liens directs vers chaque jeu : https://…/?jeu=<nom>  (voir [kJeuLiens]).
+/// Écran de salle de jeux (roue seule, sans compte) : https://…/?ecran=<code d'activation de la caisse>
+const Map<String, String> kJeuLiens = {
+  'ludo': 'Ludo en ligne',
+  'ludo-local': 'Ludo présentiel',
+  'deuxdes': 'Deux dés en ligne',
+  'deuxdes-local': 'Deux dés présentiel',
+  'damier': 'Damier en ligne',
+  'damier-local': 'Damier présentiel',
+  'tiah': 'TIAH en ligne',
+  'tiah-local': 'TIAH présentiel',
+  'boubayah': 'BOUBAYAH en ligne',
+  'boubayah-local': 'BOUBAYAH présentiel',
+  'tchek': 'TCHEK GAMES',
+  'fapfap': 'FAP-FAP',
+  'anticote': 'ANTI-COTE',
+  'aviator': 'AVIATOR PRESTIGE',
+  'roulette': 'PRESTIGE ROULETTE',
+};
+
+Widget Function(BuildContext)? _jeuPage(String k) {
+  switch (k) {
+    case 'ludo':
+      return (_) => const OnlineLobbyScreen();
+    case 'ludo-local':
+      return (_) => const SetupScreen();
+    case 'deuxdes':
+      return (_) => const DeuxDesOnlineEntry();
+    case 'deuxdes-local':
+      return (_) => const DeuxDesLocalEntry();
+    case 'damier':
+      return (_) => const DamierOnlineEntry();
+    case 'damier-local':
+      return (_) => const DamierLocalEntry();
+    case 'tiah':
+      return (_) => const CardsOnlineHub(game: 'tiah');
+    case 'tiah-local':
+      return (_) => const TiahLocalPage();
+    case 'boubayah':
+      return (_) => const CardsOnlineHub(game: 'boubayah');
+    case 'boubayah-local':
+      return (_) => const BoubayahLocalPage();
+    case 'tchek':
+      return (_) => const CardsOnlineHub(game: 'tchek');
+    case 'fapfap':
+      return (_) => const CardsOnlineHub(game: 'fapfap');
+    case 'anticote':
+      return (_) => const CardsOnlineHub(game: 'anticote');
+    case 'aviator':
+      return (_) => const FlightPage();
+    case 'roulette':
+      return (_) => const RoulettePage();
+  }
+  return null;
+}
+
+/// Ouvre directement un jeu (?jeu=nom) ou l'écran de salle de jeux (?ecran=code) selon l'adresse.
+class _JeuLinkGate extends StatefulWidget {
+  const _JeuLinkGate({required this.child});
+  final Widget child;
+  @override
+  State<_JeuLinkGate> createState() => _JeuLinkGateState();
+}
+
+class _JeuLinkGateState extends State<_JeuLinkGate> {
+  String? _ecran;
+  String? _jeu;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb) return;
+    try {
+      final q = Uri.base.queryParameters;
+      if (q.containsKey('ecran')) {
+        _ecran = q['ecran'] ?? '';
+      } else if (_jeuPage((q['jeu'] ?? '').toLowerCase()) != null) {
+        _jeu = (q['jeu'] ?? '').toLowerCase();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final page = _jeuPage(_jeu!)!;
+          final loggedIn = !firebaseReady || FirebaseAuth.instance.currentUser != null;
+          Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (c) => loggedIn ? page(c) : OnlineScreen(onSignedIn: page)));
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => _ecran != null ? RouletteDisplayEntry(code: _ecran!) : widget.child;
+}
+
 class LudoProApp extends StatelessWidget {
   const LudoProApp({super.key});
 
@@ -117,7 +210,7 @@ class LudoProApp extends StatelessWidget {
       // tous les jeux soient visibles d'un coup, sans avoir à faire défiler ni bouger la souris.
       navigatorObservers: [_HomeRouteObserver()],
       builder: (context, child) => ConnectionWatch(child: _UiClick(child: _appFrame(context, child))),
-      home: const SharedLinkGate(child: CashierGate(child: CityGate(child: HomeScreen()))),
+      home: const _JeuLinkGate(child: SharedLinkGate(child: CashierGate(child: CityGate(child: HomeScreen())))),
     );
   }
 

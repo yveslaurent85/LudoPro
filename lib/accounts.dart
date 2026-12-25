@@ -127,6 +127,29 @@ class Wallet {
     return d is Map ? Map<String, dynamic>.from(d) : <String, dynamic>{};
   }
 
+  /// Appel sans compte (écran de la salle de jeux : l'accès est protégé par un code d'activation).
+  static Future<Map<String, dynamic>> _callPublic(String name, Map<String, dynamic> body) async {
+    final http.Response res;
+    try {
+      res = await http
+          .post(Uri.parse('$kWorkerUrl/$name'), headers: {'Content-Type': 'application/json'}, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 25));
+    } catch (_) {
+      ConnState.fail();
+      throw WalletException('Pas de connexion. Réessaie.');
+    }
+    ConnState.ok();
+    Map<String, dynamic> j = {};
+    try {
+      j = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+    } catch (_) {}
+    if (res.statusCode != 200) {
+      throw WalletException((j['error'] as String?) ?? 'Erreur du serveur (${res.statusCode}).');
+    }
+    final d = j['data'];
+    return d is Map ? Map<String, dynamic>.from(d) : <String, dynamic>{};
+  }
+
   /// Comme [_call], mais si le serveur exige la position du joueur (Fap-Fap :
   /// 'GEO_REQUIRED'), on la lit puis on renvoie la demande avec.
   static Future<Map<String, dynamic>> _callGeo(String name, Map<String, dynamic> body) async {
@@ -598,6 +621,13 @@ class Wallet {
       _call('rouWatch', <String, dynamic>{'roundId': roundId});
   static Future<Map<String, dynamic>> rouBet(String roundId, List<Map<String, dynamic>> bets, {bool append = false}) =>
       _call('rouBet', <String, dynamic>{'roundId': roundId, 'bets': bets, if (append) 'append': true});
+  static Future<Map<String, dynamic>> rouScreenState(String code) =>
+      _callPublic('rouScreenState', <String, dynamic>{'code': code});
+  static Future<Map<String, dynamic>> rouScreenWatch(String code, String roundId) =>
+      _callPublic('rouScreenWatch', <String, dynamic>{'code': code, 'roundId': roundId});
+  /// Caissière : code de l'écran « salle de jeux » (renew = nouveau code, revoke = désactiver).
+  static Future<Map<String, dynamic>> rouScreenCode({bool renew = false, bool revoke = false}) =>
+      _call('rouScreenCode', <String, dynamic>{if (renew) 'renew': true, if (revoke) 'revoke': true});
   static Future<Map<String, dynamic>> rouTicketCheck(String roundId, List<Map<String, dynamic>> bets) =>
       _call('rouTicketCheck', <String, dynamic>{'roundId': roundId, 'bets': bets});
   static Future<Map<String, dynamic>> rouMyHistory() => _call('rouMyHistory', <String, dynamic>{});
