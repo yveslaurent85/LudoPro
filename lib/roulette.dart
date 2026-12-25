@@ -29,6 +29,14 @@ const List<int> kWheel = [
 ];
 const Set<int> kRed = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36};
 
+/// Secteur A–F (1..6) d'un numéro : 6 numéros consécutifs sur la roue après le zéro ; 0 n'appartient à aucun secteur.
+int sectorOf(int n) {
+  final i = kWheel.indexOf(n);
+  return i <= 0 ? 0 : (i - 1) ~/ 6 + 1;
+}
+
+const List<String> kSecL = ['A', 'B', 'C', 'D', 'E', 'F'];
+
 Color numColor(int n) => n == 0 ? _grn : (kRed.contains(n) ? _red : _blk);
 
 int _i(dynamic v, [int def = 0]) => v is num ? v.toInt() : def;
@@ -77,6 +85,8 @@ _Cover? _cover(String key) {
       return _Cover([a[0], a[0] + 1, a[0] + 3, a[0] + 4], 8);
     case 'sx':
       return _Cover(r(3 * a[0] - 2, 3 * a[0] + 3), 5);
+    case 'sec':
+      return _Cover(kWheel.sublist(1 + 6 * (a[0] - 1), 1 + 6 * a[0]), 5);
     case 'dz':
       return _Cover(r(12 * a[0] - 11, 12 * a[0]), 2);
     case 'col':
@@ -109,7 +119,7 @@ String _describe2(int n) {
   if (n == 0) return '';
   final dz = (n - 1) ~/ 12 + 1;
   final col = n % 3 == 0 ? 3 : n % 3;
-  return tr('${dz}e douzaine · ${col}e colonne', 'Dozen $dz · Column $col');
+  return tr('${dz}e douzaine · ${col}e colonne · Secteur ${kSecL[sectorOf(n) - 1]}', 'Dozen $dz · Column $col · Sector ${kSecL[sectorOf(n) - 1]}');
 }
 
 const String kRouletteRules = 'PRESTIGE ROULETTE — RÈGLES\n\n'
@@ -120,6 +130,7 @@ const String kRouletteRules = 'PRESTIGE ROULETTE — RÈGLES\n\n'
     '• Transversale (3 numéros) : 11 pour 1\n'
     '• Carré (4 numéros) : 8 pour 1\n'
     '• Sixain (6 numéros) : 5 pour 1\n'
+    '• Secteur A à F (6 numéros voisins sur la roue) : 6 pour 1 — le zéro n\'appartient à aucun secteur\n'
     '• Douzaine : 2 pour 1\n'
     '• Colonne : 2 pour 1\n'
     '• Rouge / Noir : 1 pour 1\n'
@@ -140,7 +151,7 @@ class _Geo {
   static const double h = 36;
   double get dzW => w * 0.17;
   double get cw => (w - dzW) / 3;
-  double get totalH => h * 16;
+  double get totalH => h * 17;
 
   Rect zeroRect() => Rect.fromLTWH(dzW, 0, 3 * cw, h);
   Rect numRect(int n) {
@@ -156,6 +167,8 @@ class _Geo {
     final idx = outKeys.indexOf(key);
     return Rect.fromLTWH((idx % 3) * (w / 3), h * (14 + idx ~/ 3), w / 3, h);
   }
+
+  Rect secRect(int k) => Rect.fromLTWH((k - 1) * (w / 6), h * 16, w / 6, h);
 
   Offset cellCenter(int n) => n == 0 ? zeroRect().center : numRect(n).center;
 
@@ -179,6 +192,8 @@ class _Geo {
         return Offset(r.right, r.bottom);
       case 'sx':
         return Offset(dzW, h * (1 + a[0]));
+      case 'sec':
+        return secRect(a[0]).center;
       case 'dz':
         return dzRect(a[0]).center;
       case 'col':
@@ -253,6 +268,8 @@ class _Geo {
       final j = ((x - dzW) ~/ cw).clamp(0, 2);
       return 'col:${j + 1}';
     }
+    // secteurs A–F
+    if (y >= h * 16) return 'sec:${(x ~/ (w / 6)).clamp(0, 5) + 1}';
     // paris extérieurs
     final row = ((y - h * 14) ~/ h).clamp(0, 1);
     final col = (x ~/ (w / 3)).clamp(0, 2);
@@ -738,7 +755,10 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
     final r = _round;
     final res = _result;
     if (ph == 'betting' || ph == 'idle') {
-      return _Anim((now % 24000) / 24000 * 2 * pi, 0, 0.865, 1, false);
+      // la roue reste immobile, calée sur le dernier numéro sorti (rien ne bouge entre deux manches)
+      final h = (_s?['history'] as List?) ?? const [];
+      final last = h.isNotEmpty ? _i((h.first as Map)['n']) : 0;
+      return _Anim(-pi / 2 - kWheel.indexOf(last) * seg, 0, 0.865, 1, false);
     }
     if (res == null && ph == 'spin') {
       // numéro pas encore reçu : la roue tourne vite en attendant (quelques dizaines de ms)
@@ -1045,6 +1065,7 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
               [tr('Transversale', 'Street'), 11],
               [tr('Carré', 'Corner'), 8],
               [tr('Sixain', 'Six line'), 5],
+              [tr('Secteur A–F (6 numéros de la roue)', 'Sector A–F (6 wheel numbers)'), 5],
               [tr('Douzaine / Colonne', 'Dozen / Column'), 2],
               [tr('Rouge-Noir, Pair-Impair, Manque-Passe', 'Red-Black, Even-Odd, Low-High'), 1],
             ])
@@ -1239,6 +1260,8 @@ class _WheelPainter extends CustomPainter {
     required this.resultNum,
   });
 
+  static const List<Color> _secCol = [Color(0xFF6A1B9A), Color(0xFF00838F), Color(0xFFEF6C00), Color(0xFF2E7D32), Color(0xFFAD1457), Color(0xFF1565C0)];
+
   final double tw;
   final double ballTheta;
   final double ballR;
@@ -1289,6 +1312,37 @@ class _WheelPainter extends CustomPainter {
     canvas.drawCircle(center, R * 0.93, Paint()..color = const Color(0xFF2A1A0E));
     canvas.drawCircle(center, R * 0.80, Paint()..color = const Color(0xFF1A110A));
 
+    // secteurs A–F sur l'anneau extérieur
+    final ring = Rect.fromCircle(center: center, radius: R * 0.865);
+    for (var k = 1; k <= 6; k++) {
+      final a0 = tw + (1 + 6 * (k - 1)) * seg - seg / 2;
+      final win = resultMode && resultNum != null && sectorOf(resultNum!) == k;
+      canvas.drawArc(
+        ring,
+        a0,
+        6 * seg,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = R * 0.115
+          ..color = win ? _gold : _secCol[k - 1].withOpacity(0.85),
+      );
+      final am = a0 + 3 * seg;
+      final lp = Offset(cx + cos(am) * R * 0.865, cy + sin(am) * R * 0.865);
+      final lt = _text(kSecL[k - 1], R * 0.1, win ? Colors.black : Colors.white, w: FontWeight.w900);
+      canvas.save();
+      canvas.translate(lp.dx, lp.dy);
+      canvas.rotate(am + pi / 2);
+      lt.paint(canvas, Offset(-lt.width / 2, -lt.height / 2));
+      canvas.restore();
+      canvas.drawLine(
+        center + Offset(cos(a0), sin(a0)) * (R * 0.80),
+        center + Offset(cos(a0), sin(a0)) * (R * 0.93),
+        Paint()
+          ..color = Colors.white
+          ..strokeWidth = R * 0.012,
+      );
+    }
     // alvéoles
     final outer = Rect.fromCircle(center: center, radius: R * 0.80);
     final inner = Rect.fromCircle(center: center, radius: R * 0.58);
@@ -1471,6 +1525,10 @@ class _TablePainter extends CustomPainter {
     for (final k in _Geo.outKeys) {
       final fill = k == 'red' ? _red : (k == 'black' ? _blk : _feltDark);
       _cell(canvas, g.outRect(k), fill, labels[k]!, fs: 13, win: winKeys.contains(k));
+    }
+    // secteurs A–F (6 numéros voisins sur la roue, 6 pour 1)
+    for (var k = 1; k <= 6; k++) {
+      _cell(canvas, g.secRect(k), const Color(0xFF3B2A06), kSecL[k - 1], fs: 15, win: w != null && sectorOf(w) == k);
     }
     // jetons
     final order = bets.keys.toList();
