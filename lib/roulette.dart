@@ -1865,10 +1865,14 @@ class _ScreenCodePanelState extends State<_ScreenCodePanel> {
   }
 
   String get _link {
+    // L'appli est publiée sous /jouer/ (le site katikagames.com à la racine est la vitrine).
     try {
-      return '${Uri.base.origin}/?ecran=$_code';
+      var path = Uri.base.path;
+      if (!path.endsWith('/')) path = path.substring(0, path.lastIndexOf('/') + 1);
+      if (!path.contains('/jouer/')) path = '/jouer/';
+      return '${Uri.base.origin}$path?ecran=$_code';
     } catch (_) {
-      return '?ecran=$_code';
+      return 'https://katikagames.com/jouer/?ecran=$_code';
     }
   }
 
