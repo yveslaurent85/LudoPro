@@ -13326,7 +13326,7 @@ async function rouBet({ uid, data, env }) {
       if (balanceOf(me) < total) throw new HttpError('failed-precondition', 'Solde insuffisant.');
       tx.write(`users/${uid}`, { incr: { balance: -total } });
       tx.write(`rouBets/${id}`, {
-        set: { roundId, no: cur.no, uid, name: String(me.pseudo || me.name || 'Caissière').slice(0, 20), bets: all, total: allTotal, status: 'open', payout: 0 },
+        set: { roundId, no: cur.no, uid, name: String(me.pseudo || me.name || 'Caissière').slice(0, 20), bets: all, total: allTotal, tickets: (prev ? prev.tickets || 0 : 0) + 1, status: 'open', payout: 0 },
         serverTime: ['updatedAt'],
       });
       const ref = (await hlSha256(`${id}|${allTotal}|${Date.now()}|${list.map((b) => b.k + b.stake).join(',')}`)).slice(0, 8).toUpperCase();
@@ -13346,6 +13346,67 @@ async function rouBet({ uid, data, env }) {
     }
     return { ok: true, balance: avail - total, total, bets: list.map((b) => ({ k: b.k, stake: b.stake })) };
   });
+}
+
+/** Caissière : code d'activation de l'écran « salle de jeux » (affichage de la roue reliée à sa caisse). */
+async function rouScreenCode({ uid, data, env }) {
+  const me = await readDoc(env, `users/${uid}`);
+  if (!me || me.cashier !== true) throw new HttpError('permission-denied', 'Réservé aux caissières.');
+  const link = await readDoc(env, `rouScreenOf/${uid}`);
+  const name = String(me.pseudo || me.name || 'Caisse').slice(0, 24);
+  if (link && link.code && data.renew !== true && data.revoke !== true) return { code: link.code, name };
+  if (link && link.code) {
+    await runTx(env, async (tx) => { tx.delete(`rouScreens/${link.code}`); tx.delete(`rouScreenOf/${uid}`); });
+  }
+  if (data.revoke === true) return { code: '', name };
+  for (let i = 0; i < 20; i++) {
+    const n = crypto.getRandomValues(new Uint32Array(1))[0] % 900000 + 100000;
+    const code = String(n);
+    if (await readDoc(env, `rouScreens/${code}`)) continue;
+    await runTx(env, async (tx) => {
+      tx.write(`rouScreens/${code}`, { set: { uid, name }, serverTime: ['createdAt'] });
+      tx.write(`rouScreenOf/${uid}`, { set: { code } });
+    });
+    return { code, name };
+  }
+  throw new HttpError('internal', 'Impossible de créer le code.');
+}
+
+async function rouScreenOwner(env, codeRaw) {
+  const code = hlClean(codeRaw, 12);
+  const sc = code ? await readDoc(env, `rouScreens/${code}`) : null;
+  if (!sc) throw new HttpError('not-found', "Code d'activation invalide ou désactivé.");
+  return sc;
+}
+
+/** Écran de la salle de jeux (sans connexion, protégé par le code) : la roue, l'historique et le total de la caisse. */
+async function rouScreenState({ data, env }) {
+  const sc = await rouScreenOwner(env, data.code);
+  const cfg = await rouCfg(env);
+  const mem = await rouPublic(env, cfg);
+  const st = mem.st;
+  const now = Date.now();
+  const out = {
+    name: ROU_NAME, serverNow: now, suspended: cfg.suspended, phase: 'idle', round: null, till: { name: sc.name, total: 0, tickets: 0, payout: 0 },
+    history: mem.hist.slice(0, 100).map((x) => ({ no: x.no, n: x.n })),
+  };
+  if (!st) return out;
+  out.phase = now < st.bettingEnd ? 'betting' : now < st.spinEnd ? 'spin' : 'result';
+  out.round = { id: st.id, no: st.no, bettingEnd: st.bettingEnd, spinEnd: st.spinEnd, nextAt: st.nextAt };
+  if (now >= st.bettingEnd) out.result = st.result;
+  const doc = await readDoc(env, `rouBets/${st.id}_${sc.uid}`);
+  if (doc) {
+    out.till.total = doc.total || 0;
+    out.till.tickets = doc.tickets || 0;
+    if (now >= st.spinEnd) out.till.payout = doc.payout || 0;
+  }
+  out.serverNow = Date.now();
+  return out;
+}
+
+async function rouScreenWatch({ data, env }) {
+  await rouScreenOwner(env, data.code);
+  return rouWatch({ data, env });
 }
 
 async function rouMyHistory({ uid, env }) {
@@ -13455,6 +13516,9 @@ const HANDLERS = {
   rouMyHistory,
   rouVerify,
   rouTicketCheck,
+  rouScreenCode,
+  rouScreenState,
+  rouScreenWatch,
   adminRouOverview,
   adminRouConfig,
   flightState,
@@ -13711,6 +13775,17 @@ export default {
       return json({ error: 'Fonction inconnue.' }, 404);
     }
 
+    // Écran de la salle de jeux : pas de compte, l'accès est protégé par le code d'activation de la caisse.
+    if (name === 'rouScreenState' || name === 'rouScreenWatch') {
+      try {
+        let d = {};
+        try { d = (await request.json()) || {}; } catch (_) {}
+        return json({ data: await handler({ uid: '', data: d, env }) });
+      } catch (e) {
+        if (e instanceof HttpError) return json({ error: e.message }, STATUS[e.code] || 400);
+        return json({ error: 'Erreur du serveur.' }, 500);
+      }
+    }
     let whoAdmin = false;
     try {
       const m = (request.headers.get('authorization') || '').match(/^Bearer (.+)$/i);
