@@ -1242,7 +1242,7 @@ class _HomeShellState extends State<_HomeShell> {
 
   /// Grosse tuile simple de l'accueil.
   Widget _bigTile(String title, String sub, IconData icon, List<Color> colors, VoidCallback onTap,
-      {double height = 120}) {
+      {double height = 120, String? image}) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -1268,7 +1268,14 @@ class _HomeShellState extends State<_HomeShell> {
                   style: const TextStyle(color: Color(0xFF3A4A80), fontSize: 13.5)),
             ]),
           ),
-          Icon(icon, color: const Color(0xFF0B2A7A).withOpacity(0.85), size: height > 100 ? 64 : 46),
+          if (image != null)
+            Image.asset(image,
+                width: height - 20,
+                height: height - 20,
+                filterQuality: FilterQuality.high,
+                errorBuilder: (_, __, ___) => Icon(icon, color: const Color(0xFF0B2A7A).withOpacity(0.85), size: 64))
+          else
+            Icon(icon, color: const Color(0xFF0B2A7A).withOpacity(0.85), size: height > 100 ? 64 : 46),
         ]),
       ),
     );
@@ -1324,7 +1331,9 @@ class _HomeShellState extends State<_HomeShell> {
                     const SizedBox(height: 12),
                     _bigTile('PRESTIGE ROULETTE', tr('Roulette européenne · 37 numéros', 'European roulette · 37 numbers'),
                         Icons.casino_rounded, const [Color(0xFFD7F5E3), Color(0xFF6FCF97)],
-                        () => _h._requireLogin(context, (_) => const RoulettePage())),
+                        () => _h._requireLogin(context, (_) => const RoulettePage()),
+                        height: 130,
+                        image: 'assets/roulette_logo.png'),
                   ]),
                 ),
                 const SizedBox(height: 90),
