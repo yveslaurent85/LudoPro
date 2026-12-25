@@ -13387,7 +13387,7 @@ async function rouScreenState({ data, env }) {
   const st = mem.st;
   const now = Date.now();
   const out = {
-    name: ROU_NAME, serverNow: now, suspended: cfg.suspended, phase: 'idle', round: null, till: { name: sc.name, total: 0, tickets: 0, payout: 0 },
+    name: ROU_NAME, serverNow: now, suspended: cfg.suspended, phase: 'idle', round: null, till: { name: sc.name, tickets: 0 },
     history: mem.hist.slice(0, 100).map((x) => ({ no: x.no, n: x.n })),
   };
   if (!st) return out;
@@ -13396,9 +13396,7 @@ async function rouScreenState({ data, env }) {
   if (now >= st.bettingEnd) out.result = st.result;
   const doc = await readDoc(env, `rouBets/${st.id}_${sc.uid}`);
   if (doc) {
-    out.till.total = doc.total || 0;
-    out.till.tickets = doc.tickets || 0;
-    if (now >= st.spinEnd) out.till.payout = doc.payout || 0;
+    out.till.tickets = doc.tickets || 0; // aucun montant (mises, gains) n'est envoyé à l'écran de la salle
   }
   out.serverNow = Date.now();
   return out;
