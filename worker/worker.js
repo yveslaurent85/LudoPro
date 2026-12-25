@@ -13051,6 +13051,8 @@ async function adminFlightConfig({ uid, data, env }) {
 
 const ROU_NAME = 'Prestige Roulette';
 const ROU_SEED0 = 'KATIKA-PRESTIGE-ROULETTE';
+/** Ordre des numéros sur la roue (sens horaire). Secteurs A–F : 6 numéros consécutifs chacun après le zéro (le 0 n'appartient à aucun secteur). */
+const ROU_WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
 const ROU_RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 const ROU_DEFAULT_CFG = {
   bettingMs: 20000, spinMs: 8000, resultMs: 5000,
@@ -13121,6 +13123,7 @@ function rouParseKey(key) {
       return n >= 1 && n <= 32 && n % 3 !== 0 ? { nums: [n, n + 1, n + 3, n + 4], odds: 8 } : null;
     }
     case 'sx': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 11 ? { nums: range(3 * arg[0] - 2, 3 * arg[0] + 3), odds: 5 } : null; // sixain
+    case 'sec': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 6 ? { nums: ROU_WHEEL.slice(1 + 6 * (arg[0] - 1), 1 + 6 * arg[0]), odds: 5 } : null; // secteur A–F : 6 numéros voisins sur la roue, 6 pour 1
     case 'dz': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 3 ? { nums: range(12 * arg[0] - 11, 12 * arg[0]), odds: 2 } : null;
     case 'col': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 3 ? { nums: all.filter((x) => x % 3 === arg[0] % 3), odds: 2 } : null;
     case 'red': return arg.length === 0 ? { nums: all.filter((x) => ROU_RED.has(x)), odds: 1 } : null;
