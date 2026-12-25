@@ -5075,7 +5075,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'flightBet', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
+  'flightBet', 'rouBet', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -13037,7 +13037,376 @@ async function adminFlightConfig({ uid, data, env }) {
 }
 
 
+// ======================================================================
+// PRESTIGE ROULETTE — roulette européenne (37 numéros), tirage vérifiable
+// ======================================================================
+// rouConfig/main  : durées, jetons, limites, suspension
+// rouState/main   : manche en cours { id, no, bettingEnd, spinEnd, nextAt, result } (serveur seul)
+// rouRounds/{id}  : manche publique (engagement avant la manche ; graine et résultat révélés après)
+// rouSecret/{id}  : graine serveur + numéro gagnant (le numéro n'est envoyé qu'à la fermeture des paris)
+// rouBets/{id}    : mises d'un joueur pour une manche : {roundId}_{uid}
+// Le numéro est tiré AVANT la manche : HMAC-SHA256(graineServeur, "graine publique:numéro:compteur"), puis
+// rejet des valeurs qui fausseraient la répartition (aucun biais) : 37 numéros à probabilité égale.
+// Les gains sont crédités après l'animation (le résultat n'est donc jamais dévoilé par le solde).
+
+const ROU_NAME = 'Prestige Roulette';
+const ROU_SEED0 = 'KATIKA-PRESTIGE-ROULETTE';
+const ROU_RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+const ROU_DEFAULT_CFG = {
+  bettingMs: 20000, spinMs: 8000, resultMs: 5000,
+  chips: [25, 50, 100, 500, 1000, 5000],
+  minBet: 25, maxBet: 100000, maxTotal: 500000,
+  rtp: 97.3, // retour théorique en % (réglable 75–97,3 ; 97,3 = paiements standard)
+  suspended: false,
+};
+const ROU_RTP_MAX = (36 / 37) * 100;
+/** Cote nette effective (gain pour 1 de mise) pour le RTP choisi. Même RTP pour TOUS les types de paris :
+ *  couverture n = 36/(cote+1) numéros ; RTP = (n + (36−n)·f)/37  ⇒  f = (37·rtp − n)/(36−n). */
+function rouEffOdds(rtp, odds) {
+  if (odds === 35) return 35; // numéro plein : toujours 36 pour 1 (35 de gain + la mise), quel que soit le RTP
+  const r = Number(rtp) / 100;
+  if (!Number.isFinite(r) || r >= ROU_RTP_MAX / 100 - 0.0005) return odds;
+  const n = 36 / (odds + 1);
+  const f = Math.min(1, Math.max(0.02, (37 * r - n) / (36 - n)));
+  return odds * f;
+}
+const ROU_ODDS = [1, 2, 5, 8, 11, 17, 35];
+function rouPayTable(rtp) { const o = {}; for (const k of ROU_ODDS) o[k] = Math.floor(rouEffOdds(rtp, k) * 100) / 100; return o; }
+
+async function rouCfg(env) {
+  const c = (await readDoc(env, 'rouConfig/main')) || {};
+  const cfg = { ...ROU_DEFAULT_CFG };
+  for (const k of ['bettingMs', 'spinMs', 'resultMs', 'minBet', 'maxBet', 'maxTotal', 'rtp']) {
+    if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
+  }
+  if (Array.isArray(c.chips) && c.chips.length) cfg.chips = c.chips.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+  if (typeof c.suspended === 'boolean') cfg.suspended = c.suspended;
+  return cfg;
+}
+
+/** Numéro gagnant 0..36, probabilité égale (rejet des valeurs qui feraient un biais de modulo). */
+async function rouDraw(serverSeed, publicSeed, no) {
+  const limit = 4294967296 - (4294967296 % 37);
+  for (let ctr = 0; ctr < 64; ctr++) {
+    const h = await hlHmac(serverSeed, `${publicSeed}:${no}:${ctr}`);
+    for (let i = 0; i + 4 <= 32; i += 4) {
+      const v = h[i] * 16777216 + h[i + 1] * 65536 + h[i + 2] * 256 + h[i + 3];
+      if (v < limit) return v % 37;
+    }
+  }
+  return 0;
+}
+
+/** Une clé de mise -> numéros couverts et cote nette (paiement N:1). null si la mise est invalide. */
+function rouParseKey(key) {
+  const m = /^([a-z]+)(?::([0-9,]+))?$/.exec(String(key));
+  if (!m) return null;
+  const t = m[1];
+  const arg = m[2] === undefined ? [] : m[2].split(',').map(Number);
+  if (arg.some((x) => !Number.isInteger(x))) return null;
+  const range = (a, b) => { const r = []; for (let i = a; i <= b; i++) r.push(i); return r; };
+  const all = range(1, 36);
+  switch (t) {
+    case 'n': return arg.length === 1 && arg[0] >= 0 && arg[0] <= 36 ? { nums: [arg[0]], odds: 35 } : null;
+    case 's': { // cheval : 2 numéros voisins
+      if (arg.length !== 2) return null;
+      const [a, b] = arg;
+      const ok = (a === 0 && b >= 1 && b <= 3) || (a >= 1 && b <= 36 && ((b === a + 1 && a % 3 !== 0) || b === a + 3));
+      return ok ? { nums: [a, b], odds: 17 } : null;
+    }
+    case 'st': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 12 ? { nums: range(3 * arg[0] - 2, 3 * arg[0]), odds: 11 } : null; // transversale
+    case 'c': { // carré : n, n+1, n+3, n+4
+      if (arg.length !== 1) return null;
+      const n = arg[0];
+      return n >= 1 && n <= 32 && n % 3 !== 0 ? { nums: [n, n + 1, n + 3, n + 4], odds: 8 } : null;
+    }
+    case 'sx': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 11 ? { nums: range(3 * arg[0] - 2, 3 * arg[0] + 3), odds: 5 } : null; // sixain
+    case 'dz': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 3 ? { nums: range(12 * arg[0] - 11, 12 * arg[0]), odds: 2 } : null;
+    case 'col': return arg.length === 1 && arg[0] >= 1 && arg[0] <= 3 ? { nums: all.filter((x) => x % 3 === arg[0] % 3), odds: 2 } : null;
+    case 'red': return arg.length === 0 ? { nums: all.filter((x) => ROU_RED.has(x)), odds: 1 } : null;
+    case 'black': return arg.length === 0 ? { nums: all.filter((x) => !ROU_RED.has(x)), odds: 1 } : null;
+    case 'odd': return arg.length === 0 ? { nums: all.filter((x) => x % 2 === 1), odds: 1 } : null;
+    case 'even': return arg.length === 0 ? { nums: all.filter((x) => x % 2 === 0), odds: 1 } : null;
+    case 'low': return arg.length === 0 ? { nums: range(1, 18), odds: 1 } : null; // manque
+    case 'high': return arg.length === 0 ? { nums: range(19, 36), odds: 1 } : null; // passe
+    default: return null;
+  }
+}
+
+/** Retour total (mise comprise) d'un ensemble de mises si le numéro n sort. */
+function rouReturn(bets, n, rtp = 97.3) {
+  let r = 0;
+  for (const b of bets) if (b.nums.includes(n)) r += Math.floor(b.stake * (1 + rouEffOdds(rtp, b.odds)));
+  return r;
+}
+
+async function rouAdvance(env, cfg) {
+  const st0 = await readDoc(env, 'rouState/main');
+  if (st0 && Date.now() < st0.nextAt) return st0;
+  if (cfg.suspended) return st0;
+  const prevId = st0 ? st0.id : '';
+  const out = await runTx(env, async (tx) => {
+    const cur = await tx.get('rouState/main');
+    const now = Date.now();
+    if (cur && now < cur.nextAt) return { st: cur, created: false };
+    const prevSec = cur ? await tx.get(`rouSecret/${cur.id}`) : null;
+    const no = (cur ? cur.no : 0) + 1;
+    const id = `ro_${String(no).padStart(8, '0')}`;
+    const serverSeed = hlHex(crypto.getRandomValues(new Uint8Array(32)));
+    const publicSeed = prevSec && prevSec.serverSeed ? prevSec.serverSeed.slice(0, 32) : ROU_SEED0;
+    const commit = await hlSha256(serverSeed);
+    const result = await rouDraw(serverSeed, publicSeed, no);
+    const bettingEnd = now + cfg.bettingMs;
+    const spinEnd = bettingEnd + cfg.spinMs;
+    const nextAt = spinEnd + cfg.resultMs;
+    const next = { id, no, bettingEnd, spinEnd, nextAt, result };
+    tx.write('rouState/main', { set: next });
+    tx.write(`rouRounds/${id}`, { set: { no, commit, publicSeed, bettingEnd, spinEnd, status: 'open', settled: false, rtp: cfg.rtp }, serverTime: ['createdAt'] });
+    tx.write(`rouSecret/${id}`, { set: { serverSeed, result, spinEnd } });
+    return { st: next, created: true };
+  });
+  if (out.created && prevId) await rouSettle(env, prevId).catch(() => {});
+  return out.st;
+}
+
+/** Règle la manche : crédite les gains, révèle la graine, met à jour l'historique et les statistiques. */
+async function rouSettle(env, roundId) {
+  const rd = await readDoc(env, `rouRounds/${roundId}`);
+  if (!rd || rd.settled) return;
+  const sec = await readDoc(env, `rouSecret/${roundId}`);
+  if (!sec || Date.now() < sec.spinEnd) return; // jamais avant la fin de l'animation
+  const N = sec.result;
+  const pf = typeof rd.rtp === 'number' ? rd.rtp : 97.3;
+  for (let pass = 0; pass < 4; pass++) {
+    const open = (await queryDocs(env, 'rouBets', eqFilter('roundId', roundId), 300)).filter((b) => b.status === 'open');
+    if (!open.length) break;
+    for (let i = 0; i < open.length; i += 25) {
+      const chunk = open.slice(i, i + 25);
+      await runTx(env, async (tx) => {
+        const cur = await tx.getMany(chunk.map((b) => `rouBets/${b.id}`));
+        for (let j = 0; j < cur.length; j++) {
+          const b = cur[j];
+          if (!b || b.status !== 'open') continue;
+          const payout = rouReturn(b.bets || [], N, pf);
+          if (payout > 0) tx.write(`users/${b.uid}`, { incr: { balance: payout } });
+          tx.write(`rouBets/${chunk[j].id}`, { set: { status: 'settled', payout, result: N } });
+        }
+      });
+    }
+    if (open.length < 300) break;
+  }
+  const all = await queryDocs(env, 'rouBets', eqFilter('roundId', roundId), 300);
+  let staked = 0, paid = 0, players = 0;
+  for (const b of all) { if (b.status === 'settled') { staked += b.total || 0; paid += b.payout || 0; players++; } }
+  await runTx(env, async (tx) => {
+    const [r, hist] = await tx.getMany([`rouRounds/${roundId}`, 'rouState/hist']);
+    if (!r || r.settled) return;
+    tx.write(`rouRounds/${roundId}`, { set: { settled: true, status: 'done', result: N, serverSeed: sec.serverSeed, players, staked, paid } });
+    const list = (hist && Array.isArray(hist.list) ? hist.list : []).filter((x) => x.id !== roundId);
+    list.unshift({ id: roundId, no: r.no, n: N });
+    tx.write('rouState/hist', { set: { list: list.slice(0, 100) } });
+    const incr = { rounds: 1, players, staked, paid };
+    tx.write('rouStats/global', { incr });
+    tx.write(`rouStats/d_${hlDay()}`, { incr, set: { day: hlDay() } });
+  });
+}
+
+let ROU_MEM = null;
+
+async function rouPublic(env, cfg) {
+  const t = Date.now();
+  if (ROU_MEM && t - ROU_MEM.t < 450) return ROU_MEM;
+  const st = await rouAdvance(env, cfg);
+  const now = Date.now();
+  if (st && now >= st.spinEnd && !(ROU_MEM && ROU_MEM.settledId === st.id)) await rouSettle(env, st.id).catch(() => {});
+  const hist = await readDoc(env, 'rouState/hist');
+  const rd = st ? await readDoc(env, `rouRounds/${st.id}`) : null;
+  ROU_MEM = { t: Date.now(), st, rd, hist: hist && hist.list ? hist.list : [], settledId: st && rd && rd.settled ? st.id : (ROU_MEM ? ROU_MEM.settledId : '') };
+  return ROU_MEM;
+}
+
+function rouBetsView(doc) {
+  if (!doc) return null;
+  return { bets: (doc.bets || []).map((b) => ({ k: b.k, stake: b.stake })), total: doc.total || 0, status: doc.status, payout: doc.payout || 0 };
+}
+
+async function rouState({ uid, env }) {
+  const cfg = await rouCfg(env);
+  const mem = await rouPublic(env, cfg);
+  const st = mem.st;
+  const now = Date.now();
+  const me = await readDoc(env, `users/${uid}`);
+  const out = {
+    name: ROU_NAME, serverNow: now, suspended: cfg.suspended, balance: balanceOf(me), phase: 'idle', round: null,
+    cfg: { bettingMs: cfg.bettingMs, spinMs: cfg.spinMs, resultMs: cfg.resultMs, chips: cfg.chips, minBet: cfg.minBet, maxBet: cfg.maxBet, maxTotal: cfg.maxTotal },
+    history: mem.hist.slice(0, 100).map((x) => ({ no: x.no, n: x.n })),
+  };
+  if (!st) return out;
+  out.phase = now < st.bettingEnd ? 'betting' : now < st.spinEnd ? 'spin' : 'result';
+  out.round = {
+    id: st.id, no: st.no, bettingEnd: st.bettingEnd, spinEnd: st.spinEnd, nextAt: st.nextAt,
+    commit: mem.rd ? mem.rd.commit : '', publicSeed: mem.rd ? mem.rd.publicSeed : '', pay: rouPayTable(mem.rd && typeof mem.rd.rtp === 'number' ? mem.rd.rtp : 97.3),
+  };
+  if (now >= st.bettingEnd) out.result = st.result; // paris verrouillés : le numéro peut être montré (animation)
+  const doc = await readDoc(env, `rouBets/${st.id}_${uid}`);
+  const mine = rouBetsView(doc);
+  if (mine && now < st.spinEnd) mine.payout = 0; // aucun gain dévoilé avant la fin de l'animation
+  out.mine = mine;
+  out.serverNow = Date.now();
+  return out;
+}
+
+/** Attente du numéro : la réponse part à la fermeture des paris (démarrage immédiat de l'animation). */
+async function rouWatch({ data, env }) {
+  const roundId = hlClean(data.roundId, 40);
+  const st = await readDoc(env, 'rouState/main');
+  if (!st || st.id !== roundId) return { ended: true, serverNow: Date.now() };
+  const t0 = Date.now();
+  let slept = false;
+  if (t0 < st.bettingEnd) {
+    const wait = Math.min(st.bettingEnd - t0, 18000);
+    await new Promise((r) => setTimeout(r, wait));
+    slept = wait === st.bettingEnd - t0;
+  }
+  const now = Date.now();
+  if (slept || now >= st.bettingEnd) return { closed: true, result: st.result, bettingEnd: st.bettingEnd, serverNow: Math.max(now, st.bettingEnd) };
+  return { closed: false, serverNow: now };
+}
+
+/** Pose (ou remplace) toutes les mises du joueur pour la manche ; une liste vide annule et rembourse. */
+async function rouBet({ uid, data, env }) {
+  const cfg = await rouCfg(env);
+  if (cfg.suspended) throw new HttpError('failed-precondition', `${ROU_NAME} est temporairement suspendue.`);
+  const roundId = hlClean(data.roundId, 40);
+  const raw = Array.isArray(data.bets) ? data.bets.slice(0, 150) : [];
+  const merged = new Map();
+  for (const b of raw) {
+    const key = String((b && b.k) || '').slice(0, 40);
+    const stake = Math.floor(Number(b && b.stake));
+    if (!rouParseKey(key)) throw new HttpError('invalid-argument', 'Mise invalide.');
+    if (!Number.isFinite(stake) || stake < cfg.minBet) throw new HttpError('invalid-argument', `Chaque mise doit être d'au moins ${cfg.minBet} FCFA.`);
+    merged.set(key, (merged.get(key) || 0) + stake);
+  }
+  let total = 0;
+  const list = [];
+  for (const [k, stake] of merged) {
+    if (stake > cfg.maxBet) throw new HttpError('invalid-argument', `Maximum ${cfg.maxBet} FCFA par case.`);
+    const p = rouParseKey(k);
+    total += stake;
+    list.push({ k, stake, nums: p.nums, odds: p.odds });
+  }
+  if (total > cfg.maxTotal) throw new HttpError('invalid-argument', `Mise totale limitée à ${cfg.maxTotal} FCFA par manche.`);
+  const st0 = await readDoc(env, 'rouState/main');
+  if (!st0 || st0.id !== roundId || Date.now() >= st0.bettingEnd) throw new HttpError('failed-precondition', 'Les paris sont fermés pour cette manche.');
+  return runTx(env, async (tx) => {
+    const id = `${roundId}_${uid}`;
+    const [me, old, cur] = await tx.getMany([`users/${uid}`, `rouBets/${id}`, 'rouState/main']);
+    if (!cur || cur.id !== roundId || Date.now() >= cur.bettingEnd) throw new HttpError('failed-precondition', 'Les paris sont fermés pour cette manche.');
+    const oldTotal = old && old.status === 'open' ? old.total || 0 : 0;
+    const avail = balanceOf(me) + oldTotal;
+    if (avail < total) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    if (oldTotal !== total) tx.write(`users/${uid}`, { incr: { balance: oldTotal - total } });
+    if (!list.length) {
+      if (old) tx.delete(`rouBets/${id}`);
+    } else {
+      tx.write(`rouBets/${id}`, {
+        set: { roundId, no: cur.no, uid, name: String((me && (me.pseudo || me.name)) || 'Joueur').slice(0, 20), bets: list, total, status: 'open', payout: 0 },
+        serverTime: ['updatedAt'],
+      });
+    }
+    return { ok: true, balance: avail - total, total, bets: list.map((b) => ({ k: b.k, stake: b.stake })) };
+  });
+}
+
+async function rouMyHistory({ uid, env }) {
+  const rows = await queryDocs(env, 'rouBets', eqFilter('uid', uid), 200);
+  rows.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  return { items: rows.filter((b) => b.status === 'settled').slice(0, 60).map((b) => ({ no: b.no, total: b.total, payout: b.payout || 0, result: b.result })) };
+}
+
+async function rouVerify({ data, env }) {
+  const id = hlClean(data.roundId, 40);
+  const rd = await readDoc(env, `rouRounds/${id}`);
+  if (!rd || !rd.settled) throw new HttpError('not-found', 'Manche introuvable ou pas encore terminée.');
+  return {
+    id, no: rd.no, commit: rd.commit, serverSeed: rd.serverSeed, publicSeed: rd.publicSeed, result: rd.result,
+    formula: 'Pour compteur = 0, 1, 2… : h = HMAC-SHA256(clé = graine serveur, message = "grainePublique:numéro:compteur") ; pour chaque bloc de 4 octets de h, v = entier sur 32 bits ; si v < 2^32 − (2^32 mod 37), le numéro gagnant est v mod 37 (sinon bloc suivant) ; engagement = SHA-256(graine serveur).',
+  };
+}
+
+async function adminRouOverview({ uid, env }) {
+  requireAdmin(uid, env);
+  const cfg = await rouCfg(env);
+  const [glob, days, audit, hist] = await Promise.all([
+    readDoc(env, 'rouStats/global'),
+    queryDocs(env, 'rouStats', undefined, 60),
+    queryDocs(env, 'rouAudit', undefined, 200),
+    readDoc(env, 'rouState/hist'),
+  ]);
+  const part = (g0) => {
+    const g = g0 || {};
+    const staked = intOr(g.staked, 0), paid = intOr(g.paid, 0);
+    return { rounds: intOr(g.rounds, 0), players: intOr(g.players, 0), staked, paid, ggr: staked - paid, rtpObs: staked > 0 ? Math.round((paid / staked) * 1000) / 10 : null };
+  };
+  const total = part(glob);
+  const alerts = [];
+  if (total.staked >= 200000 && total.rtpObs !== null && Math.abs(total.rtpObs - cfg.rtp) > 12) alerts.push(`Retour observé ${total.rtpObs} % (théorique ${cfg.rtp} %).`);
+  const daily = days.filter((d) => String(d.id).startsWith('d_')).sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 14).map((d) => ({ day: d.day, ...part(d) }));
+  audit.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return { cfg, total, daily, alerts, audit: audit.slice(0, 40), history: (hist && hist.list ? hist.list : []).slice(0, 30).map((x) => ({ no: x.no, n: x.n })) };
+}
+
+async function adminRouConfig({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const reason = String(data.reason || '').trim().slice(0, 200);
+  if (reason.length < 3) throw new HttpError('invalid-argument', 'Indique le motif de la modification.');
+  const cfg = await rouCfg(env);
+  const next = {};
+  const num = (k, lo, hi) => {
+    if (data[k] === undefined || data[k] === null || data[k] === '') return;
+    const v = Number(data[k]);
+    if (!Number.isFinite(v) || v < lo || v > hi) throw new HttpError('invalid-argument', `Valeur invalide pour ${k}.`);
+    next[k] = v;
+  };
+  num('bettingMs', 8000, 90000);
+  num('spinMs', 6000, 20000);
+  num('resultMs', 3000, 20000);
+  num('rtp', 75, 97.3);
+  num('minBet', 5, 100000);
+  num('maxBet', 5, 10000000);
+  num('maxTotal', 5, 100000000);
+  if (typeof data.suspended === 'boolean') next.suspended = data.suspended;
+  if (Array.isArray(data.chips)) {
+    const q = data.chips.map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+    if (q.length) next.chips = q;
+  }
+  const minB = next.minBet !== undefined ? next.minBet : cfg.minBet;
+  const maxB = next.maxBet !== undefined ? next.maxBet : cfg.maxBet;
+  const maxT = next.maxTotal !== undefined ? next.maxTotal : cfg.maxTotal;
+  if (minB > maxB || maxB > maxT) throw new HttpError('invalid-argument', 'Limites incohérentes (min ≤ max par case ≤ total).');
+  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(cfg[k]));
+  if (!changed.length) return { ok: true, changed: 0 };
+  await runTx(env, async (tx) => {
+    const set = {};
+    for (const k of changed) {
+      set[k] = next[k];
+      tx.write(`rouAudit/${newId()}`, { set: { key: k, old: JSON.stringify(cfg[k]), new: JSON.stringify(next[k]), by: uid, reason }, serverTime: ['at'] });
+    }
+    tx.write('rouConfig/main', { set });
+  });
+  ROU_MEM = null;
+  return { ok: true, changed: changed.length, note: 'Appliqué à partir de la prochaine manche créée.' };
+}
+
+
 const HANDLERS = {
+  rouState,
+  rouWatch,
+  rouBet,
+  rouMyHistory,
+  rouVerify,
+  adminRouOverview,
+  adminRouConfig,
   flightState,
   flightBet,
   flightCancel,
