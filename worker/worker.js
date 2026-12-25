@@ -5075,7 +5075,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'flightBet', 'rouBet', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
+  'flightBet', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -5089,6 +5089,7 @@ const EXCLUDE_BLOCKED = new Set([
   ...[...CASHIER_BLOCKED].filter((n) => n !== 'transfer'),
   ...MONEY_IN,
   'raceBetCreate',
+  'rouBet', // la roulette est ouverte aux caissières (tickets), mais pas pendant une auto-exclusion
 ]);
 
 // ----------------------------------------------------------------------
@@ -13055,7 +13056,7 @@ const ROU_SEED0 = 'KATIKA-PRESTIGE-ROULETTE';
 const ROU_WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
 const ROU_RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 const ROU_DEFAULT_CFG = {
-  bettingMs: 20000, spinMs: 8000, resultMs: 5000,
+  bettingMs: 80000, spinMs: 8000, resultMs: 5000, // 1 min 20 s entre deux tirages (temps de mise)
   chips: [25, 50, 100, 500, 1000, 5000],
   minBet: 25, maxBet: 100000, maxTotal: 500000,
   rtp: 97.3, // retour théorique en % (réglable 75–97,3 ; 97,3 = paiements standard)
@@ -13305,6 +13306,32 @@ async function rouBet({ uid, data, env }) {
     const id = `${roundId}_${uid}`;
     const [me, old, cur] = await tx.getMany([`users/${uid}`, `rouBets/${id}`, 'rouState/main']);
     if (!cur || cur.id !== roundId || Date.now() >= cur.bettingEnd) throw new HttpError('failed-precondition', 'Les paris sont fermés pour cette manche.');
+    if (data.append === true) {
+      // Caissière : chaque validation = un ticket client ; les mises s'ajoutent à celles déjà posées pour la manche.
+      if (!me || me.cashier !== true) throw new HttpError('permission-denied', 'Réservé aux caissières.');
+      if (!list.length) throw new HttpError('invalid-argument', 'Aucune mise.');
+      const prev = old && old.status === 'open' ? old : null;
+      const mergedAll = new Map();
+      for (const b of (prev ? prev.bets || [] : [])) mergedAll.set(b.k, (mergedAll.get(b.k) || 0) + b.stake);
+      for (const b of list) mergedAll.set(b.k, (mergedAll.get(b.k) || 0) + b.stake);
+      const all = [];
+      let allTotal = 0;
+      for (const [k, stake] of mergedAll) {
+        if (stake > cfg.maxBet) throw new HttpError('invalid-argument', `Maximum ${cfg.maxBet} FCFA par case.`);
+        const p = rouParseKey(k);
+        allTotal += stake;
+        all.push({ k, stake, nums: p.nums, odds: p.odds });
+      }
+      if (allTotal > cfg.maxTotal) throw new HttpError('invalid-argument', `Mise totale limitée à ${cfg.maxTotal} FCFA par manche.`);
+      if (balanceOf(me) < total) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+      tx.write(`users/${uid}`, { incr: { balance: -total } });
+      tx.write(`rouBets/${id}`, {
+        set: { roundId, no: cur.no, uid, name: String(me.pseudo || me.name || 'Caissière').slice(0, 20), bets: all, total: allTotal, status: 'open', payout: 0 },
+        serverTime: ['updatedAt'],
+      });
+      const ref = (await hlSha256(`${id}|${allTotal}|${Date.now()}|${list.map((b) => b.k + b.stake).join(',')}`)).slice(0, 8).toUpperCase();
+      return { ok: true, balance: balanceOf(me) - total, ticket: { ref, no: cur.no, roundId, total, bets: list.map((b) => ({ k: b.k, stake: b.stake })), by: String(me.pseudo || me.name || '') } };
+    }
     const oldTotal = old && old.status === 'open' ? old.total || 0 : 0;
     const avail = balanceOf(me) + oldTotal;
     if (avail < total) throw new HttpError('failed-precondition', 'Solde insuffisant.');
@@ -13335,6 +13362,25 @@ async function rouVerify({ data, env }) {
     id, no: rd.no, commit: rd.commit, serverSeed: rd.serverSeed, publicSeed: rd.publicSeed, result: rd.result,
     formula: 'Pour compteur = 0, 1, 2… : h = HMAC-SHA256(clé = graine serveur, message = "grainePublique:numéro:compteur") ; pour chaque bloc de 4 octets de h, v = entier sur 32 bits ; si v < 2^32 − (2^32 mod 37), le numéro gagnant est v mod 37 (sinon bloc suivant) ; engagement = SHA-256(graine serveur).',
   };
+}
+
+/** Caissière : contrôle d'un ticket client (numéro gagnant et gain à payer, au RTP de la manche). */
+async function rouTicketCheck({ uid, data, env }) {
+  const me = await readDoc(env, `users/${uid}`);
+  if (!me || me.cashier !== true) throw new HttpError('permission-denied', 'Réservé aux caissières.');
+  const id = hlClean(data.roundId, 40);
+  const rd = await readDoc(env, `rouRounds/${id}`);
+  if (!rd) throw new HttpError('not-found', 'Manche introuvable.');
+  if (!rd.settled) return { done: false, no: rd.no };
+  const bets = [];
+  for (const b of (Array.isArray(data.bets) ? data.bets.slice(0, 150) : [])) {
+    const p = rouParseKey(String((b && b.k) || ''));
+    const stake = Math.floor(Number(b && b.stake));
+    if (!p || !Number.isFinite(stake) || stake <= 0) throw new HttpError('invalid-argument', 'Ticket invalide.');
+    bets.push({ nums: p.nums, odds: p.odds, stake });
+  }
+  const rtp = typeof rd.rtp === 'number' ? rd.rtp : 97.3;
+  return { done: true, no: rd.no, result: rd.result, payout: rouReturn(bets, rd.result, rtp) };
 }
 
 async function adminRouOverview({ uid, env }) {
@@ -13408,6 +13454,7 @@ const HANDLERS = {
   rouBet,
   rouMyHistory,
   rouVerify,
+  rouTicketCheck,
   adminRouOverview,
   adminRouConfig,
   flightState,
