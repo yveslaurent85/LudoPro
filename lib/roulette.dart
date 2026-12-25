@@ -6,7 +6,9 @@ import 'package:flutter/scheduler.dart';
 
 import 'accounts.dart';
 import 'lang.dart';
+import 'cashier_screen.dart' show StaffRole;
 import 'main.dart' show Sfx;
+import 'thermal_roulette.dart';
 
 /// PRESTIGE ROULETTE — roulette européenne (37 numéros), manches partagées entre tous les joueurs.
 /// Le serveur tire le numéro avant la manche (engagement SHA-256 publié) et le révèle à la fermeture des paris ;
@@ -416,7 +418,7 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
       _undo.clear();
       _confirmed = {};
       final mine = r['mine'];
-      if (mine is Map && mine['status'] == 'open') {
+      if (!StaffRole.cashier && mine is Map && mine['status'] == 'open') {
         for (final b in (mine['bets'] as List? ?? const [])) {
           final m = b as Map;
           _local['${m['k']}'] = _i(m['stake']);
@@ -466,7 +468,7 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
         _sfx.tick();
       }
       // validation automatique des mises en attente juste avant la fermeture
-      if (left < 2500 && left > 250 && _dirty && !_submitting && _localTotal > 0) _submit(auto: true);
+      if (!StaffRole.cashier && left < 2500 && left > 250 && _dirty && !_submitting && _localTotal > 0) _submit(auto: true);
     }
     if (ph == 'spin' && !_spinSnd) {
       _spinSnd = true;
@@ -590,6 +592,28 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
     final rid = _betRound;
     final snapshot = Map<String, int>.from(_local);
     setState(() => _submitting = true);
+    if (StaffRole.cashier) {
+      // Caissière : chaque validation = un ticket client imprimé ; les mises s'ajoutent à la manche.
+      try {
+        final r = await Wallet.rouBet(rid, [for (final e in snapshot.entries) <String, dynamic>{'k': e.key, 'stake': e.value}], append: true);
+        if (!mounted) return;
+        final t = Map<String, dynamic>.from(r['ticket'] as Map);
+        t['at'] = DateTime.now().millisecondsSinceEpoch;
+        CashierTickets.items.insert(0, t);
+        setState(() {
+          _local.clear();
+          _undo.clear();
+          _s!['balance'] = r['balance'];
+        });
+        final ok = await RouletteTickets.printBet(t);
+        _say(ok ? tr('Ticket ${t['ref']} imprimé ✓', 'Ticket ${t['ref']} printed ✓') : tr('Ticket validé. Impression impossible : installe RawBT.', 'Ticket placed. Cannot print: install RawBT.'),
+            ok ? const Color(0xFF2E9E5B) : const Color(0xFFE5484D));
+      } catch (e) {
+        if (mounted) _say(Wallet.errorText(e), const Color(0xFFE5484D));
+      }
+      if (mounted) setState(() => _submitting = false);
+      return;
+    }
     try {
       final r = await Wallet.rouBet(rid, [for (final e in snapshot.entries) <String, dynamic>{'k': e.key, 'stake': e.value}]);
       if (!mounted) return;
@@ -647,7 +671,11 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
                         Padding(padding: const EdgeInsets.all(24), child: Text(_err!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white))),
                         TextButton(onPressed: _poll, child: Text(tr('Réessayer', 'Retry'))),
                       ])
-                    : const CircularProgressIndicator(color: _gold),
+                    : Column(mainAxisSize: MainAxisSize.min, children: [
+                        Image.asset('assets/roulette_logo.png', width: 120, height: 120, errorBuilder: (_, __, ___) => const SizedBox()),
+                        const SizedBox(height: 16),
+                        const CircularProgressIndicator(color: _gold),
+                      ]),
               )
             : Stack(children: [
                 Column(children: [
@@ -705,6 +733,8 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
       padding: const EdgeInsets.fromLTRB(4, 4, 8, 0),
       child: Row(children: [
         IconButton(onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.arrow_back, color: Colors.white)),
+        Image.asset('assets/roulette_logo.png', width: 38, height: 38, errorBuilder: (_, __, ___) => const Icon(Icons.casino_rounded, color: _gold, size: 32)),
+        const SizedBox(width: 8),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text(kRouletteName, maxLines: 1, style: TextStyle(color: _gold, fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 1)),
@@ -716,6 +746,7 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
           decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(20), border: Border.all(color: _gold2)),
           child: Text(_f(_i(s['balance'])), style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 13)),
         ),
+        if (StaffRole.cashier) IconButton(onPressed: _cashierSheet, icon: const Icon(Icons.print_rounded, color: _gold)),
         IconButton(onPressed: _historySheet, icon: const Icon(Icons.history_rounded, color: Colors.white70)),
         IconButton(onPressed: _rulesSheet, icon: const Icon(Icons.menu_book_rounded, color: Colors.white70)),
       ]),
@@ -957,7 +988,9 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
       label = tr('Choisis un jeton et touche le tapis', 'Pick a chip and tap the table');
       bg = const Color(0xFF26262E);
     } else if (dirty) {
-      label = total == 0 ? tr('ANNULER MES MISES', 'CANCEL MY BETS') : '${tr('VALIDER', 'CONFIRM')} ${_f(total)}';
+      label = total == 0
+          ? tr('ANNULER MES MISES', 'CANCEL MY BETS')
+          : (StaffRole.cashier ? '${tr('VALIDER ET IMPRIMER', 'CONFIRM & PRINT')} ${_f(total)}' : '${tr('VALIDER', 'CONFIRM')} ${_f(total)}');
       onTap = _submitting ? null : _submit;
     } else {
       label = '${tr('Mises validées', 'Bets placed')} ✓ ${_f(total)}';
@@ -1206,6 +1239,91 @@ class _RoulettePageState extends State<RoulettePage> with SingleTickerProviderSt
         );
       }),
     );
+  }
+
+  /// Espace caissière : impression des résultats et contrôle des tickets clients de la session.
+  void _cashierSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.8,
+        builder: (c, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(tr('ESPACE CAISSIÈRE', 'CASHIER'), style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 15)),
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              onPressed: () async {
+                final h = ((_s?['history'] as List?) ?? const []).take(20).map((x) => Map<String, dynamic>.from(x as Map)).toList();
+                final ok = await RouletteTickets.printResults(h);
+                if (mounted) _say(ok ? tr('Résultats imprimés ✓', 'Results printed ✓') : tr('Impression impossible : installe RawBT.', 'Cannot print: install RawBT.'), ok ? const Color(0xFF2E9E5B) : const Color(0xFFE5484D));
+              },
+              icon: const Icon(Icons.print),
+              label: Text(tr('Imprimer les 20 derniers résultats', 'Print last 20 results')),
+              style: ElevatedButton.styleFrom(backgroundColor: _gold, foregroundColor: Colors.black),
+            ),
+            const SizedBox(height: 16),
+            Text(tr('TICKETS CLIENTS (cette session)', 'CUSTOMER TICKETS (this session)'), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 12)),
+            const SizedBox(height: 6),
+            if (CashierTickets.items.isEmpty)
+              Text(tr('Aucun ticket émis depuis l\'ouverture de l\'appli.', 'No ticket issued since the app was opened.'), style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            for (final t in CashierTickets.items.take(40))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text('#${t['ref']} · ${tr('manche', 'round')} ${t['no']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                subtitle: Text(_f(_i(t['total'])), style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                trailing: Wrap(spacing: 4, children: [
+                  IconButton(icon: const Icon(Icons.print, color: Colors.white70), onPressed: () => RouletteTickets.printBet(t, copy: true)),
+                  TextButton(onPressed: () => _checkTicket(t), child: Text(tr('Contrôler', 'Check'), style: const TextStyle(color: _gold))),
+                ]),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _checkTicket(Map<String, dynamic> t) async {
+    try {
+      final r = await Wallet.rouTicketCheck('${t['roundId']}', [for (final b in (t['bets'] as List)) <String, dynamic>{'k': (b as Map)['k'], 'stake': b['stake']}]);
+      if (!mounted) return;
+      if (r['done'] != true) {
+        _say(tr('Manche pas encore terminée.', 'Round not finished yet.'), _gold);
+        return;
+      }
+      final res = _i(r['result']);
+      final pay = _i(r['payout']);
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: _panel,
+          title: Text('${tr('Ticket', 'Ticket')} #${t['ref']}', style: const TextStyle(color: _gold, fontWeight: FontWeight.w900)),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 70,
+              height: 70,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: numColor(res), shape: BoxShape.circle, border: Border.all(color: _gold, width: 3)),
+              child: Text('$res', style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900)),
+            ),
+            const SizedBox(height: 12),
+            Text(pay > 0 ? '${tr('GAGNANT — à payer', 'WINNER — pay')} ${_f(pay)}' : tr('PERDU', 'LOST'),
+                textAlign: TextAlign.center, style: TextStyle(color: pay > 0 ? const Color(0xFF3DDC84) : const Color(0xFFFF6B6B), fontWeight: FontWeight.w900, fontSize: 18)),
+          ]),
+          actions: [
+            TextButton(onPressed: () => RouletteTickets.printPay(t, res, pay), child: Text(tr('Imprimer', 'Print'))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Fermer', 'Close'))),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) _say(Wallet.errorText(e), const Color(0xFFE5484D));
+    }
   }
 
   void _verify(int no) {

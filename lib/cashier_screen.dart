@@ -7,6 +7,7 @@ import 'admin_manual.dart';
 import 'courses_screen.dart';
 import 'lang.dart';
 import 'promo_screen.dart';
+import 'roulette.dart';
 import 'terms_screen.dart';
 
 /// Rôle du compte connecté (mémorisé pour éviter de le redemander).
@@ -156,6 +157,8 @@ class CashierHome extends StatelessWidget {
             const SizedBox(height: 16),
             _tile(context, '🏇', tr('Paris courses', 'Race bets'),
                 tr('Placer un pari et imprimer le ticket', 'Place a bet and print the ticket'), const CoursesPage()),
+            _tile(context, '🎡', tr('Prestige Roulette', 'Prestige Roulette'),
+                tr('Miser pour un client et imprimer son ticket', 'Bet for a customer and print the ticket'), const RoulettePage()),
             _tile(context, '💵', tr('Recharges et retraits', 'Deposits & withdrawals'),
                 tr('Valider après vérification', 'Validate after checking'), const AdminManualScreen()),
             _tile(context, '🎁', tr('Mon code promo', 'My promo code'),

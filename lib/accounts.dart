@@ -596,8 +596,10 @@ class Wallet {
   static Future<Map<String, dynamic>> rouState() => _call('rouState', <String, dynamic>{});
   static Future<Map<String, dynamic>> rouWatch(String roundId) =>
       _call('rouWatch', <String, dynamic>{'roundId': roundId});
-  static Future<Map<String, dynamic>> rouBet(String roundId, List<Map<String, dynamic>> bets) =>
-      _call('rouBet', <String, dynamic>{'roundId': roundId, 'bets': bets});
+  static Future<Map<String, dynamic>> rouBet(String roundId, List<Map<String, dynamic>> bets, {bool append = false}) =>
+      _call('rouBet', <String, dynamic>{'roundId': roundId, 'bets': bets, if (append) 'append': true});
+  static Future<Map<String, dynamic>> rouTicketCheck(String roundId, List<Map<String, dynamic>> bets) =>
+      _call('rouTicketCheck', <String, dynamic>{'roundId': roundId, 'bets': bets});
   static Future<Map<String, dynamic>> rouMyHistory() => _call('rouMyHistory', <String, dynamic>{});
   static Future<Map<String, dynamic>> rouVerify(String roundId) =>
       _call('rouVerify', <String, dynamic>{'roundId': roundId});
