@@ -5075,7 +5075,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'flightBet', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
+  'flightBet', 'vpDeal', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -13060,7 +13060,7 @@ const ROU_DEFAULT_CFG = {
   chips: [25, 50, 100, 500, 1000, 5000],
   minBet: 25, maxBet: 100000, maxTotal: 500000,
   rtp: 97.3, // retour théorique en % (réglable 75–97,3 ; 97,3 = paiements standard)
-  suspended: false,
+  suspended: true, // suspendue au lancement : l'administrateur l'active dans Admin > Prestige Roulette
 };
 const ROU_RTP_MAX = (36 / 37) * 100;
 /** Cote nette effective (gain pour 1 de mise) pour le RTP choisi. Même RTP pour TOUS les types de paris :
@@ -13507,6 +13507,222 @@ async function adminRouConfig({ uid, data, env }) {
 }
 
 
+// ======================================================================
+// VIDEO POKER PRESTIGE — Jacks or Better, seul contre la maison.
+// Équité vérifiable : graine serveur engagée (SHA-256) AVANT la donne, graine client fournie par le joueur,
+// paquet de 52 cartes mélangé en entier à la donne (Fisher-Yates, HMAC-SHA256, tirage par rejet) :
+// les cartes de remplacement sont déjà fixées, le choix des cartes gardées ne change donc rien au tirage.
+// ======================================================================
+const VP_NAME = 'Video Poker Prestige';
+const VP_PAY = { royal: 250, sf: 50, '4k': 25, fh: 9, flush: 6, straight: 4, '3k': 3, '2p': 2, jb: 1 };
+const VP_ORDER = ['royal', 'sf', '4k', 'fh', 'flush', 'straight', '3k', '2p', 'jb'];
+// Retour du tableau standard avec un bon jeu (mesuré sur 1,5 M de mains) : « Valet ou mieux » = 21,42 %, le reste = 76,78 %.
+const VP_R_JB = 0.2142;
+const VP_R_REST = 0.7678;
+const VP_RTP_MAX = 98.2;
+const VP_DEFAULT_CFG = { rtp: 92, minBet: 25, maxBet: 5000, chips: [25, 100, 500, 1000, 5000], suspended: false };
+
+async function vpCfg(env) {
+  const c = (await readDoc(env, 'vpConfig/main')) || {};
+  const cfg = { ...VP_DEFAULT_CFG };
+  for (const k of ['rtp', 'minBet', 'maxBet']) if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
+  if (Array.isArray(c.chips) && c.chips.length) cfg.chips = c.chips.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+  if (typeof c.suspended === 'boolean') cfg.suspended = c.suspended;
+  return cfg;
+}
+/** Facteur appliqué aux gains au-dessus de « Valet ou mieux » (qui reste payé 1 pour 1). */
+function vpFactor(rtp) {
+  const r = Number(rtp);
+  if (!Number.isFinite(r) || r >= VP_RTP_MAX) return 1;
+  return Math.min(1, Math.max(0, (r / 100 - VP_R_JB) / VP_R_REST));
+}
+function vpMult(rank, g) { return rank === 'jb' ? 1 : (VP_PAY[rank] || 0) * g; }
+function vpPayTable(g) { const o = {}; for (const k of VP_ORDER) o[k] = Math.floor(vpMult(k, g) * 100) / 100; return o; }
+function vpPayout(rank, stake, g) { return rank === 'none' ? 0 : Math.floor(stake * vpMult(rank, g)); }
+
+function vpEval(cs) {
+  const r = cs.map((c) => c % 13).sort((a, b) => a - b);
+  const su = cs.map((c) => Math.floor(c / 13));
+  const flush = su.every((s) => s === su[0]);
+  const cnt = {};
+  for (const x of r) cnt[x] = (cnt[x] || 0) + 1;
+  const v = Object.values(cnt).sort((a, b) => b - a);
+  const uniq = new Set(r).size === 5;
+  const straight = uniq && (r[4] - r[0] === 4 || r.join() === '0,1,2,3,12');
+  if (straight && flush) return r[0] === 8 && r[4] === 12 ? 'royal' : 'sf';
+  if (v[0] === 4) return '4k';
+  if (v[0] === 3 && v[1] === 2) return 'fh';
+  if (flush) return 'flush';
+  if (straight) return 'straight';
+  if (v[0] === 3) return '3k';
+  if (v[0] === 2 && v[1] === 2) return '2p';
+  if (v[0] === 2) { const pr = +Object.keys(cnt).find((k) => cnt[k] === 2); if (pr >= 9) return 'jb'; }
+  return 'none';
+}
+
+/** Paquet de 52 cartes mélangé de façon vérifiable. */
+async function vpShuffle(serverSeed, clientSeed, nonce) {
+  const deck = [...Array(52).keys()];
+  let buf = new Uint8Array(0), pos = 0, counter = 0;
+  const next32 = async () => {
+    if (pos + 4 > buf.length) { buf = await hlHmac(serverSeed, `${clientSeed}:${nonce}:${counter++}`); pos = 0; }
+    const v = ((buf[pos] << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3]) >>> 0;
+    pos += 4;
+    return v;
+  };
+  for (let i = 51; i > 0; i--) {
+    const n = i + 1, limit = Math.floor(4294967296 / n) * n;
+    let v;
+    do { v = await next32(); } while (v >= limit);
+    const j = v % n;
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+function vpNewSeed() { return hlHex(crypto.getRandomValues(new Uint8Array(32))); }
+
+async function vpEnsureSeed(env, uid) {
+  let s = await readDoc(env, `vpSeed/${uid}`);
+  if (s && s.serverSeed) return s;
+  const serverSeed = vpNewSeed();
+  const commit = await hlSha256(serverSeed);
+  s = { serverSeed, commit, nonce: 0, open: '' };
+  await runTx(env, async (tx) => { tx.write(`vpSeed/${uid}`, { set: s }); });
+  return s;
+}
+function vpHandPublic(h) {
+  return { id: h.id, no: h.nonce, stake: h.stake, cards: h.cards, commit: h.commit, clientSeed: h.clientSeed };
+}
+
+async function vpState({ uid, env }) {
+  const [cfg, me, seed] = await Promise.all([vpCfg(env), readDoc(env, `users/${uid}`), vpEnsureSeed(env, uid)]);
+  const g = vpFactor(cfg.rtp);
+  const out = {
+    name: VP_NAME, suspended: cfg.suspended, balance: balanceOf(me), serverNow: Date.now(),
+    cfg: { minBet: cfg.minBet, maxBet: cfg.maxBet, chips: cfg.chips }, pay: vpPayTable(g), commit: seed.commit, nonce: seed.nonce || 0, hand: null,
+  };
+  if (seed.open) {
+    const h = await readDoc(env, `vpHands/${seed.open}`);
+    if (h && h.status === 'dealt') out.hand = vpHandPublic(h);
+  }
+  return out;
+}
+
+async function vpDeal({ uid, data, env }) {
+  const cfg = await vpCfg(env);
+  if (cfg.suspended) throw new HttpError('failed-precondition', `${VP_NAME} est temporairement suspendu.`);
+  const stake = Math.floor(Number(data.stake));
+  if (!Number.isFinite(stake) || stake < cfg.minBet || stake > cfg.maxBet) throw new HttpError('invalid-argument', `Mise entre ${cfg.minBet} et ${cfg.maxBet} FCFA.`);
+  const clientSeed = hlClean(data.clientSeed, 32) || 'KATIKA';
+  const seed = await vpEnsureSeed(env, uid);
+  if (seed.open) {
+    const h = await readDoc(env, `vpHands/${seed.open}`);
+    if (h && h.status === 'dealt') return { ok: true, resumed: true, hand: vpHandPublic(h) };
+  }
+  const deck = await vpShuffle(seed.serverSeed, clientSeed, seed.nonce || 0);
+  const g = vpFactor(cfg.rtp);
+  return runTx(env, async (tx) => {
+    const [me, s] = await tx.getMany([`users/${uid}`, `vpSeed/${uid}`]);
+    if (!s || s.serverSeed !== seed.serverSeed || s.open) throw new HttpError('aborted', 'Réessaie.');
+    if (balanceOf(me) < stake) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+    const id = `vp_${uid.slice(0, 6)}_${newId()}`;
+    const h = { id, uid, stake, status: 'dealt', nonce: seed.nonce || 0, clientSeed, commit: seed.commit, g, cards: deck.slice(0, 5), deck, name: String((me && (me.pseudo || me.name)) || '').slice(0, 20) };
+    tx.write(`users/${uid}`, { incr: { balance: -stake } });
+    tx.write(`vpHands/${id}`, { set: h, serverTime: ['at'] });
+    tx.write(`vpSeed/${uid}`, { set: { open: id } });
+    return { ok: true, balance: balanceOf(me) - stake, hand: vpHandPublic(h) };
+  });
+}
+
+async function vpDraw({ uid, data, env }) {
+  const holds = Array.isArray(data.holds) ? data.holds.slice(0, 5).map((x) => x === true) : [];
+  if (holds.length !== 5) throw new HttpError('invalid-argument', 'Indique les 5 cartes à garder.');
+  const id = hlClean(data.handId, 60);
+  return runTx(env, async (tx) => {
+    const [h, me, s] = await tx.getMany([`vpHands/${id}`, `users/${uid}`, `vpSeed/${uid}`]);
+    if (!h || h.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
+    if (h.status !== 'dealt') throw new HttpError('failed-precondition', 'Cette donne est déjà terminée.');
+    let k = 5;
+    const fin = h.cards.map((c, i) => (holds[i] ? c : h.deck[k++]));
+    const rank = vpEval(fin);
+    const payout = vpPayout(rank, h.stake, h.g);
+    const newSeed = vpNewSeed();
+    const bal = balanceOf(me) + payout;
+    if (payout > 0) tx.write(`users/${uid}`, { incr: { balance: payout } });
+    tx.write(`vpHands/${id}`, { set: { status: 'done', holds, final: fin, rank, payout, serverSeed: s.serverSeed } });
+    tx.write(`vpSeed/${uid}`, { set: { serverSeed: newSeed, commit: await hlSha256(newSeed), nonce: (s.nonce || 0) + 1, open: '' } });
+    const incr = { hands: 1, staked: h.stake, paid: payout };
+    tx.write('vpStats/global', { incr });
+    tx.write(`vpStats/d_${hlDay()}`, { incr, set: { day: hlDay() } });
+    return { ok: true, balance: bal, final: fin, rank, payout, mult: rank === 'none' ? 0 : vpMult(rank, h.g), serverSeed: s.serverSeed, nextCommit: await hlSha256(newSeed), clientSeed: h.clientSeed, nonce: h.nonce, commit: h.commit };
+  });
+}
+
+async function vpMyHistory({ uid, env }) {
+  const rows = await queryDocs(env, 'vpHands', eqFilter('uid', uid), 200);
+  rows.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  return { items: rows.filter((h) => h.status === 'done').slice(0, 40).map((h) => ({ id: h.id, stake: h.stake, payout: h.payout || 0, rank: h.rank, final: h.final })) };
+}
+
+async function vpVerify({ uid, data, env }) {
+  const h = await readDoc(env, `vpHands/${hlClean(data.handId, 60)}`);
+  if (!h || h.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
+  if (h.status !== 'done') throw new HttpError('failed-precondition', 'La graine sera révélée à la fin de la donne.');
+  return { commit: h.commit, serverSeed: h.serverSeed, clientSeed: h.clientSeed, nonce: h.nonce, final: h.final, rank: h.rank, formula: 'paquet = Fisher-Yates de 0..51, flux HMAC-SHA256(graineServeur, graineClient:nonce:compteur) par blocs de 4 octets, tirage par rejet ; cartes 1 à 5 = main, cartes suivantes = remplacements dans l\'ordre ; carte = 13×couleur + rang (0 = 2 … 12 = As).' };
+}
+
+async function adminVpOverview({ uid, env }) {
+  requireAdmin(uid, env);
+  const cfg = await vpCfg(env);
+  const [glob, days, audit] = await Promise.all([readDoc(env, 'vpStats/global'), queryDocs(env, 'vpStats', undefined, 60), queryDocs(env, 'vpAudit', undefined, 200)]);
+  const part = (g0) => {
+    const g = g0 || {};
+    const staked = intOr(g.staked, 0), paid = intOr(g.paid, 0);
+    return { hands: intOr(g.hands, 0), staked, paid, ggr: staked - paid, rtpObs: staked > 0 ? Math.round((paid / staked) * 1000) / 10 : null };
+  };
+  const total = part(glob);
+  const alerts = [];
+  if (total.staked >= 100000 && total.rtpObs !== null && total.rtpObs > cfg.rtp + 8) alerts.push(`Retour observé ${total.rtpObs} % (théorique ≤ ${cfg.rtp} % avec un bon jeu).`);
+  const daily = days.filter((d) => String(d.id).startsWith('d_')).sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 14).map((d) => ({ day: d.day, ...part(d) }));
+  audit.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return { cfg, rtpMax: VP_RTP_MAX, pay: vpPayTable(vpFactor(cfg.rtp)), total, daily, alerts, audit: audit.slice(0, 40) };
+}
+async function adminVpConfig({ uid, data, env }) {
+  requireAdmin(uid, env);
+  const reason = String(data.reason || '').trim().slice(0, 200);
+  if (reason.length < 3) throw new HttpError('invalid-argument', 'Indique le motif de la modification.');
+  const cfg = await vpCfg(env);
+  const next = {};
+  const num = (k, lo, hi) => {
+    if (data[k] === undefined || data[k] === null || data[k] === '') return;
+    const v = Number(data[k]);
+    if (!Number.isFinite(v) || v < lo || v > hi) throw new HttpError('invalid-argument', `Valeur invalide pour ${k}.`);
+    next[k] = v;
+  };
+  num('rtp', 75, VP_RTP_MAX);
+  num('minBet', 5, 100000);
+  num('maxBet', 5, 1000000);
+  if (typeof data.suspended === 'boolean') next.suspended = data.suspended;
+  if (Array.isArray(data.chips)) {
+    const q = data.chips.map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
+    if (q.length) next.chips = q;
+  }
+  const minB = next.minBet !== undefined ? next.minBet : cfg.minBet;
+  const maxB = next.maxBet !== undefined ? next.maxBet : cfg.maxBet;
+  if (minB > maxB) throw new HttpError('invalid-argument', 'La mise minimale dépasse la mise maximale.');
+  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(cfg[k]));
+  if (!changed.length) return { ok: true, changed: 0 };
+  await runTx(env, async (tx) => {
+    const set = {};
+    for (const k of changed) {
+      set[k] = next[k];
+      tx.write(`vpAudit/${newId()}`, { set: { key: k, old: JSON.stringify(cfg[k]), new: JSON.stringify(next[k]), by: uid, reason }, serverTime: ['at'] });
+    }
+    tx.write('vpConfig/main', { set });
+  });
+  return { ok: true, changed: changed.length, note: 'Appliqué aux prochaines donnes.' };
+}
+
 const HANDLERS = {
   rouState,
   rouWatch,
@@ -13514,6 +13730,13 @@ const HANDLERS = {
   rouMyHistory,
   rouVerify,
   rouTicketCheck,
+  vpState,
+  vpDeal,
+  vpDraw,
+  vpMyHistory,
+  vpVerify,
+  adminVpOverview,
+  adminVpConfig,
   rouScreenCode,
   rouScreenState,
   rouScreenWatch,
