@@ -5,6 +5,7 @@ import 'admin_dashboard.dart';
 import 'admin_hilo.dart';
 import 'admin_flight.dart';
 import 'admin_roulette.dart';
+import 'admin_videopoker.dart';
 import 'admin_notify.dart';
 import 'admin_live.dart';
 import 'admin_manual.dart';
@@ -320,6 +321,9 @@ class _AdminHomeState extends State<AdminHome> {
                   _gap(_module(Icons.casino, 'Prestige Roulette',
                       'Limites, durées, jetons, suspension, statistiques, journal', _blue,
                       () => _open(const AdminRouletteScreen()))),
+                  _gap(_module(Icons.style, 'Video Poker Prestige',
+                      'RTP, limites, jetons, suspension, statistiques, journal', _blue,
+                      () => _open(const AdminVideoPokerScreen()))),
                   _section('Bientôt'),
                   _gap(_module(Icons.bar_chart, 'Rapports et exports', 'Non disponible pour le moment', _muted, null)),
                   _gap(_module(Icons.admin_panel_settings_outlined, 'Comptes et droits des administrateurs',

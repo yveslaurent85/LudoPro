@@ -615,6 +615,16 @@ class Wallet {
       _call('flightVerify', <String, dynamic>{'roundId': roundId});
   static Future<Map<String, dynamic>> adminFlightOverview() => _call('adminFlightOverview', <String, dynamic>{});
   static Future<Map<String, dynamic>> adminFlightConfig(Map<String, dynamic> cfg) => _call('adminFlightConfig', cfg);
+  // Video Poker Prestige
+  static Future<Map<String, dynamic>> vpState() => _call('vpState', <String, dynamic>{});
+  static Future<Map<String, dynamic>> vpDeal(int stake, String clientSeed) =>
+      _call('vpDeal', <String, dynamic>{'stake': stake, 'clientSeed': clientSeed});
+  static Future<Map<String, dynamic>> vpDraw(String handId, List<bool> holds) =>
+      _call('vpDraw', <String, dynamic>{'handId': handId, 'holds': holds});
+  static Future<Map<String, dynamic>> vpMyHistory() => _call('vpMyHistory', <String, dynamic>{});
+  static Future<Map<String, dynamic>> vpVerify(String handId) => _call('vpVerify', <String, dynamic>{'handId': handId});
+  static Future<Map<String, dynamic>> adminVpOverview() => _call('adminVpOverview', <String, dynamic>{});
+  static Future<Map<String, dynamic>> adminVpConfig(Map<String, dynamic> cfg) => _call('adminVpConfig', cfg);
   // Prestige Roulette
   static Future<Map<String, dynamic>> rouState() => _call('rouState', <String, dynamic>{});
   static Future<Map<String, dynamic>> rouWatch(String roundId) =>

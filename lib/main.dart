@@ -42,6 +42,7 @@ import 'damier.dart';
 import 'hilo.dart';
 import 'flight.dart';
 import 'roulette.dart';
+import 'video_poker.dart';
 import 'connection_watch.dart';
 import 'replay.dart' show MyGamesScreen;
 import 'shop.dart' show diceSkinColor;
@@ -117,6 +118,7 @@ const Map<String, String> kJeuLiens = {
   'anticote': 'ANTI-COTE',
   'aviator': 'AVIATOR PRESTIGE',
   'roulette': 'PRESTIGE ROULETTE',
+  'poker': 'VIDEO POKER PRESTIGE',
 };
 
 Widget Function(BuildContext)? _jeuPage(String k) {
@@ -151,6 +153,8 @@ Widget Function(BuildContext)? _jeuPage(String k) {
       return (_) => const FlightPage();
     case 'roulette':
       return (_) => const RoulettePage();
+    case 'poker':
+      return (_) => const VideoPokerPage();
   }
   return null;
 }
@@ -1422,11 +1426,9 @@ class _HomeShellState extends State<_HomeShell> {
                         Icons.rocket_launch_rounded, const [Color(0xFFFFF3CC), Color(0xFFFFD15C)],
                         () => _h._requireLogin(context, (_) => const FlightPage())),
                     const SizedBox(height: 12),
-                    _bigTile('PRESTIGE ROULETTE', tr('Roulette européenne · 37 numéros', 'European roulette · 37 numbers'),
-                        Icons.casino_rounded, const [Color(0xFFD7F5E3), Color(0xFF6FCF97)],
-                        () => _h._requireLogin(context, (_) => const RoulettePage()),
-                        height: 130,
-                        image: 'assets/roulette_logo.png'),
+                    _bigTile('VIDEO POKER PRESTIGE', tr('Valet ou mieux · garde, change, gagne', 'Jacks or Better · hold, draw, win'),
+                        Icons.style_rounded, const [Color(0xFFFFE9B8), Color(0xFFFFB74D)],
+                        () => _h._requireLogin(context, (_) => const VideoPokerPage())),
                   ]),
                 ),
                 const SizedBox(height: 90),
