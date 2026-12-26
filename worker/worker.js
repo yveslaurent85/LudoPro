@@ -5075,7 +5075,7 @@ const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
   'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
-  'flightBet', 'vpDeal', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
+  'flightBet', 'vpDeal', 'vpDouble', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
 // ----------------------------------------------------------------------
@@ -13520,7 +13520,8 @@ const VP_ORDER = ['royal', 'sf', '4k', 'fh', 'flush', 'straight', '3k', '2p', 'j
 const VP_R_JB = 0.2142;
 const VP_R_REST = 0.7678;
 const VP_RTP_MAX = 98.2;
-const VP_DEFAULT_CFG = { rtp: 92, minBet: 25, maxBet: 5000, chips: [25, 100, 500, 1000, 5000], suspended: false };
+const VP_DEFAULT_CFG = { rtp: 92, minBet: 25, maxBet: 5000, chips: [25, 100, 500, 1000, 5000], suspended: true, // suspendu au lancement : activé par l'administrateur
+  doubleOn: true, dm: 2, doubleMax: 5, maxWin: 1000000 }; // « Doubler » : dm = multiple payé si le joueur gagne (2 = double, tirage équitable ; < 2 = avantage maison annoncé)
 
 async function vpCfg(env) {
   const c = (await readDoc(env, 'vpConfig/main')) || {};
@@ -13528,6 +13529,8 @@ async function vpCfg(env) {
   for (const k of ['rtp', 'minBet', 'maxBet']) if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
   if (Array.isArray(c.chips) && c.chips.length) cfg.chips = c.chips.filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
   if (typeof c.suspended === 'boolean') cfg.suspended = c.suspended;
+  if (typeof c.doubleOn === 'boolean') cfg.doubleOn = c.doubleOn;
+  for (const k of ['dm', 'doubleMax', 'maxWin']) if (typeof c[k] === 'number' && Number.isFinite(c[k])) cfg[k] = c[k];
   return cfg;
 }
 /** Facteur appliqué aux gains au-dessus de « Valet ou mieux » (qui reste payé 1 pour 1). */
@@ -13594,16 +13597,37 @@ function vpHandPublic(h) {
   return { id: h.id, no: h.nonce, stake: h.stake, cards: h.cards, commit: h.commit, clientSeed: h.clientSeed };
 }
 
+function vpCanDouble(h, cfg) {
+  return cfg.doubleOn === true && cfg.dm > 1 && (h.gstep || 0) < cfg.doubleMax && 10 + 5 * ((h.gstep || 0) + 1) <= 52 && Math.floor(h.gamt * cfg.dm) <= cfg.maxWin;
+}
+/** Termine une donne : crédite le montant final, révèle la graine, change de graine, tient les statistiques. */
+async function vpFinish(env, uid, handId, amount, extra) {
+  return runTx(env, async (tx) => {
+    const [h, me, s] = await tx.getMany([`vpHands/${handId}`, `users/${uid}`, `vpSeed/${uid}`]);
+    if (!h || h.uid !== uid || (h.status !== 'dealt' && h.status !== 'gamble')) throw new HttpError('failed-precondition', 'Donne déjà terminée.');
+    const newSeed = vpNewSeed();
+    const nextCommit = await hlSha256(newSeed);
+    if (amount > 0) tx.write(`users/${uid}`, { incr: { balance: amount } });
+    tx.write(`vpHands/${handId}`, { set: { status: 'done', payout: amount, serverSeed: s.serverSeed, ...(extra || {}) } });
+    tx.write(`vpSeed/${uid}`, { set: { serverSeed: newSeed, commit: nextCommit, nonce: (s.nonce || 0) + 1, open: '' } });
+    const incr = { hands: 1, staked: h.stake, paid: amount };
+    tx.write('vpStats/global', { incr });
+    tx.write(`vpStats/d_${hlDay()}`, { incr, set: { day: hlDay() } });
+    return { balance: balanceOf(me) + amount, serverSeed: s.serverSeed, nextCommit, clientSeed: h.clientSeed, nonce: h.nonce, commit: h.commit };
+  });
+}
+
 async function vpState({ uid, env }) {
   const [cfg, me, seed] = await Promise.all([vpCfg(env), readDoc(env, `users/${uid}`), vpEnsureSeed(env, uid)]);
   const g = vpFactor(cfg.rtp);
   const out = {
     name: VP_NAME, suspended: cfg.suspended, balance: balanceOf(me), serverNow: Date.now(),
-    cfg: { minBet: cfg.minBet, maxBet: cfg.maxBet, chips: cfg.chips }, pay: vpPayTable(g), commit: seed.commit, nonce: seed.nonce || 0, hand: null,
+    cfg: { minBet: cfg.minBet, maxBet: cfg.maxBet, chips: cfg.chips, doubleOn: cfg.doubleOn, dm: cfg.dm, doubleMax: cfg.doubleMax }, pay: vpPayTable(g), commit: seed.commit, nonce: seed.nonce || 0, hand: null,
   };
   if (seed.open) {
     const h = await readDoc(env, `vpHands/${seed.open}`);
     if (h && h.status === 'dealt') out.hand = vpHandPublic(h);
+    if (h && h.status === 'gamble') out.gamble = { id: h.id, stake: h.stake, final: h.final, rank: h.rank, amount: h.gamt, step: h.gstep || 0, canDouble: vpCanDouble(h, cfg), nextDealer: vpCanDouble(h, cfg) ? h.deck[10 + 5 * (h.gstep || 0)] : null };
   }
   return out;
 }
@@ -13614,10 +13638,11 @@ async function vpDeal({ uid, data, env }) {
   const stake = Math.floor(Number(data.stake));
   if (!Number.isFinite(stake) || stake < cfg.minBet || stake > cfg.maxBet) throw new HttpError('invalid-argument', `Mise entre ${cfg.minBet} et ${cfg.maxBet} FCFA.`);
   const clientSeed = hlClean(data.clientSeed, 32) || 'KATIKA';
-  const seed = await vpEnsureSeed(env, uid);
+  let seed = await vpEnsureSeed(env, uid);
   if (seed.open) {
     const h = await readDoc(env, `vpHands/${seed.open}`);
     if (h && h.status === 'dealt') return { ok: true, resumed: true, hand: vpHandPublic(h) };
+    if (h && h.status === 'gamble') { await vpFinish(env, uid, h.id, h.gamt, { collected: 'auto' }); seed = await vpEnsureSeed(env, uid); }
   }
   const deck = await vpShuffle(seed.serverSeed, clientSeed, seed.nonce || 0);
   const g = vpFactor(cfg.rtp);
@@ -13638,24 +13663,71 @@ async function vpDraw({ uid, data, env }) {
   const holds = Array.isArray(data.holds) ? data.holds.slice(0, 5).map((x) => x === true) : [];
   if (holds.length !== 5) throw new HttpError('invalid-argument', 'Indique les 5 cartes à garder.');
   const id = hlClean(data.handId, 60);
-  return runTx(env, async (tx) => {
-    const [h, me, s] = await tx.getMany([`vpHands/${id}`, `users/${uid}`, `vpSeed/${uid}`]);
-    if (!h || h.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
-    if (h.status !== 'dealt') throw new HttpError('failed-precondition', 'Cette donne est déjà terminée.');
-    let k = 5;
-    const fin = h.cards.map((c, i) => (holds[i] ? c : h.deck[k++]));
-    const rank = vpEval(fin);
-    const payout = vpPayout(rank, h.stake, h.g);
-    const newSeed = vpNewSeed();
-    const bal = balanceOf(me) + payout;
-    if (payout > 0) tx.write(`users/${uid}`, { incr: { balance: payout } });
-    tx.write(`vpHands/${id}`, { set: { status: 'done', holds, final: fin, rank, payout, serverSeed: s.serverSeed } });
-    tx.write(`vpSeed/${uid}`, { set: { serverSeed: newSeed, commit: await hlSha256(newSeed), nonce: (s.nonce || 0) + 1, open: '' } });
-    const incr = { hands: 1, staked: h.stake, paid: payout };
-    tx.write('vpStats/global', { incr });
-    tx.write(`vpStats/d_${hlDay()}`, { incr, set: { day: hlDay() } });
-    return { ok: true, balance: bal, final: fin, rank, payout, mult: rank === 'none' ? 0 : vpMult(rank, h.g), serverSeed: s.serverSeed, nextCommit: await hlSha256(newSeed), clientSeed: h.clientSeed, nonce: h.nonce, commit: h.commit };
+  const cfg = await vpCfg(env);
+  const h0 = await readDoc(env, `vpHands/${id}`);
+  if (!h0 || h0.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
+  if (h0.status !== 'dealt') throw new HttpError('failed-precondition', 'Cette donne est déjà terminée.');
+  let k = 5;
+  const fin = h0.cards.map((c, i) => (holds[i] ? c : h0.deck[k++]));
+  const rank = vpEval(fin);
+  const payout = vpPayout(rank, h0.stake, h0.g);
+  const probe = { gstep: 0, gamt: payout };
+  if (payout > 0 && vpCanDouble(probe, cfg)) {
+    // Gain en attente : le joueur choisit d'encaisser ou de doubler.
+    await runTx(env, async (tx) => {
+      const h = await tx.get(`vpHands/${id}`);
+      if (!h || h.status !== 'dealt') throw new HttpError('failed-precondition', 'Cette donne est déjà terminée.');
+      tx.write(`vpHands/${id}`, { set: { status: 'gamble', holds, final: fin, rank, gamt: payout, gstep: 0, gsteps: [], dm: cfg.dm } });
+    });
+    return { ok: true, pending: true, final: fin, rank, payout, amount: payout, canDouble: true, dm: cfg.dm, step: 0, maxSteps: cfg.doubleMax, nextDealer: h0.deck[10], mult: vpMult(rank, h0.g) };
+  }
+  const r = await vpFinish(env, uid, id, payout, { holds, final: fin, rank });
+  return { ok: true, pending: false, final: fin, rank, payout, mult: rank === 'none' ? 0 : vpMult(rank, h0.g), ...r };
+}
+
+/** Encaisser le gain en attente. */
+async function vpCollect({ uid, data, env }) {
+  const id = hlClean(data.handId, 60);
+  const h = await readDoc(env, `vpHands/${id}`);
+  if (!h || h.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
+  if (h.status !== 'gamble') throw new HttpError('failed-precondition', 'Aucun gain à encaisser.');
+  const r = await vpFinish(env, uid, id, h.gamt, { collected: 'manual' });
+  return { ok: true, payout: h.gamt, ...r };
+}
+
+/** Doubler : la banque tire une carte visible, le joueur choisit l'une des 4 cartes cachées ; plus haute = gain × dm, égalité = rien ne change, plus basse = perdu.
+ *  Les 5 cartes du tour sont prises dans le paquet déjà mélangé et engagé à la donne : le choix du joueur ne change rien. */
+async function vpDouble({ uid, data, env }) {
+  const id = hlClean(data.handId, 60);
+  const pick = Math.floor(Number(data.pick));
+  if (!(pick >= 0 && pick <= 3)) throw new HttpError('invalid-argument', 'Choisis une des 4 cartes.');
+  const cfg = await vpCfg(env);
+  const h = await readDoc(env, `vpHands/${id}`);
+  if (!h || h.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
+  if (h.status !== 'gamble') throw new HttpError('failed-precondition', 'Aucun gain à doubler.');
+  if (cfg.suspended) throw new HttpError('failed-precondition', `${VP_NAME} est temporairement suspendu : encaisse ton gain.`);
+  if (!vpCanDouble(h, cfg)) throw new HttpError('failed-precondition', 'Doubler n\'est plus possible : encaisse ton gain.');
+  const step = h.gstep || 0;
+  const base = 10 + 5 * step;
+  const dealer = h.deck[base];
+  const cards = h.deck.slice(base + 1, base + 5);
+  const dr = dealer % 13, pr = cards[pick] % 13;
+  const dm = typeof h.dm === 'number' ? h.dm : cfg.dm;
+  const outcome = pr > dr ? 'win' : pr === dr ? 'tie' : 'lose';
+  const log = [...(h.gsteps || []), { dealer, cards, pick, outcome, amount: h.gamt }];
+  if (outcome === 'lose') {
+    const r = await vpFinish(env, uid, id, 0, { gsteps: log, gstep: step + 1, gamt: 0, lostDouble: true });
+    return { ok: true, outcome, dealer, cards, pick, amount: 0, canDouble: false, ...r };
+  }
+  const amount = outcome === 'win' ? Math.floor(h.gamt * dm) : h.gamt;
+  const nh = { ...h, gstep: step + 1, gamt: amount };
+  await runTx(env, async (tx) => {
+    const cur = await tx.get(`vpHands/${id}`);
+    if (!cur || cur.status !== 'gamble' || (cur.gstep || 0) !== step) throw new HttpError('aborted', 'Réessaie.');
+    tx.write(`vpHands/${id}`, { set: { gstep: step + 1, gamt: amount, gsteps: log } });
   });
+  const can = vpCanDouble(nh, cfg);
+  return { ok: true, outcome, dealer, cards, pick, amount, step: step + 1, maxSteps: cfg.doubleMax, dm, canDouble: can, nextDealer: can ? h.deck[10 + 5 * (step + 1)] : null };
 }
 
 async function vpMyHistory({ uid, env }) {
@@ -13668,7 +13740,7 @@ async function vpVerify({ uid, data, env }) {
   const h = await readDoc(env, `vpHands/${hlClean(data.handId, 60)}`);
   if (!h || h.uid !== uid) throw new HttpError('not-found', 'Donne introuvable.');
   if (h.status !== 'done') throw new HttpError('failed-precondition', 'La graine sera révélée à la fin de la donne.');
-  return { commit: h.commit, serverSeed: h.serverSeed, clientSeed: h.clientSeed, nonce: h.nonce, final: h.final, rank: h.rank, formula: 'paquet = Fisher-Yates de 0..51, flux HMAC-SHA256(graineServeur, graineClient:nonce:compteur) par blocs de 4 octets, tirage par rejet ; cartes 1 à 5 = main, cartes suivantes = remplacements dans l\'ordre ; carte = 13×couleur + rang (0 = 2 … 12 = As).' };
+  return { commit: h.commit, serverSeed: h.serverSeed, clientSeed: h.clientSeed, nonce: h.nonce, final: h.final, rank: h.rank, doubles: h.gsteps || [], formula: 'paquet = Fisher-Yates de 0..51, flux HMAC-SHA256(graineServeur, graineClient:nonce:compteur) par blocs de 4 octets, tirage par rejet ; cartes 1 à 5 = main, cartes suivantes = remplacements dans l\'ordre ; tours « doubler » : 5 cartes consécutives à partir de la 11e (banque puis 4 cartes cachées, rang seul : plus haut gagne, égalité = rien) ; carte = 13×couleur + rang (0 = 2 … 12 = As).' };
 }
 
 async function adminVpOverview({ uid, env }) {
@@ -13685,7 +13757,9 @@ async function adminVpOverview({ uid, env }) {
   if (total.staked >= 100000 && total.rtpObs !== null && total.rtpObs > cfg.rtp + 8) alerts.push(`Retour observé ${total.rtpObs} % (théorique ≤ ${cfg.rtp} % avec un bon jeu).`);
   const daily = days.filter((d) => String(d.id).startsWith('d_')).sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 14).map((d) => ({ day: d.day, ...part(d) }));
   audit.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
-  return { cfg, rtpMax: VP_RTP_MAX, pay: vpPayTable(vpFactor(cfg.rtp)), total, daily, alerts, audit: audit.slice(0, 40) };
+  // Retour d'un « doubler » (carte de la banque contre 1 carte au hasard parmi les restantes) : P(gagne) ≈ 47,06 %, P(égalité) ≈ 5,88 %.
+  const dblRtp = Math.round((0.4706 * cfg.dm + 0.0588) * 1000) / 10;
+  return { cfg, rtpMax: VP_RTP_MAX, dblRtp, pay: vpPayTable(vpFactor(cfg.rtp)), total, daily, alerts, audit: audit.slice(0, 40) };
 }
 async function adminVpConfig({ uid, data, env }) {
   requireAdmin(uid, env);
@@ -13702,7 +13776,11 @@ async function adminVpConfig({ uid, data, env }) {
   num('rtp', 75, VP_RTP_MAX);
   num('minBet', 5, 100000);
   num('maxBet', 5, 1000000);
+  num('dm', 1.5, 2);
+  num('doubleMax', 1, 8);
+  num('maxWin', 1000, 1000000000);
   if (typeof data.suspended === 'boolean') next.suspended = data.suspended;
+  if (typeof data.doubleOn === 'boolean') next.doubleOn = data.doubleOn;
   if (Array.isArray(data.chips)) {
     const q = data.chips.map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 8);
     if (q.length) next.chips = q;
@@ -13733,6 +13811,8 @@ const HANDLERS = {
   vpState,
   vpDeal,
   vpDraw,
+  vpCollect,
+  vpDouble,
   vpMyHistory,
   vpVerify,
   adminVpOverview,
