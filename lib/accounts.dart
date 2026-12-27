@@ -93,6 +93,10 @@ class Wallet {
     User? user,
   }) async {
     // Place d'une salle connectée (PIN) : seuls les appels d'Aviator passent, avec le jeton de la place.
+    final bc = BoardSession.code;
+    if (bc != null && BoardSession.calls.contains(name)) {
+      return _callPublic(name, <String, dynamic>{...body, 'bcode': bc});
+    }
     final seat = SeatSession.current;
     if (seat != null && SeatSession.calls.contains(name)) {
       return _callPublic(name, <String, dynamic>{...body, 'seat': seat});
@@ -614,6 +618,8 @@ class Wallet {
   static Future<Map<String, dynamic>> shopSeatWithdraw(String seat, int amount) =>
       _call('shopSeatWithdraw', <String, dynamic>{'seat': seat, 'amount': amount});
   static Future<Map<String, dynamic>> shopSeatPin(String seat) => _call('shopSeatPin', <String, dynamic>{'seat': seat});
+  static Future<Map<String, dynamic>> shopBoardCode({bool renew = false}) =>
+      _call('shopBoardCode', <String, dynamic>{if (renew) 'renew': true});
   static Future<Map<String, dynamic>> shopBoardState() => _call('shopBoardState', <String, dynamic>{});
   static Future<Map<String, dynamic>> shopBoardAct(String seat, String op, {int stake = 0, double auto = 0, String roundId = ''}) =>
       _call('shopBoardAct', <String, dynamic>{'seat': seat, 'op': op, 'stake': stake, 'auto': auto, 'roundId': roundId});
@@ -1731,4 +1737,10 @@ class SeatSession {
   static const Set<String> calls = {
     'flightState', 'flightBet', 'flightCancel', 'flightCashout', 'flightWatch', 'flightMyHistory', 'flightVerify', 'shopSeatMe', 'shopSeatLogout',
   };
+}
+
+/// Écran de la salle ouvert par le lien de la caisse : pas de compte, le code du lien fait foi.
+class BoardSession {
+  static String? code;
+  static const Set<String> calls = {'shopBoardState', 'shopBoardAct', 'flightWatch', 'flightVerify'};
 }

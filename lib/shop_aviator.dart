@@ -8,6 +8,7 @@ import 'lang.dart';
 /// AVIATOR EN SALLE (shop) — côté caissière : activer le shop, voir le code de la salle, recharger / retirer
 /// chaque place (A à D) depuis son propre solde, donner un PIN à chaque joueur et ouvrir l'écran de la salle.
 const String kShopLinkBase = 'https://katikagames.com/jouer/?salle=';
+const String kShopBoardLinkBase = 'https://katikagames.com/jouer/?salleaviator=';
 const Color _g1 = Color(0xFFFFC21A);
 const Color _bg = Color(0xFF07070A);
 const Color _pn = Color(0xFF15151B);
@@ -195,6 +196,57 @@ class _ShopPageState extends State<ShopPage> {
         ),
       ),
       const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.all(12),
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(color: _pn, borderRadius: BorderRadius.circular(14), border: Border.all(color: _g1)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Lien de l\'écran de la salle', 'Shop screen link'), style: const TextStyle(color: _g1, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 2),
+          Text(tr('À ouvrir sur l\'écran de la salle (télé, tablette, ordinateur) : il affiche les 4 tableaux A–D. Ta caisse reste sur ton appareil.',
+              'Open it on the venue screen (TV, tablet, computer): it shows the 4 boards A–D. Your till stays on your device.'),
+              style: const TextStyle(color: Colors.white60, fontSize: 11)),
+          const SizedBox(height: 6),
+          if ('${s['board'] ?? ''}'.isEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ElevatedButton(
+                onPressed: _busy ? null : () async {
+                  await _run(() async {
+                    await Wallet.shopBoardCode();
+                    return Wallet.shopState();
+                  });
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: _g1, foregroundColor: Colors.black),
+                child: Text(tr('Créer le lien', 'Create link'), style: const TextStyle(fontWeight: FontWeight.w900)),
+              ),
+            )
+          else ...[
+            SelectableText('$kShopBoardLinkBase${s['board']}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+            Row(children: [
+              TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: '$kShopBoardLinkBase${s['board']}'));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Lien copié', 'Link copied'))));
+                },
+                icon: const Icon(Icons.link, color: Colors.white70),
+                label: Text(tr('Copier', 'Copy'), style: const TextStyle(color: Colors.white70)),
+              ),
+              TextButton.icon(
+                onPressed: _busy ? null : () => _run(() async {
+                  await Wallet.shopBoardCode(renew: true);
+                  return Wallet.shopState();
+                }),
+                icon: const Icon(Icons.autorenew, color: Colors.white70),
+                label: Text(tr('Nouveau lien', 'New link'), style: const TextStyle(color: Colors.white70)),
+              ),
+            ]),
+            Text(tr('Un nouveau lien désactive l\'ancien : fais-le si le lien a été partagé par erreur.',
+                'A new link disables the old one: do it if the link was shared by mistake.'),
+                style: const TextStyle(color: Colors.white38, fontSize: 11)),
+          ],
+        ]),
+      ),
       Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: _pn, borderRadius: BorderRadius.circular(14)),
@@ -427,4 +479,29 @@ class _ShopSeatEntryState extends State<ShopSeatEntry> {
       ]),
     );
   }
+}
+
+/// Écran de la salle ouvert par le lien donné par la caisse (?salleaviator=CODE) : sans connexion.
+class ShopBoardEntry extends StatefulWidget {
+  const ShopBoardEntry({super.key, required this.code});
+  final String code;
+  @override
+  State<ShopBoardEntry> createState() => _ShopBoardEntryState();
+}
+
+class _ShopBoardEntryState extends State<ShopBoardEntry> {
+  @override
+  void initState() {
+    super.initState();
+    BoardSession.code = widget.code;
+  }
+
+  @override
+  void dispose() {
+    BoardSession.code = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const FlightPage(board: true);
 }

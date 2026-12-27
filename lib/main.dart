@@ -170,6 +170,7 @@ class _JeuLinkGate extends StatefulWidget {
 
 class _JeuLinkGateState extends State<_JeuLinkGate> {
   String? _ecran;
+  String? _salleAv;
   String? _jeu;
 
   @override
@@ -180,6 +181,8 @@ class _JeuLinkGateState extends State<_JeuLinkGate> {
       final q = Uri.base.queryParameters;
       if (q.containsKey('ecran')) {
         _ecran = q['ecran'] ?? '';
+      } else if (q.containsKey('salleaviator')) {
+        _salleAv = q['salleaviator'] ?? '';
       } else if (q.containsKey('salle')) {
         final code = q['salle'] ?? '';
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -200,7 +203,10 @@ class _JeuLinkGateState extends State<_JeuLinkGate> {
   }
 
   @override
-  Widget build(BuildContext context) => _ecran != null ? RouletteDisplayEntry(code: _ecran!) : widget.child;
+  Widget build(BuildContext context) {
+    if (_salleAv != null) return ShopBoardEntry(code: _salleAv!);
+    return _ecran != null ? RouletteDisplayEntry(code: _ecran!) : widget.child;
+  }
 }
 
 class LudoProApp extends StatelessWidget {
