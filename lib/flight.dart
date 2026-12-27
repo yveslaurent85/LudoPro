@@ -96,6 +96,17 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   final Set<String> _seenWon = {};
   String _seenRound = '';
   bool _histLoading = false;
+  int _turns = _initTurns();
+
+  static int _initTurns() {
+    try {
+      return (int.tryParse(Uri.base.queryParameters['rot'] ?? '') ?? _lastTurns) % 4;
+    } catch (_) {
+      return _lastTurns;
+    }
+  }
+
+  static int _lastTurns = 0;
 
   @override
   void initState() {
@@ -482,6 +493,12 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final page = _page();
+    // Écran de salle : l'écran peut être posé à la verticale ou à l'envers, on le fait pivoter.
+    return widget.board && _turns % 4 != 0 ? RotatedBox(quarterTurns: _turns % 4, child: page) : page;
+  }
+
+  Widget _page() {
     final s = _s;
     return Scaffold(
       backgroundColor: _black,
@@ -576,6 +593,15 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
           decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(20), border: Border.all(color: _gold2)),
           child: Text(widget.board ? '${s['shopName'] ?? ''}' : _f(_i(s['balance'])), style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 13)),
         ),
+        if (widget.board)
+          IconButton(
+            tooltip: tr('Pivoter l\'écran', 'Rotate screen'),
+            onPressed: () => setState(() {
+              _turns = (_turns + 1) % 4;
+              _lastTurns = _turns;
+            }),
+            icon: const Icon(Icons.screen_rotation, color: Colors.white70),
+          ),
         IconButton(onPressed: _rules, icon: const Icon(Icons.menu_book_rounded, color: Colors.white70)),
       ]),
     );
