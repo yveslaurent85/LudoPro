@@ -299,11 +299,14 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   // ---------------------------------------------------------------- actions
 
   Map<String, dynamic>? _mine(String slot) {
-    final m = widget.board ? ((_s?['seats'] as Map?)?[slot] as Map?)?['mine'] : _s?['mine'];
     if (widget.board) {
-      if (m is Map && m['A'] is Map) return Map<String, dynamic>.from(m['A'] as Map);
+      final seats = _s?['seats'];
+      final one = seats is Map ? seats[slot] : null;
+      final bm = one is Map ? one['mine'] : null;
+      if (bm is Map && bm['A'] is Map) return Map<String, dynamic>.from(bm['A'] as Map);
       return null;
     }
+    final m = _s?['mine'];
     if (m is Map && m[slot] is Map) return Map<String, dynamic>.from(m[slot] as Map);
     return null;
   }
