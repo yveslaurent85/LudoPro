@@ -13830,7 +13830,7 @@ function shopAmount(v) {
 async function shopState({ uid, env }) {
   const me = await shopCashier(env, uid);
   const shop = await readDoc(env, `shops/${uid}`);
-  const out = { active: !!(shop && shop.active), code: (shop && shop.code) || '', name: String(me.pseudo || me.name || 'Caisse').slice(0, 24), balance: balanceOf(me), seats: [], log: [] };
+  const out = { active: !!(shop && shop.active), code: (shop && shop.code) || '', board: (shop && shop.board) || '', name: String(me.pseudo || me.name || 'Caisse').slice(0, 24), balance: balanceOf(me), seats: [], log: [] };
   if (!shop) return out;
   const docs = await Promise.all(SHOP_SEATS.map((s) => readDoc(env, `users/${shopSeatUid(uid, s)}`)));
   out.seats = SHOP_SEATS.map((s, i) => ({ seat: s, balance: balanceOf(docs[i]), pin: (docs[i] && docs[i].pin) || '', online: !!(docs[i] && docs[i].tokenHash) }));
@@ -13977,9 +13977,38 @@ async function shopSeatLogout({ uid, env }) {
   return { ok: true };
 }
 
-/** Écran de la salle (comme un écran de kiosque) : l'état d'Aviator + les 4 places (solde et mise de chacune) en un seul appel. */
-async function shopBoardState({ uid, data, env }) {
+/** Lien de l'écran de la salle : un code propre à l'écran (distinct du code des joueurs), renouvelable. La caisse reste sur son appareil, la salle sur le sien. */
+async function shopBoardCode({ uid, data, env }) {
   await shopCashier(env, uid);
+  const shop = await readDoc(env, `shops/${uid}`);
+  if (!shop || !shop.active) throw new HttpError('failed-precondition', "Active d'abord le shop.");
+  if (shop.board && data.renew !== true) return { board: shop.board };
+  let code = '';
+  for (let i = 0; i < 30 && !code; i++) {
+    const c = String(crypto.getRandomValues(new Uint32Array(1))[0] % 90000000 + 10000000);
+    if (!(await readDoc(env, `shopBoards/${c}`))) code = c;
+  }
+  if (!code) throw new HttpError('internal', "Impossible de créer le code de l'écran.");
+  await runTx(env, async (tx) => {
+    if (shop.board) tx.delete(`shopBoards/${shop.board}`);
+    tx.write(`shopBoards/${code}`, { set: { uid } });
+    tx.write(`shops/${uid}`, { set: { board: code } });
+  });
+  return { board: code };
+}
+
+async function shopBoardOwner(env, codeRaw) {
+  const code = hlClean(codeRaw, 12);
+  const b = code ? await readDoc(env, `shopBoards/${code}`) : null;
+  const shop = b ? await readDoc(env, `shops/${b.uid}`) : null;
+  if (!shop || !shop.active || shop.board !== code) throw new HttpError('not-found', "Écran désactivé ou lien invalide : demande un nouveau lien à la caisse.");
+  return b.uid;
+}
+const SHOP_BOARD_CALLS = new Set(['shopBoardState', 'shopBoardAct', 'flightWatch', 'flightVerify']);
+
+/** Écran de la salle (comme un écran de kiosque) : l'état d'Aviator + les 4 places (solde et mise de chacune) en un seul appel. */
+async function shopBoardState({ uid, data, env, pub }) {
+  if (!pub) await shopCashier(env, uid);
   const shop = await readDoc(env, `shops/${uid}`);
   if (!shop || !shop.active) throw new HttpError('failed-precondition', "Active d'abord le shop.");
   const base = await flightState({ uid: shopSeatUid(uid, 'A'), data: {}, env });
@@ -13998,8 +14027,8 @@ async function shopBoardState({ uid, data, env }) {
 }
 
 /** Le jeu sur l'écran de la salle : la caissière touche la place concernée (mise, annulation, encaissement). */
-async function shopBoardAct({ uid, data, env }) {
-  await shopCashier(env, uid);
+async function shopBoardAct({ uid, data, env, pub }) {
+  if (!pub) await shopCashier(env, uid);
   const shop = await readDoc(env, `shops/${uid}`);
   if (!shop || !shop.active) throw new HttpError('failed-precondition', "Active d'abord le shop.");
   const su = shopSeatUid(uid, shopSeatLetter(data.seat));
@@ -14011,6 +14040,7 @@ async function shopBoardAct({ uid, data, env }) {
 }
 
 const HANDLERS = {
+  shopBoardCode,
   shopBoardState,
   shopBoardAct,
   shopState,
@@ -14311,6 +14341,18 @@ export default {
     if (name !== 'shopSeatLogin' && SHOP_FLIGHT_CALLS.has(name) && !(request.headers.get('authorization') || '').match(/^Bearer /i)) {
       try { seatBody = (await request.clone().json()) || null; } catch (_) {}
       if (!seatBody || !seatBody.seat) seatBody = null;
+    }
+    if (SHOP_BOARD_CALLS.has(name) && !(request.headers.get('authorization') || '').match(/^Bearer /i)) {
+      try {
+        const d = (await request.json().catch(() => ({}))) || {};
+        const owner = await shopBoardOwner(env, d.bcode);
+        const clean = { ...d }; delete clean.bcode;
+        return json({ data: await handler({ uid: owner, data: clean, env, pub: true }) });
+      } catch (e) {
+        if (e instanceof HttpError) return json({ error: e.message }, STATUS[e.code] || 400);
+        console.error(e);
+        return json({ error: 'Erreur serveur.' }, 500);
+      }
     }
     if (name === 'shopSeatLogin' || seatBody) {
       try {
