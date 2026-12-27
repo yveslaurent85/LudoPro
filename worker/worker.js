@@ -13801,7 +13801,226 @@ async function adminVpConfig({ uid, data, env }) {
   return { ok: true, changed: changed.length, note: 'Appliqué aux prochaines donnes.' };
 }
 
+// ───────────── AVIATOR EN SALLE (shop) : 4 places A–D reliées à une caissière ─────────────
+// Chaque place est un compte interne `users/seat_<caissière>_<A..D>` : le moteur Aviator est le même que
+// sur l'accueil (mêmes tirages, même RTP). La caissière recharge / retire depuis son propre solde.
+const SHOP_SEATS = ['A', 'B', 'C', 'D'];
+const SHOP_MAX_AMOUNT = 2000000;
+const SHOP_FLIGHT_CALLS = new Set(['flightState', 'flightBet', 'flightCancel', 'flightCashout', 'flightWatch', 'flightMyHistory', 'flightVerify', 'shopSeatMe', 'shopSeatLogout']);
+const shopSeatUid = (cashierUid, s) => `seat_${cashierUid}_${s}`;
+const shopRandPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+function shopRandToken() { return hlHex(crypto.getRandomValues(new Uint8Array(24))); }
+
+async function shopCashier(env, uid) {
+  const me = await readDoc(env, `users/${uid}`);
+  if (!me || me.cashier !== true) throw new HttpError('permission-denied', 'Réservé aux caissières.');
+  return me;
+}
+function shopSeatLetter(v) {
+  const s = String(v || '').toUpperCase();
+  if (!SHOP_SEATS.includes(s)) throw new HttpError('invalid-argument', 'Place invalide (A, B, C ou D).');
+  return s;
+}
+function shopAmount(v) {
+  const a = Math.floor(Number(v));
+  if (!Number.isFinite(a) || a < 1 || a > SHOP_MAX_AMOUNT) throw new HttpError('invalid-argument', `Montant invalide (1 à ${SHOP_MAX_AMOUNT} FCFA).`);
+  return a;
+}
+
+async function shopState({ uid, env }) {
+  const me = await shopCashier(env, uid);
+  const shop = await readDoc(env, `shops/${uid}`);
+  const out = { active: !!(shop && shop.active), code: (shop && shop.code) || '', name: String(me.pseudo || me.name || 'Caisse').slice(0, 24), balance: balanceOf(me), seats: [], log: [] };
+  if (!shop) return out;
+  const docs = await Promise.all(SHOP_SEATS.map((s) => readDoc(env, `users/${shopSeatUid(uid, s)}`)));
+  out.seats = SHOP_SEATS.map((s, i) => ({ seat: s, balance: balanceOf(docs[i]), pin: (docs[i] && docs[i].pin) || '', online: !!(docs[i] && docs[i].tokenHash) }));
+  const rows = await queryDocs(env, 'shopLog', eqFilter('shopUid', uid), 1000);
+  rows.sort((a, b) => intOr(b.at, 0) - intOr(a.at, 0));
+  out.log = rows.slice(0, 30).map((r) => ({ seat: r.seat, kind: r.kind, amount: r.amount, at: r.at }));
+  // Comptabilité : totaux par jour (heure du Cameroun, UTC+1) et par place. Net = recharges - retraits (ce que la salle garde).
+  const byDay = {};
+  for (const r of rows) {
+    const day = new Date(intOr(r.at, 0) + 3600000).toISOString().slice(0, 10);
+    const d = byDay[day] || (byDay[day] = { day, seats: {}, credit: 0, withdraw: 0 });
+    const x = d.seats[r.seat] || (d.seats[r.seat] = { credit: 0, withdraw: 0 });
+    const k = r.kind === 'credit' ? 'credit' : 'withdraw';
+    x[k] += intOr(r.amount, 0);
+    d[k] += intOr(r.amount, 0);
+  }
+  out.days = Object.values(byDay).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 31);
+  return out;
+}
+
+async function shopActivate({ uid, data, env }) {
+  const me = await shopCashier(env, uid);
+  const on = data.on !== false;
+  const shop = await readDoc(env, `shops/${uid}`);
+  if (on) {
+    let code = shop && shop.code;
+    if (!code) {
+      for (let i = 0; i < 30 && !code; i++) {
+        const c = String(crypto.getRandomValues(new Uint32Array(1))[0] % 900000 + 100000);
+        if (!(await readDoc(env, `shopCodes/${c}`))) code = c;
+      }
+      if (!code) throw new HttpError('internal', 'Impossible de créer le code de la salle.');
+    }
+    await runTx(env, async (tx) => {
+      tx.write(`shops/${uid}`, { set: { active: true, code, uid, name: String(me.pseudo || me.name || 'Salle').slice(0, 24) }, serverTime: ['updatedAt'] });
+      tx.write(`shopCodes/${code}`, { set: { uid } });
+      for (const s of SHOP_SEATS) {
+        const id = `users/${shopSeatUid(uid, s)}`;
+        const d = await tx.get(id);
+        if (!d) tx.write(id, { create: true, set: { isSeat: true, shopUid: uid, seat: s, pseudo: `Place ${s}`, balance: 0, pin: shopRandPin(), fails: 0, lockUntil: 0 } });
+      }
+    });
+    return shopState({ uid, env });
+  }
+  if (!shop || !shop.active) return shopState({ uid, env });
+  // Désactivation : refusée tant qu'une place a du solde ou une mise en cours.
+  const st = await readDoc(env, 'flightState/main');
+  for (const s of SHOP_SEATS) {
+    const su = shopSeatUid(uid, s);
+    const d = await readDoc(env, `users/${su}`);
+    if (balanceOf(d) > 0) throw new HttpError('failed-precondition', `La place ${s} a encore ${balanceOf(d)} FCFA : fais le retrait avant de désactiver.`);
+    if (st && st.id) {
+      for (const sl of ['A', 'B']) {
+        const b = await readDoc(env, `flightBets/${st.id}_${su}_${sl}`);
+        if (b && b.status === 'open') throw new HttpError('failed-precondition', `La place ${s} a une mise en cours : attends la fin de la manche.`);
+      }
+    }
+  }
+  await runTx(env, async (tx) => {
+    tx.write(`shops/${uid}`, { set: { active: false }, serverTime: ['updatedAt'] });
+    for (const s of SHOP_SEATS) tx.write(`users/${shopSeatUid(uid, s)}`, { set: { tokenHash: '' } });
+  });
+  return shopState({ uid, env });
+}
+
+async function shopMove(env, uid, data, dir) {
+  await shopCashier(env, uid);
+  const seat = shopSeatLetter(data.seat);
+  const amount = shopAmount(data.amount);
+  const su = shopSeatUid(uid, seat);
+  await runTx(env, async (tx) => {
+    const [me, sd, shop] = await tx.getMany([`users/${uid}`, `users/${su}`, `shops/${uid}`]);
+    if (!shop || !shop.active) throw new HttpError('failed-precondition', 'Active d\'abord le shop.');
+    if (!sd) throw new HttpError('not-found', 'Place introuvable.');
+    if (dir === 'credit') {
+      if (balanceOf(me) < amount) throw new HttpError('failed-precondition', 'Ton solde est insuffisant pour cette recharge.');
+      tx.write(`users/${uid}`, { incr: { balance: -amount } });
+      tx.write(`users/${su}`, { incr: { balance: amount } });
+    } else {
+      if (balanceOf(sd) < amount) throw new HttpError('failed-precondition', `La place ${seat} n'a que ${balanceOf(sd)} FCFA.`);
+      tx.write(`users/${su}`, { incr: { balance: -amount } });
+      tx.write(`users/${uid}`, { incr: { balance: amount } });
+    }
+    tx.write(`shopLog/${newId()}`, { create: true, set: { shopUid: uid, seat, kind: dir, amount, at: Date.now() } });
+  });
+  return shopState({ uid, env });
+}
+const shopSeatCredit = ({ uid, data, env }) => shopMove(env, uid, data, 'credit');
+const shopSeatWithdraw = ({ uid, data, env }) => shopMove(env, uid, data, 'withdraw');
+
+async function shopSeatPin({ uid, data, env }) {
+  await shopCashier(env, uid);
+  const seat = shopSeatLetter(data.seat);
+  const su = shopSeatUid(uid, seat);
+  const d = await readDoc(env, `users/${su}`);
+  if (!d) throw new HttpError('not-found', 'Active d\'abord le shop.');
+  await runTx(env, async (tx) => { tx.write(`users/${su}`, { set: { pin: shopRandPin(), tokenHash: '', fails: 0, lockUntil: 0 } }); });
+  return shopState({ uid, env });
+}
+
+/** Connexion d'une place (sans compte Katika) : code de la salle + lettre + PIN. */
+async function shopSeatLogin({ data, env }) {
+  const code = hlClean(data.code, 12);
+  const seat = shopSeatLetter(data.seat);
+  const pin = String(data.pin || '').replace(/\D/g, '').slice(0, 6);
+  const sc = code ? await readDoc(env, `shopCodes/${code}`) : null;
+  const shop = sc ? await readDoc(env, `shops/${sc.uid}`) : null;
+  if (!shop || !shop.active) throw new HttpError('not-found', 'Salle introuvable ou désactivée.');
+  const su = shopSeatUid(sc.uid, seat);
+  const d = await readDoc(env, `users/${su}`);
+  if (!d) throw new HttpError('not-found', 'Place introuvable.');
+  const now = Date.now();
+  if (intOr(d.lockUntil, 0) > now) throw new HttpError('permission-denied', 'Trop d\'essais : réessaie dans quelques minutes.');
+  if (!pin || pin !== String(d.pin || '')) {
+    const fails = intOr(d.fails, 0) + 1;
+    await runTx(env, async (tx) => { tx.write(`users/${su}`, { set: fails >= 5 ? { fails: 0, lockUntil: now + 300000 } : { fails } }); });
+    throw new HttpError('permission-denied', 'PIN incorrect.');
+  }
+  const token = shopRandToken();
+  const tokenHash = await hlSha256(token);
+  await runTx(env, async (tx) => { tx.write(`users/${su}`, { set: { tokenHash, fails: 0, lockUntil: 0 } }); });
+  return { token, code, seat, name: String(shop.name || '').slice(0, 24), balance: balanceOf(d) };
+}
+
+async function shopSeatAuth(env, s) {
+  const code = hlClean(s && s.code, 12);
+  const seat = shopSeatLetter(s && s.seat);
+  const token = String((s && s.token) || '');
+  const sc = code ? await readDoc(env, `shopCodes/${code}`) : null;
+  const shop = sc ? await readDoc(env, `shops/${sc.uid}`) : null;
+  if (!shop || !shop.active) throw new HttpError('unauthenticated', 'La salle est désactivée.');
+  const su = shopSeatUid(sc.uid, seat);
+  const d = await readDoc(env, `users/${su}`);
+  if (!d || !d.tokenHash || !token || (await hlSha256(token)) !== d.tokenHash) throw new HttpError('unauthenticated', 'Session de la place terminée : reconnecte-toi.');
+  return su;
+}
+
+async function shopSeatMe({ uid, env }) {
+  const d = await readDoc(env, `users/${uid}`);
+  return { balance: balanceOf(d), seat: d && d.seat };
+}
+async function shopSeatLogout({ uid, env }) {
+  await runTx(env, async (tx) => { tx.write(`users/${uid}`, { set: { tokenHash: '' } }); });
+  return { ok: true };
+}
+
+/** Écran de la salle (comme un écran de kiosque) : l'état d'Aviator + les 4 places (solde et mise de chacune) en un seul appel. */
+async function shopBoardState({ uid, data, env }) {
+  await shopCashier(env, uid);
+  const shop = await readDoc(env, `shops/${uid}`);
+  if (!shop || !shop.active) throw new HttpError('failed-precondition', "Active d'abord le shop.");
+  const base = await flightState({ uid: shopSeatUid(uid, 'A'), data: {}, env });
+  const rid = base.round && base.round.id;
+  const seats = {};
+  await Promise.all(SHOP_SEATS.map(async (s) => {
+    const su = shopSeatUid(uid, s);
+    const [d, b] = await Promise.all([readDoc(env, `users/${su}`), rid ? readDoc(env, `flightBets/${rid}_${su}_A`) : null]);
+    seats[s] = { balance: balanceOf(d), mine: { A: flBetView(b) } };
+  }));
+  delete base.mine;
+  base.balance = 0;
+  base.seats = seats;
+  base.shopName = shop.name || '';
+  return base;
+}
+
+/** Le jeu sur l'écran de la salle : la caissière touche la place concernée (mise, annulation, encaissement). */
+async function shopBoardAct({ uid, data, env }) {
+  await shopCashier(env, uid);
+  const shop = await readDoc(env, `shops/${uid}`);
+  if (!shop || !shop.active) throw new HttpError('failed-precondition', "Active d'abord le shop.");
+  const su = shopSeatUid(uid, shopSeatLetter(data.seat));
+  const op = String(data.op || '');
+  if (op === 'bet') return flightBet({ uid: su, data: { slot: 'A', stake: data.stake, auto: data.auto }, env });
+  if (op === 'cancel') return flightCancel({ uid: su, data: { slot: 'A', roundId: data.roundId }, env });
+  if (op === 'cash') return flightCashout({ uid: su, data: { slot: 'A', roundId: data.roundId }, env });
+  throw new HttpError('invalid-argument', 'Action inconnue.');
+}
+
 const HANDLERS = {
+  shopBoardState,
+  shopBoardAct,
+  shopState,
+  shopActivate,
+  shopSeatCredit,
+  shopSeatWithdraw,
+  shopSeatPin,
+  shopSeatLogin,
+  shopSeatMe,
+  shopSeatLogout,
   rouState,
   rouWatch,
   rouBet,
@@ -14085,6 +14304,30 @@ export default {
       } catch (e) {
         if (e instanceof HttpError) return json({ error: e.message }, STATUS[e.code] || 400);
         return json({ error: 'Erreur du serveur.' }, 500);
+      }
+    }
+    // Places de la salle (Aviator en shop) : pas de compte Katika, session par code + PIN.
+    let seatBody = null;
+    if (name !== 'shopSeatLogin' && SHOP_FLIGHT_CALLS.has(name) && !(request.headers.get('authorization') || '').match(/^Bearer /i)) {
+      try { seatBody = (await request.clone().json()) || null; } catch (_) {}
+      if (!seatBody || !seatBody.seat) seatBody = null;
+    }
+    if (name === 'shopSeatLogin' || seatBody) {
+      try {
+        const d = seatBody || (await request.json().catch(() => ({}))) || {};
+        let uid = '';
+        if (name !== 'shopSeatLogin') uid = await shopSeatAuth(env, d.seat);
+        const clean = { ...d }; delete clean.seat;
+        const result = await handler({ uid, data: name === 'shopSeatLogin' ? d : clean, env });
+        if (name === 'flightBet') {
+          const p = ntfyAfterHandler(env, name, uid, clean, result).catch(() => {});
+          if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+        }
+        return json({ data: result });
+      } catch (e) {
+        if (e instanceof HttpError) return json({ error: e.message }, STATUS[e.code] || 400);
+        console.error(e);
+        return json({ error: 'Erreur serveur.' }, 500);
       }
     }
     let whoAdmin = false;
