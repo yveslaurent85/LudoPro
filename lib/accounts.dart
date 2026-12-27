@@ -92,6 +92,11 @@ class Wallet {
     Map<String, dynamic> body, {
     User? user,
   }) async {
+    // Place d'une salle connectée (PIN) : seuls les appels d'Aviator passent, avec le jeton de la place.
+    final seat = SeatSession.current;
+    if (seat != null && SeatSession.calls.contains(name)) {
+      return _callPublic(name, <String, dynamic>{...body, 'seat': seat});
+    }
     final u = user ?? FirebaseAuth.instance.currentUser;
     if (u == null) throw WalletException('Connexion requise.');
     final token = await u.getIdToken();
@@ -600,6 +605,23 @@ class Wallet {
   static Future<Map<String, dynamic>> adminHiloConfig(Map<String, dynamic> cfg) => _call('adminHiloConfig', cfg);
 
   // --- AVIATOR PRESTIGE (jeu Crash) ---
+  // --- Aviator en salle (shop) ---
+  /// Caissière : état de la salle (code, places A–D, soldes, journal).
+  static Future<Map<String, dynamic>> shopState() => _call('shopState', <String, dynamic>{});
+  static Future<Map<String, dynamic>> shopActivate(bool on) => _call('shopActivate', <String, dynamic>{'on': on});
+  static Future<Map<String, dynamic>> shopSeatCredit(String seat, int amount) =>
+      _call('shopSeatCredit', <String, dynamic>{'seat': seat, 'amount': amount});
+  static Future<Map<String, dynamic>> shopSeatWithdraw(String seat, int amount) =>
+      _call('shopSeatWithdraw', <String, dynamic>{'seat': seat, 'amount': amount});
+  static Future<Map<String, dynamic>> shopSeatPin(String seat) => _call('shopSeatPin', <String, dynamic>{'seat': seat});
+  static Future<Map<String, dynamic>> shopBoardState() => _call('shopBoardState', <String, dynamic>{});
+  static Future<Map<String, dynamic>> shopBoardAct(String seat, String op, {int stake = 0, double auto = 0, String roundId = ''}) =>
+      _call('shopBoardAct', <String, dynamic>{'seat': seat, 'op': op, 'stake': stake, 'auto': auto, 'roundId': roundId});
+  /// Joueur d'une place (sans compte Katika) : connexion par code de la salle + lettre + PIN.
+  static Future<Map<String, dynamic>> shopSeatLogin(String code, String seat, String pin) =>
+      _callPublic('shopSeatLogin', <String, dynamic>{'code': code, 'seat': seat, 'pin': pin});
+
+  static Future<Map<String, dynamic>> shopSeatLogoutNow() => _call('shopSeatLogout', <String, dynamic>{});
   static Future<Map<String, dynamic>> flightState() => _call('flightState', <String, dynamic>{});
   static Future<Map<String, dynamic>> flightBet(String slot, int stake, double auto) =>
       _call('flightBet', <String, dynamic>{'slot': slot, 'stake': stake, 'auto': auto});
@@ -621,6 +643,9 @@ class Wallet {
       _call('vpDeal', <String, dynamic>{'stake': stake, 'clientSeed': clientSeed});
   static Future<Map<String, dynamic>> vpDraw(String handId, List<bool> holds) =>
       _call('vpDraw', <String, dynamic>{'handId': handId, 'holds': holds});
+  static Future<Map<String, dynamic>> vpCollect(String handId) => _call('vpCollect', <String, dynamic>{'handId': handId});
+  static Future<Map<String, dynamic>> vpDouble(String handId, int pick) =>
+      _call('vpDouble', <String, dynamic>{'handId': handId, 'pick': pick});
   static Future<Map<String, dynamic>> vpMyHistory() => _call('vpMyHistory', <String, dynamic>{});
   static Future<Map<String, dynamic>> vpVerify(String handId) => _call('vpVerify', <String, dynamic>{'handId': handId});
   static Future<Map<String, dynamic>> adminVpOverview() => _call('adminVpOverview', <String, dynamic>{});
@@ -1697,4 +1722,13 @@ class _SignUpDialogState extends State<_SignUpDialog> {
       ],
     );
   }
+}
+
+
+/// Session d'une place de salle (Aviator en shop) : {code, seat, token}. Absente pour un joueur normal.
+class SeatSession {
+  static Map<String, dynamic>? current;
+  static const Set<String> calls = {
+    'flightState', 'flightBet', 'flightCancel', 'flightCashout', 'flightWatch', 'flightMyHistory', 'flightVerify', 'shopSeatMe', 'shopSeatLogout',
+  };
 }

@@ -42,6 +42,7 @@ import 'damier.dart';
 import 'hilo.dart';
 import 'flight.dart';
 import 'roulette.dart';
+import 'shop_aviator.dart';
 import 'video_poker.dart';
 import 'connection_watch.dart';
 import 'replay.dart' show MyGamesScreen;
@@ -179,6 +180,12 @@ class _JeuLinkGateState extends State<_JeuLinkGate> {
       final q = Uri.base.queryParameters;
       if (q.containsKey('ecran')) {
         _ecran = q['ecran'] ?? '';
+      } else if (q.containsKey('salle')) {
+        final code = q['salle'] ?? '';
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (c) => ShopSeatEntry(code: code)));
+        });
       } else if (_jeuPage((q['jeu'] ?? '').toLowerCase()) != null) {
         _jeu = (q['jeu'] ?? '').toLowerCase();
         WidgetsBinding.instance.addPostFrameCallback((_) {

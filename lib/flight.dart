@@ -48,7 +48,10 @@ const String kFlightRules = 'AVIATOR PRESTIGE — RÈGLES\n\n'
     'Jeu d\'argent réservé aux personnes majeures (18 ans et plus). Joue avec modération et ne mise que ce que tu peux perdre.';
 
 class FlightPage extends StatefulWidget {
-  const FlightPage({super.key});
+  const FlightPage({super.key, this.board = false});
+
+  /// Écran de la salle (shop) : une seule fusée et 4 places A–D, la caissière joue pour chaque place.
+  final bool board;
 
   @override
   State<FlightPage> createState() => _FlightPageState();
@@ -78,10 +81,14 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   final Map<String, TextEditingController> _stake = {
     'A': TextEditingController(text: '500'),
     'B': TextEditingController(text: '1000'),
+    'C': TextEditingController(text: '500'),
+    'D': TextEditingController(text: '500'),
   };
   final Map<String, TextEditingController> _auto = {
     'A': TextEditingController(),
     'B': TextEditingController(),
+    'C': TextEditingController(),
+    'D': TextEditingController(),
   };
   final Set<String> _busy = {};
   List<dynamic> _hist = const [];
@@ -153,7 +160,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     _polling = true;
     try {
       final t0 = DateTime.now().millisecondsSinceEpoch;
-      final r = await Wallet.flightState();
+      final r = widget.board ? await Wallet.shopBoardState() : await Wallet.flightState();
       final t1 = DateTime.now().millisecondsSinceEpoch;
       final rtt = t1 - t0;
       _bestRtt = min(_bestRtt + 3, rtt);
@@ -256,6 +263,10 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   }
 
   void _afterCrash(Map<String, dynamic> r) {
+    if (widget.board) {
+      _sfx.lose();
+      return;
+    }
     final m = Map<String, dynamic>.from((r['mine'] as Map?) ?? const {});
     var lost = false;
     var won = 0;
@@ -288,12 +299,36 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
   // ---------------------------------------------------------------- actions
 
   Map<String, dynamic>? _mine(String slot) {
-    final m = _s?['mine'];
+    final m = widget.board ? ((_s?['seats'] as Map?)?[slot] as Map?)?['mine'] : _s?['mine'];
+    if (widget.board) {
+      if (m is Map && m['A'] is Map) return Map<String, dynamic>.from(m['A'] as Map);
+      return null;
+    }
     if (m is Map && m[slot] is Map) return Map<String, dynamic>.from(m[slot] as Map);
     return null;
   }
 
+  void _setBal(String slot, dynamic bal) {
+    if (widget.board) {
+      final seats = Map<String, dynamic>.from((_s!['seats'] as Map?) ?? const {});
+      final one = Map<String, dynamic>.from((seats[slot] as Map?) ?? const {});
+      one['balance'] = bal;
+      seats[slot] = one;
+      _s!['seats'] = seats;
+    } else {
+      _s!['balance'] = bal;
+    }
+  }
+
   void _setMine(String slot, Map<String, dynamic>? bet) {
+    if (widget.board) {
+      final seats = Map<String, dynamic>.from((_s?['seats'] as Map?) ?? const {});
+      final one = Map<String, dynamic>.from((seats[slot] as Map?) ?? const {});
+      one['mine'] = <String, dynamic>{'A': bet};
+      seats[slot] = one;
+      _s = <String, dynamic>{...?_s, 'seats': seats};
+      return;
+    }
     final s = Map<String, dynamic>.from(_s ?? const {});
     final m = Map<String, dynamic>.from((s['mine'] as Map?) ?? const {});
     m[slot] = bet;
@@ -312,12 +347,12 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     }
     setState(() => _busy.add(slot));
     try {
-      final r = await Wallet.flightBet(slot, stake, auto);
+      final r = widget.board ? await Wallet.shopBoardAct(slot, 'bet', stake: stake, auto: auto) : await Wallet.flightBet(slot, stake, auto);
       _sfx.ui();
       if (!mounted) return;
       setState(() {
         _setMine(slot, Map<String, dynamic>.from(r['bet'] as Map));
-        _s!['balance'] = r['balance'];
+        _setBal(slot, r['balance']);
       });
     } catch (e) {
       if (mounted) _say(Wallet.errorText(e), _red);
@@ -329,11 +364,11 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     if (_busy.contains(slot)) return;
     setState(() => _busy.add(slot));
     try {
-      final r = await Wallet.flightCancel(_roundId, slot);
+      final r = widget.board ? await Wallet.shopBoardAct(slot, 'cancel', roundId: _roundId) : await Wallet.flightCancel(_roundId, slot);
       if (!mounted) return;
       setState(() {
         _setMine(slot, null);
-        _s!['balance'] = r['balance'];
+        _setBal(slot, r['balance']);
       });
     } catch (e) {
       if (mounted) _say(Wallet.errorText(e), _red);
@@ -346,7 +381,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     HapticFeedback.mediumImpact();
     setState(() => _busy.add(slot));
     try {
-      final r = await Wallet.flightCashout(_roundId, slot);
+      final r = widget.board ? await Wallet.shopBoardAct(slot, 'cash', roundId: _roundId) : await Wallet.flightCashout(_roundId, slot);
       if (!mounted) return;
       final b = _mine(slot) ?? <String, dynamic>{};
       if (r['status'] == 'won') {
@@ -362,7 +397,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
       }
       setState(() {
         _setMine(slot, b);
-        _s!['balance'] = r['balance'];
+        _setBal(slot, r['balance']);
       });
     } catch (e) {
       if (mounted) _say(Wallet.errorText(e), _red);
@@ -478,13 +513,23 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
                             child: Text(tr('$kFlightName est temporairement suspendu.', '$kFlightName is temporarily suspended.'),
                                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                           ),
-                        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Expanded(child: _slotPanel('A', s)),
-                          const SizedBox(width: 8),
-                          Expanded(child: _slotPanel('B', s)),
-                        ]),
-                        const SizedBox(height: 10),
-                        _tabs(s),
+                        if (widget.board)
+                          LayoutBuilder(builder: (context, c) {
+                            final cols = c.maxWidth >= 640 ? 4 : 2;
+                            final w = (c.maxWidth - 8 * (cols - 1)) / cols;
+                            return Wrap(spacing: 8, runSpacing: 8, children: [
+                              for (final k in const ['A', 'B', 'C', 'D']) SizedBox(width: w, child: _slotPanel(k, s)),
+                            ]);
+                          })
+                        else ...[
+                          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Expanded(child: _slotPanel('A', s)),
+                            const SizedBox(width: 8),
+                            Expanded(child: _slotPanel('B', s)),
+                          ]),
+                          const SizedBox(height: 10),
+                          _tabs(s),
+                        ],
                       ],
                     ),
                   ),
@@ -525,7 +570,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(20), border: Border.all(color: _gold2)),
-          child: Text(_f(_i(s['balance'])), style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 13)),
+          child: Text(widget.board ? '${s['shopName'] ?? ''}' : _f(_i(s['balance'])), style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 13)),
         ),
         IconButton(onPressed: _rules, icon: const Icon(Icons.menu_book_rounded, color: Colors.white70)),
       ]),
@@ -732,8 +777,24 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('${tr('Emplacement', 'Slot')} $slot',
-            style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1)),
+        if (widget.board)
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(color: _gold, borderRadius: BorderRadius.circular(8)),
+              child: Text(slot, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 14)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(_f(_i(((s['seats'] as Map?)?[slot] as Map?)?['balance'])),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
+            ),
+          ])
+        else
+          Text('${tr('Emplacement', 'Slot')} $slot',
+              style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1)),
         const SizedBox(height: 4),
         TextField(
           controller: _stake[slot],
