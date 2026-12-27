@@ -188,7 +188,7 @@ class _ShopPageState extends State<ShopPage> {
       SizedBox(
         height: 54,
         child: ElevatedButton.icon(
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FlightPage(board: true))),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(settings: const RouteSettings(name: 'salle-board'), builder: (_) => const FlightPage(board: true))),
           icon: const Icon(Icons.tv),
           label: Text(tr('OUVRIR L\'ÉCRAN DE LA SALLE', 'OPEN THE SHOP SCREEN'), style: const TextStyle(fontWeight: FontWeight.w900)),
           style: ElevatedButton.styleFrom(backgroundColor: _g1, foregroundColor: Colors.black, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),

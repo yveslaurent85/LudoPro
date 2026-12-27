@@ -502,8 +502,17 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
                 Column(children: [
                   _top(s),
                   _history(s),
-                  _sky(),
+                  if (widget.board) Expanded(flex: 5, child: _sky(fill: true)) else _sky(),
                   _strip(s),
+                  if (widget.board)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        for (final k in const ['A', 'B', 'C', 'D'])
+                          Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: _slotPanel(k, s, compact: true))),
+                      ]),
+                    )
+                  else
                   Expanded(
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(10, 6, 10, 16),
@@ -516,15 +525,7 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
                             child: Text(tr('$kFlightName est temporairement suspendu.', '$kFlightName is temporarily suspended.'),
                                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                           ),
-                        if (widget.board)
-                          LayoutBuilder(builder: (context, c) {
-                            final cols = c.maxWidth >= 640 ? 4 : 2;
-                            final w = (c.maxWidth - 8 * (cols - 1)) / cols;
-                            return Wrap(spacing: 8, runSpacing: 8, children: [
-                              for (final k in const ['A', 'B', 'C', 'D']) SizedBox(width: w, child: _slotPanel(k, s)),
-                            ]);
-                          })
-                        else ...[
+                        ...[
                           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Expanded(child: _slotPanel('A', s)),
                             const SizedBox(width: 8),
@@ -610,12 +611,12 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     );
   }
 
-  Widget _sky() {
+  Widget _sky({bool fill = false}) {
+    Widget box(Widget c) => fill ? SizedBox.expand(child: c) : AspectRatio(aspectRatio: 1.7, child: c);
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-      child: AspectRatio(
-        aspectRatio: 1.7,
-        child: ClipRRect(
+      child: box(
+        ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: ValueListenableBuilder<int>(
             valueListenable: _tick,
@@ -737,9 +738,9 @@ class _FlightPageState extends State<FlightPage> with SingleTickerProviderStateM
     return Text(tr('En attente…', 'Waiting…'), style: const TextStyle(color: Colors.white54));
   }
 
-  Widget _slotPanel(String slot, Map<String, dynamic> s) {
+  Widget _slotPanel(String slot, Map<String, dynamic> s, {bool compact = false}) {
     final cfg = Map<String, dynamic>.from((s['cfg'] as Map?) ?? const {});
-    final quick = [for (final q in (cfg['quick'] as List? ?? const [])) _i(q)].take(4).toList();
+    final quick = [for (final q in (cfg['quick'] as List? ?? const [])) _i(q)].take(compact ? 2 : 4).toList();
     final b = _mine(slot);
     final ph = _phase();
     final busy = _busy.contains(slot);

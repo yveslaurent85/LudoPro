@@ -298,7 +298,7 @@ final ValueNotifier<bool> _homeOnTop = ValueNotifier<bool>(true);
 class _HomeRouteObserver extends NavigatorObserver {
   void _set(Route<dynamic>? top) {
     if (top is! PageRoute) return;
-    final v = top.isFirst;
+    final v = top.isFirst || top.settings.name == 'salle-board';
     WidgetsBinding.instance.addPostFrameCallback((_) => _homeOnTop.value = v);
   }
 
