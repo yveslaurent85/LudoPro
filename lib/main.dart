@@ -43,6 +43,7 @@ import 'hilo.dart';
 import 'flight.dart';
 import 'roulette.dart';
 import 'shop_aviator.dart';
+import 'table_menu.dart';
 import 'video_poker.dart';
 import 'connection_watch.dart';
 import 'replay.dart' show MyGamesScreen;
@@ -3391,6 +3392,176 @@ class _SetupScreenState extends State<SetupScreen> {
     if (choice != null) setState(() => avatars[color] = choice);
   }
 
+  // ---- Table de jeu : le plateau sur toute la largeur, chaque joueur se connecte devant sa case ----
+
+  /// Place de chaque couleur autour de la table : 0 Rouge (haut gauche), 1 Vert (haut droite),
+  /// 2 Jaune (bas droite), 3 Bleu (bas gauche). Les places du haut sont tournées vers les joueurs d'en face.
+  Widget _tableSetup() {
+    final full = MediaQuery.of(context).size.width;
+    final side = full - 8;
+    const ph = 150.0;
+    final h = ph * 2 + side + 16;
+    Widget row(int a, int b, {required bool flip}) => SizedBox(
+          height: ph,
+          child: Row(children: [
+            Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: _seatPanel(a, flip: flip))),
+            Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: _seatPanel(b, flip: flip))),
+          ]),
+        );
+    return SizedBox(
+      height: h,
+      child: OverflowBox(
+        minWidth: full,
+        maxWidth: full,
+        minHeight: h,
+        maxHeight: h,
+        child: Column(children: [
+          row(0, 1, flip: true),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: side,
+            height: side,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35), blurRadius: 14, offset: const Offset(0, 6))],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: CustomPaint(
+                  painter: _TablePreviewPainter(
+                    colors: colorList,
+                    active: [for (int c = 0; c < 4; c++) seats.contains(c)],
+                    connected: [for (int c = 0; c < 4; c++) accounts.containsKey(c) || (!firebaseReady && seats.contains(c))],
+                    pawns: pawnCount,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          row(3, 2, flip: false),
+        ]),
+      ),
+    );
+  }
+
+  Widget _seatPanel(int c, {required bool flip}) {
+    final active = seats.contains(c);
+    final acc = accounts[c];
+    final col = colorList[c];
+    Widget body;
+    if (!active) {
+      body = Center(
+        child: Text(tr('Place libre', 'Empty seat'), style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w700)),
+      );
+    } else {
+      final head = Row(mainAxisSize: MainAxisSize.min, children: [
+        GestureDetector(
+          onTap: () => _pickAvatar(c),
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: col, border: Border.all(color: Colors.white, width: 2)),
+            child: Icon(avatars[c], color: Colors.white, size: 18),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          tr('PLACE ${colorLabel(c).toUpperCase()}', 'SEAT ${colorLabel(c).toUpperCase()}'),
+          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1),
+        ),
+      ]);
+      Widget action;
+      if (acc != null) {
+        action = Row(mainAxisSize: MainAxisSize.min, children: [
+          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(acc.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+            Text('💰 ${Wallet.format(acc.balance)}', style: const TextStyle(color: Color(0xFFFFE082), fontSize: 12)),
+          ]),
+          if (c != 0)
+            IconButton(
+              tooltip: tr('Changer de compte', 'Switch account'),
+              onPressed: () => setState(() => accounts.remove(c)),
+              icon: const Icon(Icons.logout, color: Colors.white70, size: 18),
+            ),
+        ]);
+        action = Column(mainAxisSize: MainAxisSize.min, children: [
+          action,
+          SizedBox(
+            height: 32,
+            child: OutlinedButton.icon(
+              onPressed: () => showSeatMenu(
+                context,
+                acc: acc,
+                seatName: tr('Place ${colorLabel(c)}', 'Seat ${colorLabel(c)}'),
+                color: col,
+                flip: flip,
+                onBalance: (b) {
+                  if (!mounted) return;
+                  setState(() => accounts[c] = PlayerAccount(uid: acc.uid, name: acc.name, email: acc.email, balance: b, idToken: acc.idToken));
+                },
+              ),
+              icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+              label: Text(tr('Menu : recharger, retirer…', 'Menu: deposit, withdraw…'), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: col, width: 1.5), padding: const EdgeInsets.symmetric(horizontal: 10)),
+            ),
+          ),
+        ]);
+      } else if (firebaseReady) {
+        action = Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
+            height: 36,
+            child: ElevatedButton(
+              onPressed: () => _connect(c),
+              style: ElevatedButton.styleFrom(backgroundColor: col, foregroundColor: c == 2 ? Colors.black : Colors.white, padding: const EdgeInsets.symmetric(horizontal: 18)),
+              child: Text(tr('Se connecter', 'Sign in'), style: const TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _connect(c),
+            style: TextButton.styleFrom(minimumSize: const Size(0, 26), padding: const EdgeInsets.symmetric(horizontal: 10)),
+            child: Text(tr('Créer un compte', 'Create an account'), style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          ),
+        ]);
+      } else {
+        action = SizedBox(
+          width: 140,
+          child: TextField(
+            controller: nameCtrls[c],
+            maxLength: 12,
+            onChanged: (_) => setState(() {}),
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              counterText: '',
+              isDense: true,
+              hintText: tr('Joueur ${colorLabel(c)}', 'Player ${colorLabel(c)}'),
+              hintStyle: const TextStyle(color: Colors.white54),
+              filled: true,
+              fillColor: Colors.white.withOpacity(0.12),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+            ),
+          ),
+        );
+      }
+      body = FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [head, const SizedBox(height: 6), action]),
+      );
+    }
+    final box = Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: active ? col.withOpacity(0.22) : Colors.white.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: active ? col : Colors.white12, width: 2),
+      ),
+      child: body,
+    );
+    return flip ? RotatedBox(quarterTurns: 2, child: box) : box;
+  }
+
   Widget _playerRow(int color) {
     final acc = accounts[color];
     return Padding(
@@ -3645,7 +3816,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 const SizedBox(height: 24),
                 Text(
                   firebaseReady
-                      ? 'Joueurs (chacun se connecte à son compte)'
+                      ? 'Joueurs : chacun se connecte devant sa case'
                       : 'Joueurs (touche le rond pour changer d\'avatar)',
                   style: const TextStyle(
                     color: Colors.white,
@@ -3654,7 +3825,7 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                for (final s in seats) _playerRow(s),
+                _tableSetup(),
                 if (numPlayers == 4)
                   _switch(
                     'Jouer en équipe (2 contre 2)',
@@ -8061,4 +8232,77 @@ class _CapMissDialogState extends State<_CapMissDialog> {
       ],
     );
   }
+}
+
+/// Aperçu du plateau pour l'écran « Préparer la partie » : coins de couleur, pions des joueurs connectés.
+class _TablePreviewPainter extends CustomPainter {
+  _TablePreviewPainter({required this.colors, required this.active, required this.connected, required this.pawns});
+
+  final List<Color> colors; // 0 Rouge, 1 Vert, 2 Jaune, 3 Bleu
+  final List<bool> active;
+  final List<bool> connected;
+  final int pawns;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final u = size.width / 15;
+    Rect cell(int col, int row, [int w = 1, int h = 1]) => Rect.fromLTWH(col * u, row * u, w * u, h * u);
+    final white = Paint()..color = Colors.white;
+    canvas.drawRect(Offset.zero & size, white);
+    final line = Paint()
+      ..color = const Color(0xFFB8BCC8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    Color base(int c) => active[c] ? colors[c] : const Color(0xFFBDBDBD);
+    // Coins : 0 haut gauche, 1 haut droite, 2 bas droite, 3 bas gauche.
+    final corners = <int, Offset>{0: const Offset(0, 0), 1: const Offset(9, 0), 2: const Offset(9, 9), 3: const Offset(0, 9)};
+    corners.forEach((c, o) {
+      canvas.drawRect(cell(o.dx.toInt(), o.dy.toInt(), 6, 6), Paint()..color = base(c));
+      final inner = RRect.fromRectAndRadius(cell(o.dx.toInt() + 1, o.dy.toInt() + 1, 4, 4), Radius.circular(u * 0.5));
+      canvas.drawRRect(inner, Paint()..color = Colors.white.withOpacity(active[c] ? 0.92 : 0.6));
+      final n = pawns.clamp(1, 4);
+      final spots = [const Offset(2, 2), const Offset(4, 2), const Offset(2, 4), const Offset(4, 4)];
+      for (int i = 0; i < n; i++) {
+        final p = Offset((o.dx + spots[i].dx) * u, (o.dy + spots[i].dy) * u);
+        canvas.drawCircle(p, u * 0.62, Paint()..color = Colors.black.withOpacity(0.12));
+        canvas.drawCircle(p, u * 0.5, Paint()..color = (active[c] && connected[c]) ? colors[c] : (active[c] ? colors[c].withOpacity(0.35) : const Color(0xFFD0D0D0)));
+      }
+    });
+    // Bras de la croix : grille.
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 6; j++) {
+        canvas.drawRect(cell(6 + i, j), line);
+        canvas.drawRect(cell(6 + i, 9 + j), line);
+        canvas.drawRect(cell(j, 6 + i), line);
+        canvas.drawRect(cell(9 + j, 6 + i), line);
+      }
+    }
+    void tint(int col, int row, Color c) => canvas.drawRect(cell(col, row), Paint()..color = c.withOpacity(0.9));
+    // Couloirs d'arrivée et cases de départ.
+    for (int k = 1; k <= 5; k++) {
+      tint(k, 7, base(0));
+      tint(7, k, base(1));
+      tint(14 - k, 7, base(2));
+      tint(7, 14 - k, base(3));
+    }
+    tint(1, 6, base(0));
+    tint(8, 1, base(1));
+    tint(13, 8, base(2));
+    tint(6, 13, base(3));
+    // Centre : quatre triangles.
+    final cx = 7.5 * u;
+    final tri = <int, List<Offset>>{
+      0: [Offset(6 * u, 6 * u), Offset(6 * u, 9 * u), Offset(cx, cx)],
+      1: [Offset(6 * u, 6 * u), Offset(9 * u, 6 * u), Offset(cx, cx)],
+      2: [Offset(9 * u, 6 * u), Offset(9 * u, 9 * u), Offset(cx, cx)],
+      3: [Offset(6 * u, 9 * u), Offset(9 * u, 9 * u), Offset(cx, cx)],
+    };
+    tri.forEach((c, pts) {
+      final path = Path()..addPolygon(pts, true);
+      canvas.drawPath(path, Paint()..color = base(c));
+    });
+  }
+
+  @override
+  bool shouldRepaint(covariant _TablePreviewPainter old) => true;
 }
