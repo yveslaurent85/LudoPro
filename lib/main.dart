@@ -1582,7 +1582,6 @@ class _HomeShellState extends State<_HomeShell> {
             item(tr('Accueil', 'Home'), Icons.home_rounded, 0),
             item('Profil', Icons.person_rounded, 5),
             item(tr('Dépôt, retrait,\ntransfert', 'Deposit, withdraw,\ntransfer'), Icons.account_balance_wallet_rounded, 3),
-            item(tr('Jeux', 'Games'), Icons.sports_esports_rounded, 1),
             item('Menu', Icons.menu_rounded, 4),
           ]),
         ),
