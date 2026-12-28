@@ -3079,14 +3079,14 @@ class _SetupScreenState extends State<SetupScreen> {
           stake: stake,
           players: seats.length,
           local: true,
-          onChanged: (v) => setState(() => stake = v),
+          onChanged: (v) => _upd(() => stake = v),
         ),
         _switch(
           'Captures payantes',
           'Chaque pion capturé rapporte de l\'argent au joueur qui capture, '
               'pris sur le solde du joueur capturé.',
           capturePay,
-          (v) => setState(() => capturePay = v),
+          (v) => _upd(() => capturePay = v),
         ),
         if (capturePay) ...[
           Text(
@@ -3107,7 +3107,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 ChoiceChip(
                   label: Text('$v'),
                   selected: captureAmount == v,
-                  onSelected: (_) => setState(() => captureAmount = v),
+                  onSelected: (_) => _upd(() => captureAmount = v),
                 ),
             ],
           ),
@@ -3303,6 +3303,7 @@ class _SetupScreenState extends State<SetupScreen> {
     for (final c in nameCtrls) {
       c.dispose();
     }
+    _cfgTick.dispose();
     super.dispose();
   }
 
@@ -3399,7 +3400,7 @@ class _SetupScreenState extends State<SetupScreen> {
   Widget _tableSetup() {
     final full = MediaQuery.of(context).size.width;
     final side = full - 8;
-    const ph = 150.0;
+    const ph = 190.0;
     final h = ph * 2 + side + 16;
     Widget row(int a, int b, {required bool flip}) => SizedBox(
           height: ph,
@@ -3489,8 +3490,18 @@ class _SetupScreenState extends State<SetupScreen> {
         ]);
         action = Column(mainAxisSize: MainAxisSize.min, children: [
           action,
+          const SizedBox(height: 4),
           SizedBox(
-            height: 32,
+            height: 34,
+            child: ElevatedButton(
+              onPressed: () => _createFrom(c),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22B14C), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 18)),
+              child: Text(tr('Créer la partie', 'Create game'), style: const TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 30,
             child: OutlinedButton.icon(
               onPressed: () => showSeatMenu(
                 context,
@@ -3526,7 +3537,8 @@ class _SetupScreenState extends State<SetupScreen> {
           ),
         ]);
       } else {
-        action = SizedBox(
+        action = Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
           width: 140,
           child: TextField(
             controller: nameCtrls[c],
@@ -3543,7 +3555,17 @@ class _SetupScreenState extends State<SetupScreen> {
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             ),
           ),
-        );
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 34,
+            child: ElevatedButton(
+              onPressed: () => _createFrom(c),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22B14C), foregroundColor: Colors.white),
+              child: Text(tr('Créer la partie', 'Create game'), style: const TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ),
+        ]);
       }
       body = FittedBox(
         fit: BoxFit.scaleDown,
@@ -3748,6 +3770,235 @@ class _SetupScreenState extends State<SetupScreen> {
     );
   }
 
+  // ---- Création de la partie depuis une place : configuration, puis demande aux autres joueurs ----
+
+  final ValueNotifier<int> _cfgTick = ValueNotifier<int>(0);
+
+  /// Modifie la configuration et rafraîchit aussi la fenêtre de configuration.
+  void _upd(VoidCallback f) {
+    setState(f);
+    _cfgTick.value++;
+  }
+
+  bool _flipOf(int c) => c == 0 || c == 1; // places du haut : retournées vers les joueurs d'en face
+
+  void _setTeams(bool v) {
+    teamMode = v;
+    if (v) {
+      numPlayers = 4;
+      partners[0] = 2;
+      partners[2] = 0;
+      partners[1] = 3;
+      partners[3] = 1;
+    } else {
+      _resetTeams();
+    }
+  }
+
+  String _summary() {
+    final b = StringBuffer();
+    b.writeln(tr('${seats.length} joueurs · ${startOut ? 2 : pawnCount} pion(s) chacun', '${seats.length} players · ${startOut ? 2 : pawnCount} pawn(s) each'));
+    if (firebaseReady) {
+      b.writeln(stake <= 0 ? tr('Partie gratuite', 'Free game') : tr('Mise de chacun : ${Wallet.format(stake)}', 'Stake each: ${Wallet.format(stake)}'));
+      if (capturePay) b.writeln(tr('Captures payantes : ${Wallet.format(captureAmount)}', 'Paid captures: ${Wallet.format(captureAmount)}'));
+    }
+    if (teamMode) b.writeln(tr('Équipes 2 contre 2 (Rouge + Jaune contre Vert + Bleu)', 'Teams 2 vs 2 (Red + Yellow vs Green + Blue)'));
+    b.writeln(capForced ? tr('Capture obligatoire', 'Capture compulsory') : tr('Capture facultative', 'Capture optional'));
+    if (doorSafe) b.writeln(tr('Portes protégées', 'Doors protected'));
+    if (starSafe) b.writeln(tr('Étoiles protégées', 'Stars protected'));
+    if (startOut) b.writeln(tr('Position 54', 'Position 54'));
+    if (startDoor) b.writeln(tr('Départ sur la case de départ', 'Start on the start square'));
+    b.write(tr('Temps par tour : $autoSecs s', 'Time per turn: $autoSecs s'));
+    return b.toString();
+  }
+
+  Widget _rot(int seat, Widget child) => _flipOf(seat) ? RotatedBox(quarterTurns: 2, child: child) : child;
+
+  /// Le joueur de la place [c] règle la partie. Renvoie vrai s'il valide.
+  Future<bool> _configure(int c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(10),
+        child: _rot(
+          c,
+          Container(
+            constraints: const BoxConstraints(maxWidth: 460),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF14267A),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colorList[c], width: 3),
+            ),
+            child: ValueListenableBuilder<int>(
+              valueListenable: _cfgTick,
+              builder: (context, _, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(
+                  tr('${_label(c)} crée la partie', '${_label(c)} creates the game'),
+                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      _picker(tr('Nombre de joueurs', 'Number of players'), const [2, 3, 4], numPlayers, (v) => _upd(() {
+                            numPlayers = v;
+                            if (v != 4) _setTeams(false);
+                          })),
+                      const SizedBox(height: 14),
+                      _picker(tr('Nombre de pions par joueur', 'Pawns per player'), const [1, 2, 3, 4], pawnCount, (v) => _upd(() => pawnCount = v), enabled: !startOut),
+                      if (firebaseReady) ...[const SizedBox(height: 14), _stakePicker()],
+                      const SizedBox(height: 8),
+                      if (numPlayers == 4)
+                        _switch(tr('Jouer en équipe (2 contre 2)', 'Team play (2 vs 2)'),
+                            tr('Rouge + Jaune contre Vert + Bleu. Les binômes ne se capturent pas.', 'Red + Yellow vs Green + Blue. Partners do not capture each other.'),
+                            teamMode, (v) => _upd(() => _setTeams(v))),
+                      _switch(
+                        tr('Capture obligatoire', 'Compulsory capture'),
+                        capForced
+                            ? tr('Tu dois capturer quand c\'est possible', 'You must capture when possible')
+                            : tr('Facultative : si tu rates une capture, la mise doit être doublée ou c\'est le forfait', 'Optional: if you miss a capture, double your stake or forfeit'),
+                        capForced,
+                        (v) => _upd(() => capForced = v),
+                      ),
+                      _switch(tr('Protection des portes', 'Door protection'), tr('Un pion sur une case de départ ne peut pas être capturé', 'A pawn on a start square cannot be captured'), doorSafe, (v) => _upd(() => doorSafe = v)),
+                      _switch(tr('Protection des étoiles', 'Star protection'), tr('Un pion sur une étoile ne peut pas être capturé', 'A pawn on a star cannot be captured'), starSafe, (v) => _upd(() => starSafe = v)),
+                      _switch(tr('Position 54', 'Position 54'), tr('Pions déjà sur le plateau, près du centre ; 2 pions chacun', 'Pawns already on the board, near the centre; 2 pawns each'), startOut, (v) => _upd(() {
+                            startOut = v;
+                            if (v) {
+                              pawnCount = 2;
+                              startDoor = false;
+                            }
+                          })),
+                      _switch(tr('Départ sur la case de départ', 'Start on the start square'), tr('Pas besoin de 6 au début', 'No 6 needed at the start'), startDoor, (v) => _upd(() {
+                            startDoor = v;
+                            if (v) startOut = false;
+                          })),
+                      const SizedBox(height: 10),
+                      _picker(tr('Temps par tour (secondes)', 'Time per turn (seconds)'), const [5, 10, 15], autoSecs, (v) => _upd(() => autoSecs = v)),
+                    ]),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(tr('Annuler', 'Cancel'), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22B14C), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                      child: Text(tr('Proposer la partie', 'Propose the game'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+    return ok == true;
+  }
+
+  /// Un autre joueur reçoit la demande devant sa case : il accepte ou refuse.
+  Future<bool> _ask(int seat, int creator) async {
+    final r = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(14),
+        child: _rot(
+          seat,
+          Container(
+            constraints: const BoxConstraints(maxWidth: 420),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF14267A),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colorList[seat], width: 3),
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(tr('Place ${colorLabel(seat)} : ${_label(seat)}', 'Seat ${colorLabel(seat)}: ${_label(seat)}'),
+                  style: TextStyle(color: colorList[seat] == const Color(0xFFFFC21A) ? const Color(0xFFFFE082) : Colors.white70, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 4),
+              Text(tr('${_label(creator)} te propose une partie', '${_label(creator)} proposes a game'),
+                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 8),
+              Text(_summary(), style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.35)),
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFFF8A80), side: const BorderSide(color: Color(0xFFFF8A80)), padding: const EdgeInsets.symmetric(vertical: 14)),
+                    child: Text(tr('Refuser', 'Refuse'), style: const TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22B14C), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                    child: Text(tr('Accepter', 'Accept'), style: const TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+    return r == true;
+  }
+
+  /// Bouton « Créer la partie » d'une place : réglages, puis demande aux autres places en jeu.
+  Future<void> _createFrom(int c) async {
+    if (starting) return;
+    if (!await _configure(c)) return;
+    if (!mounted) return;
+    // Les places concernées doivent être connectées.
+    final missing = [for (final s in seats) if (firebaseReady && !accounts.containsKey(s)) s];
+    if (missing.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr('Il manque : ${missing.map(colorLabel).join(', ')}. Chaque joueur doit se connecter devant sa case.',
+            'Missing: ${missing.map(colorLabel).join(', ')}. Every player must sign in at their seat.')),
+      ));
+      return;
+    }
+    if (!seats.contains(c)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr('Avec ${seats.length} joueurs, la place ${colorLabel(c)} ne joue pas. Choisis 4 joueurs ou crée la partie depuis une autre place.',
+            'With ${seats.length} players, seat ${colorLabel(c)} does not play. Pick 4 players or create the game from another seat.')),
+      ));
+      return;
+    }
+    final broke = brokePlayer;
+    if (broke != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Solde insuffisant : $broke', 'Insufficient balance: $broke'))));
+      return;
+    }
+    for (final s in seats) {
+      if (s == c) continue;
+      final yes = await _ask(s, c);
+      if (!mounted) return;
+      if (!yes) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('${_label(s)} a refusé la partie.', '${_label(s)} refused the game.')),
+        ));
+        return;
+      }
+    }
+    await _startGame();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -3757,199 +4008,29 @@ class _SetupScreenState extends State<SetupScreen> {
         decoration: _appBackground,
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => optionsStep
-                          ? setState(() => optionsStep = false)
-                          : Navigator.of(context).pop(),
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    ),
-                    const Text(
-                      'Préparer la partie',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(children: [
+                    IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.arrow_back, color: Colors.white)),
+                    Text(tr('Table de jeu', 'Game table'), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                  ]),
                 ),
-                if (!optionsStep) ...[
-                const SizedBox(height: 24),
-                _picker(
-                  'Nombre de joueurs',
-                  const [2, 3, 4],
-                  numPlayers,
-                  (v) => setState(() {
-                    numPlayers = v;
-                    if (v != 4) {
-                      teamMode = false;
-                      _resetTeams();
-                    }
-                  }),
-                ),
-                const SizedBox(height: 24),
-                _picker(
-                  'Nombre de pions par joueur',
-                  const [1, 2, 3, 4],
-                  pawnCount,
-                  (v) => setState(() => pawnCount = v),
-                  enabled: !startOut,
-                ),
-                if (startOut)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 6),
-                    child: Text(
-                      'Position 54 : la partie se joue avec 2 pions chacun.',
-                      style: TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  ),
-                if (firebaseReady) ...[
-                  const SizedBox(height: 24),
-                  _stakePicker(),
-                ],
-                const SizedBox(height: 24),
-                Text(
-                  firebaseReady
-                      ? 'Joueurs : chacun se connecte devant sa case'
-                      : 'Joueurs (touche le rond pour changer d\'avatar)',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    tr('Chaque joueur se connecte devant sa case. Quand tout le monde est prêt, l\'un d\'eux appuie sur « Créer la partie » devant lui : les autres reçoivent la demande à accepter ou à refuser.',
+                        'Each player signs in at their own seat. When everyone is ready, one of them taps “Create game” in front of them: the others get the request to accept or refuse.'),
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
                   ),
                 ),
-                const SizedBox(height: 10),
+                if (starting) const LinearProgressIndicator(color: Color(0xFFFFC21A)),
+                const SizedBox(height: 4),
                 _tableSetup(),
-                if (numPlayers == 4)
-                  _switch(
-                    'Jouer en équipe (2 contre 2)',
-                    "Les binômes ne se capturent pas. L'équipe gagne quand "
-                        'les deux ont fini.',
-                    teamMode,
-                    (v) => setState(() {
-                      teamMode = v;
-                      _resetTeams();
-                    }),
-                  ),
-                if (teamMode) _teamSection(),
-                ] else ...[
-                  Text(
-                    tr('Options de jeu', 'Game options'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                const SizedBox(height: 6),
-                _switch(
-                  'Capture obligatoire',
-                  capForced
-                      ? 'Tu dois capturer quand c\'est possible'
-                      : 'Facultative : si tu rates une capture, le jeu la joue à ta place et tu '
-                          'dois doubler ta mise (ajoutée à la cagnotte) ou perdre par forfait',
-                  capForced,
-                  (v) => setState(() => capForced = v),
-                ),
-                _switch(
-                  'Protection des portes',
-                  'Un pion sur une case de départ ne peut pas être capturé',
-                  doorSafe,
-                  (v) => setState(() => doorSafe = v),
-                ),
-                _switch(
-                  "Protection des étoiles",
-                  'Un pion sur une étoile ne peut pas être capturé',
-                  starSafe,
-                  (v) => setState(() => starSafe = v),
-                ),
-                _switch(
-                  'Position 54',
-                  'Les pions démarrent déjà sur le plateau, près du centre : '
-                      "pas besoin de 6 au début. Un pion capturé a besoin d'un "
-                      '6 pour ressortir. Se joue avec 2 pions chacun.',
-                  startOut,
-                  (v) => setState(() {
-                    startOut = v;
-                    if (v) {
-                      pawnCount = 2;
-                      startDoor = false;
-                    }
-                  }),
-                ),
-                _switch(
-                  'Départ sur la case de départ',
-                  'Les pions démarrent déjà sur leur case de départ : pas '
-                      "besoin de 6 au début. Un pion capturé retourne à la "
-                      "base et a besoin d'un 6 pour ressortir.",
-                  startDoor,
-                  (v) => setState(() {
-                    startDoor = v;
-                    if (v) startOut = false;
-                  }),
-                ),
-                const SizedBox(height: 18),
-                _picker(
-                  tr('Temps par tour (secondes) avant le pilotage automatique',
-                      'Time per turn (seconds) before auto-pilot'),
-                  const [5, 10, 15],
-                  autoSecs,
-                  (v) => setState(() => autoSecs = v),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  tr('Si le joueur ne joue pas à temps, le jeu lance le dé et '
-                      'déplace un pion au hasard à sa place.',
-                      'If a player does not play in time, the game rolls the '
-                      'dice and moves a random pawn for them.'),
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
-                ),
-                ],
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF22B14C),
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: (!allConnected ||
-                            !teamsReady ||
-                            brokePlayer != null ||
-                            starting)
-                        ? null
-                        : (optionsStep
-                            ? _startGame
-                            : () => setState(() => optionsStep = true)),
-                    child: Text(
-                      starting
-                          ? 'Mise en cours...'
-                          : !allConnected
-                              ? 'Tous les joueurs doivent se connecter'
-                              : (!teamsReady
-                                  ? 'Forme les binômes'
-                                  : (brokePlayer != null
-                                      ? tr('Solde insuffisant : $brokePlayer',
-                                          'Insufficient balance: $brokePlayer')
-                                      : (!optionsStep
-                                          ? tr('Suivant', 'Next')
-                                          : firebaseReady
-                                          ? (stake <= 0 ? 'Lancer · partie gratuite' : tr('Lancer · mise ${Wallet.format(stake)}', 'Start · stake ${Wallet.format(stake)}'))
-                                          : 'Lancer la partie'))),
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
+                const SizedBox(height: 12),
               ],
             ),
           ),
