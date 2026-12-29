@@ -30,6 +30,7 @@ import 'game_chat.dart';
 import 'dice3d.dart';
 import 'jackpot_live.dart';
 import 'lang.dart';
+import 'ludo6.dart';
 import 'online.dart';
 import 'online_screen.dart';
 import 'painters.dart';
@@ -107,6 +108,7 @@ Color shade(Color color, double amount) {
 const Map<String, String> kJeuLiens = {
   'ludo': 'Ludo en ligne',
   'ludo-local': 'Ludo présentiel',
+  'ludo6': 'Ludo 6 joueurs',
   'deuxdes': 'Deux dés en ligne',
   'deuxdes-local': 'Deux dés présentiel',
   'damier': 'Damier en ligne',
@@ -129,6 +131,8 @@ Widget Function(BuildContext)? _jeuPage(String k) {
       return (_) => const OnlineLobbyScreen();
     case 'ludo-local':
       return (_) => const SetupScreen();
+    case 'ludo6':
+      return (_) => const Ludo6Page();
     case 'deuxdes':
       return (_) => const DeuxDesOnlineEntry();
     case 'deuxdes-local':
@@ -4024,6 +4028,20 @@ class _SetupScreenState extends State<SetupScreen> {
                     tr('Chaque joueur se connecte devant sa case. Quand tout le monde est prêt, l\'un d\'eux appuie sur « Créer la partie » devant lui : les autres reçoivent la demande à accepter ou à refuser.',
                         'Each player signs in at their own seat. When everyone is ready, one of them taps “Create game” in front of them: the others get the request to accept or refuse.'),
                     style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFFFC21A),
+                      side: const BorderSide(color: Color(0xFFFFC21A), width: 1.6),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                    ),
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const Ludo6Page())),
+                    icon: const Icon(Icons.hexagon_outlined),
+                    label: Text(tr('Ludo 6 joueurs (sans mise)', 'Ludo 6 players (no stake)'),
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ),
                 if (starting) const LinearProgressIndicator(color: Color(0xFFFFC21A)),
