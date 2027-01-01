@@ -31,6 +31,7 @@ import 'dice3d.dart';
 import 'jackpot_live.dart';
 import 'lang.dart';
 import 'ludo6.dart';
+import 'ludo6_online.dart';
 import 'online.dart';
 import 'online_screen.dart';
 import 'painters.dart';
@@ -45,6 +46,7 @@ import 'flight.dart';
 import 'roulette.dart';
 import 'shop_aviator.dart';
 import 'table_menu.dart';
+import 'table_mode.dart';
 import 'video_poker.dart';
 import 'connection_watch.dart';
 import 'replay.dart' show MyGamesScreen;
@@ -108,7 +110,8 @@ Color shade(Color color, double amount) {
 const Map<String, String> kJeuLiens = {
   'ludo': 'Ludo en ligne',
   'ludo-local': 'Ludo présentiel',
-  'ludo6': 'Ludo 6 joueurs',
+  'ludo6': 'Ludo 5 joueurs',
+  'table': 'Table Prestige',
   'deuxdes': 'Deux dés en ligne',
   'deuxdes-local': 'Deux dés présentiel',
   'damier': 'Damier en ligne',
@@ -133,6 +136,8 @@ Widget Function(BuildContext)? _jeuPage(String k) {
       return (_) => const SetupScreen();
     case 'ludo6':
       return (_) => const Ludo6Page();
+    case 'table':
+      return (_) => TablePage(games: _tableGames());
     case 'deuxdes':
       return (_) => const DeuxDesOnlineEntry();
     case 'deuxdes-local':
@@ -2536,6 +2541,45 @@ class _GamesGrid extends StatelessWidget {
 }
 
 /// Liste des jeux jouables en ligne, ou en présentiel (accueil simplifié).
+List<TableGame> _tableGames() => [
+      TableGame(
+          title: 'Ludo',
+          sub: tr('2 à 4 joueurs', '2 to 4 players'),
+          icon: Icons.grid_view_rounded,
+          color: const Color(0xFF22B14C),
+          builder: (ctx, acc) => SetupScreen(presetAccounts: acc)),
+      TableGame(
+          title: 'Ludo 5',
+          sub: tr('Jusqu\'à 5 joueurs, sans mise', 'Up to 5 players, no stake'),
+          icon: Icons.hexagon_outlined,
+          color: const Color(0xFF8E3FD1),
+          builder: (ctx, acc) => const Ludo6Page()),
+      TableGame(
+          title: 'TIAH',
+          sub: tr('Atteins 21', 'Reach 21'),
+          icon: Icons.style,
+          color: const Color(0xFFE5262B),
+          builder: (ctx, acc) => const TiahLocalPage()),
+      TableGame(
+          title: 'BOUBAYAH',
+          sub: tr('Le plus gros total', 'Highest total'),
+          icon: Icons.style,
+          color: const Color(0xFF7B1FA2),
+          builder: (ctx, acc) => const BoubayahLocalPage()),
+      TableGame(
+          title: 'Damier',
+          sub: tr('Dames 10x10', 'Draughts 10x10'),
+          icon: Icons.apps_rounded,
+          color: const Color(0xFF6D4C41),
+          builder: (ctx, acc) => const DamierLocalEntry()),
+      TableGame(
+          title: tr('Deux dés', 'Two dice'),
+          sub: tr('Défie les autres', 'Challenge others'),
+          icon: Icons.casino,
+          color: const Color(0xFFE07B00),
+          builder: (ctx, acc) => const DeuxDesLocalEntry()),
+    ];
+
 class _ModeGamesPage extends StatelessWidget {
   const _ModeGamesPage({required this.online, required this.home});
 
@@ -2585,9 +2629,15 @@ class _ModeGamesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rows = <Widget>[
+      if (!online)
+        _row(context, tr('Table Prestige', 'Prestige table'), tr('4 places : chacun se connecte devant sa place', '4 seats: everyone signs in at their seat'),
+            Icons.table_bar, const Color(0xFFFFC21A), (_) => TablePage(games: _tableGames())),
       _row(context, 'Ludo', online ? tr('Parties à 2, 3 ou 4 joueurs', 'Games for 2, 3 or 4 players') : tr('Sur le même téléphone', 'On the same phone'),
           Icons.grid_view_rounded, const Color(0xFF22B14C),
           (_) => online ? const OnlineLobbyScreen() : const SetupScreen()),
+      _row(context, tr('Ludo 5 joueurs', 'Ludo 5 players'), online ? tr('Jusqu\'à 5 joueurs, avec mises', 'Up to 5 players, with stakes') : tr('Sur le même téléphone, sans mise', 'Same phone, no stake'),
+          Icons.hexagon_outlined, const Color(0xFF8E3FD1),
+          (_) => online ? const Ludo6Hub() : const Ludo6Page()),
       _row(context, tr('Deux dés', 'Two dice'), tr('Lance deux dés, défie les autres', 'Roll two dice, challenge others'),
           Icons.casino, const Color(0xFFE07B00),
           (_) => online ? const DeuxDesOnlineEntry() : const DeuxDesLocalEntry()),
@@ -2833,7 +2883,10 @@ class _LudoModePage extends StatelessWidget {
 // ----------------------------------------------------------------------
 
 class SetupScreen extends StatefulWidget {
-  const SetupScreen({super.key});
+  const SetupScreen({super.key, this.presetAccounts});
+
+  /// Joueurs déjà connectés à la table (0 Rouge, 1 Vert, 2 Jaune, 3 Bleu).
+  final Map<int, PlayerAccount>? presetAccounts;
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -3294,8 +3347,11 @@ class _SetupScreenState extends State<SetupScreen> {
   void initState() {
     super.initState();
     nameCtrls = List.generate(4, (_) => TextEditingController());
-    // Le premier joueur est le compte déjà connecté.
-    if (firebaseReady) {
+    // Le premier joueur est le compte déjà connecté (sauf si la table a déjà ses joueurs).
+    final preset = widget.presetAccounts;
+    if (preset != null && preset.isNotEmpty) {
+      accounts.addAll(preset);
+    } else if (firebaseReady) {
       final u = FirebaseAuth.instance.currentUser;
       if (u != null) _loadHost(u);
     }
@@ -4040,7 +4096,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const Ludo6Page())),
                     icon: const Icon(Icons.hexagon_outlined),
-                    label: Text(tr('Ludo 6 joueurs (sans mise)', 'Ludo 6 players (no stake)'),
+                    label: Text(tr('Ludo 5 joueurs (sans mise)', 'Ludo 5 players (no stake)'),
                         style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ),
