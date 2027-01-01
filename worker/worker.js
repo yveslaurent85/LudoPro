@@ -5074,7 +5074,7 @@ async function adminCashiers({ uid, env }) {
 const CASHIER_BLOCKED = new Set([
   'cardsBetPropose', 'cardsBetAccept', 'cardsRematch',
   'startGame', 'payStake', 'startLocalGame', 'ludoJoinRunning',
-  'cardsCreate', 'cardsJoin', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
+  'cardsCreate', 'cardsJoin', 'l6Create', 'l6Join', 'tournamentRegister', 'tournamentTeamCreate', 'tournamentTeamJoin',
   'flightBet', 'vpDeal', 'vpDouble', 'sportBetCreate', 'sportBetAccept', 'sideBetPropose', 'sideBetAccept', 'ludoBetPropose', 'ludoBetAccept', 'tapPropose', 'tapAccept', 'localBetCreate', 'localTapRound', 'transfer',
 ]);
 
@@ -10385,6 +10385,7 @@ async function maybeSweep(env, force = false) {
     });
     const n = await sweepWaitingGames(env);
     try { await sweepAbsentLudo(env); } catch (e) { console.error('sweepAbsentLudo', e); }
+    try { await l6Sweep(env); } catch (e) { console.error('l6Sweep', e); }
     try { await kvpFillTables(env); } catch (e) { console.error('kvpFillTables', e); }
     // Tables des bots : un passage toutes les 15 minutes seulement (économise les lectures Firestore).
     if (hostDue) {
@@ -14039,7 +14040,488 @@ async function shopBoardAct({ uid, data, env, pub }) {
   throw new HttpError('invalid-argument', 'Action inconnue.');
 }
 
+// ======================================================================
+// LUDO 6 JOUEURS EN LIGNE : collection ludo6/{id}
+// Le serveur tire les dés, applique les règles, désigne le gagnant et verse
+// les gains (commission 5 %). Les joueurs lisent la partie en direct
+// (Firestore, lecture seule) et n'envoient que « lancer » / « jouer ce pion ».
+// Circuit de 78 cases (13 par bras), couloir final 77..81, arrivée 82.
+// ======================================================================
+const L6_SEATS = { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] };
+const L6_RING = 78;
+const L6_LAST = 76;
+const L6_DONE = 82;
+const L6_AFK_MAX = 3; // tours automatiques d'affilée avant l'abandon
+const L6_WAIT_CANCEL_MS = 30 * 60 * 1000;
+
+function l6Rand6() {
+  let v;
+  do { v = crypto.getRandomValues(new Uint8Array(1))[0]; } while (v >= 252);
+  return (v % 6) + 1;
+}
+const l6Cols = (d) => (Array.isArray(d.cols) ? d.cols : []);
+const l6Forf = (d) => (Array.isArray(d.forfeited) ? d.forfeited : []);
+const l6P = (d, c) => (Array.isArray(d['p' + c]) ? d['p' + c] : []);
+const l6IsMate = (d, a, b) => d.team === true && a !== b && (a + 3) % 6 === b;
+const l6SecsOf = (d) => Math.min(60, Math.max(10, intOr(d.secs, 25)));
+function l6Alive(d, c) {
+  const f = l6Forf(d);
+  return !f.includes(c) && !(d.team === true && f.includes((c + 3) % 6));
+}
+function l6Safe(d, abs) {
+  return (d.doorSafe !== false && abs % 13 === 0) || (d.starSafe !== false && abs % 13 === 8);
+}
+function l6Block(d, owner, pos) {
+  if (pos < 0 || pos > L6_LAST) return false;
+  const abs = (13 * owner + pos) % L6_RING;
+  let n = 0;
+  for (const q of l6Cols(d)) {
+    if (q !== owner && !l6IsMate(d, owner, q)) continue;
+    for (const x of l6P(d, q)) if (x >= 0 && x <= L6_LAST && (13 * q + x) % L6_RING === abs) n++;
+  }
+  return n >= 2;
+}
+const l6CanMove = (pos, dv) => (pos === -1 ? dv === 6 : pos + dv <= L6_DONE);
+function l6CapWith(d, c, i, dv) {
+  const from = l6P(d, c)[i];
+  if (!l6CanMove(from, dv)) return false;
+  const target = from === -1 ? 0 : from + dv;
+  if (target > L6_LAST) return false;
+  const abs = (13 * c + target) % L6_RING;
+  if (l6Safe(d, abs)) return false;
+  for (const p of l6Cols(d)) {
+    if (p === c || l6IsMate(d, p, c)) continue;
+    for (const pos of l6P(d, p)) {
+      if (pos >= 0 && pos <= L6_LAST && (13 * p + pos) % L6_RING === abs && !l6Block(d, p, pos)) return true;
+    }
+  }
+  return false;
+}
+function l6Legal(d, c, dv) {
+  const pw = l6P(d, c);
+  const all = [];
+  for (let i = 0; i < pw.length; i++) if (l6CanMove(pw[i], dv)) all.push(i);
+  const caps = all.filter((i) => l6CapWith(d, c, i, dv));
+  return d.capForced !== false && caps.length ? caps : all;
+}
+function l6Event(d, ev, now) {
+  d.evN = intOr(d.evN, 0) + 1;
+  d.ver = intOr(d.ver, 0) + 1;
+  d.last = { ...ev, n: d.evN, ms: now };
+}
+function l6Advance(d, now) {
+  const cols = l6Cols(d);
+  let k = cols.indexOf(d.cur);
+  for (let s = 0; s < cols.length; s++) {
+    k = (k + 1) % cols.length;
+    if (l6Alive(d, cols[k])) { d.cur = cols[k]; break; }
+  }
+  d.rolled = false;
+  d.dice = 0;
+  d.deadline = now + l6SecsOf(d) * 1000;
+}
+function l6DoRoll(d, now) {
+  d.dice = l6Rand6();
+  d.rolled = true;
+  const legal = l6Legal(d, d.cur, d.dice);
+  if (!legal.length) {
+    l6Event(d, { t: 'roll', c: d.cur, dice: d.dice, pass: true }, now);
+    l6Advance(d, now);
+  } else {
+    l6Event(d, { t: 'roll', c: d.cur, dice: d.dice }, now);
+    d.deadline = now + l6SecsOf(d) * 1000;
+  }
+}
+function l6DoMove(d, i, now) {
+  const c = d.cur;
+  const dv = d.dice;
+  const pw = l6P(d, c);
+  const from = pw[i];
+  const to = from === -1 ? 0 : from + dv;
+  pw[i] = to;
+  const caps = [];
+  if (to <= L6_LAST) {
+    const abs = (13 * c + to) % L6_RING;
+    if (!l6Safe(d, abs)) {
+      for (const q of l6Cols(d)) {
+        if (q === c || l6IsMate(d, q, c)) continue;
+        const qp = l6P(d, q);
+        for (let k = 0; k < qp.length; k++) {
+          const op = qp[k];
+          if (op >= 0 && op <= L6_LAST && (13 * q + op) % L6_RING === abs && !l6Block(d, q, op)) {
+            qp[k] = -1;
+            caps.push(`${q}:${k}`);
+          }
+        }
+      }
+    }
+  }
+  const extra = dv === 6 || caps.length > 0 || to === L6_DONE;
+  const done = pw.every((x) => x === L6_DONE);
+  l6Event(d, { t: 'move', c, i, from, to, dice: dv, caps, extra: extra && !done }, now);
+  if (done) {
+    d.over = true;
+    d.winner = c;
+  } else if (extra) {
+    d.rolled = false;
+    d.dice = 0;
+    d.deadline = now + l6SecsOf(d) * 1000;
+  } else {
+    l6Advance(d, now);
+  }
+}
+/** Fin de partie si un seul camp reste en lice. */
+function l6CheckEnd(d) {
+  if (d.over === true) return;
+  const alive = l6Cols(d).filter((c) => l6Alive(d, c));
+  const groups = new Set(alive.map((c) => (d.team === true ? Math.min(c, (c + 3) % 6) : c)));
+  if (groups.size <= 1) {
+    d.over = true;
+    d.winner = alive.length ? alive[0] : -1;
+  }
+}
+function l6DoForfeit(d, c, now) {
+  const f = l6Forf(d);
+  if (f.includes(c)) return;
+  d.forfeited = [...f, c];
+  l6Event(d, { t: 'forfeit', c }, now);
+  l6CheckEnd(d);
+  if (d.over !== true && !l6Alive(d, d.cur)) l6Advance(d, now);
+}
+/** Joueur absent : le serveur joue à sa place (3 fois d'affilée => abandon). */
+function l6AutoStep(d, now) {
+  const c = d.cur;
+  const afk = Array.isArray(d.afk) ? d.afk.slice() : [0, 0, 0, 0, 0, 0];
+  afk[c] = intOr(afk[c], 0) + 1;
+  d.afk = afk;
+  if (afk[c] > L6_AFK_MAX) { l6DoForfeit(d, c, now); return; }
+  if (d.rolled !== true) l6DoRoll(d, now);
+  if (d.over !== true && d.rolled === true && d.cur === c) {
+    const legal = l6Legal(d, c, d.dice);
+    if (legal.length) {
+      const pw = l6P(d, c);
+      const caps = legal.filter((i) => l6CapWith(d, c, i, d.dice));
+      const pool = caps.length ? caps : legal;
+      let best = pool[0];
+      for (const i of pool) if (pw[i] > pw[best]) best = i;
+      l6DoMove(d, best, now);
+    } else {
+      l6Advance(d, now);
+    }
+  }
+}
+function l6Pack(d) {
+  const o = {
+    cur: d.cur, dice: d.dice, rolled: d.rolled === true, forfeited: l6Forf(d),
+    afk: Array.isArray(d.afk) ? d.afk : [0, 0, 0, 0, 0, 0],
+    last: d.last || {}, evN: intOr(d.evN, 0), ver: intOr(d.ver, 0), deadline: intOr(d.deadline, 0),
+    over: d.over === true, winner: intOr(d.winner, -1),
+  };
+  for (const c of l6Cols(d)) o['p' + c] = l6P(d, c);
+  return o;
+}
+function l6WinnerUids(d) {
+  const w = intOr(d.winner, -1);
+  if (w < 0) return [];
+  const cols = d.team === true ? [w, (w + 3) % 6] : [w];
+  return [...new Set(playersOf(d).filter((p) => cols.includes(p.color)).map((p) => p.uid))];
+}
+/** Verse les gains (ou rembourse si personne ne gagne). À appeler dans la transaction. */
+async function l6Settle(tx, id, d, set) {
+  const stake = Math.max(0, intOr(d.stake, 0));
+  const paid = Array.isArray(d.paid) ? d.paid : [];
+  const winners = l6WinnerUids(d).filter((u) => stake <= 0 || paid.includes(u));
+  set.over = true;
+  set.settled = true;
+  set.status = 'finished';
+  set.winners = winners;
+  if (stake > 0 && winners.length === 0) {
+    refund(tx, paid, stake, d);
+    set.refunded = true;
+    set.commission = 0;
+    return;
+  }
+  if (stake <= 0) { set.commission = 0; return; }
+  const pot = stake * paid.length;
+  const { jackpot, referral, partner, house } = await payOut(tx, {
+    stake, pot, winners, participants: paid, gameId: id, mode: 'online', stakeOf: () => stake, bonusOf: () => 0,
+  });
+  recordStats(tx, paid, winners, stake, pot, COMMISSION_PERCENT, jackpot, () => stake);
+  await houseAdd(tx, house);
+  set.commission = pot - prizeOf(pot);
+  set.referralPaid = referral;
+  set.partnerPaid = partner;
+}
+async function l6Save(tx, id, d) {
+  const set = l6Pack(d);
+  if (d.over === true) await l6Settle(tx, id, d, set);
+  tx.write(`ludo6/${id}`, { set });
+}
+/** Joue à la place des joueurs en retard (au plus 6 pas par appel). */
+function l6Tick(d, now) {
+  let n = 0;
+  while (d.status === 'playing' && d.over !== true && now > intOr(d.deadline, 0) && n < 6) {
+    l6AutoStep(d, now);
+    n++;
+  }
+  return n;
+}
+
+async function l6Create({ uid, data, env }) {
+  const stake = intOr(data.stake, 0);
+  if (stake !== 0 && (stake < MIN_STAKE || stake > MAX_STAKE)) {
+    throw new HttpError('invalid-argument', `Mise : 0 ou entre ${MIN_STAKE} et ${MAX_STAKE} FCFA.`);
+  }
+  const maxPlayers = Math.min(5, Math.max(2, intOr(data.maxPlayers, 5)));
+  const pawnCount = Math.min(4, Math.max(1, intOr(data.pawnCount, 4)));
+  const secs = [15, 25, 40].includes(intOr(data.secs, 25)) ? intOr(data.secs, 25) : 25;
+  const open = await queryDocs(env, 'ludo6', eqFilter('hostUid', uid), 50);
+  if (open.some((g) => g.status === 'waiting')) {
+    throw new HttpError('failed-precondition', "Tu as déjà une table en attente. Lance-la ou annule-la d'abord.");
+  }
+  const id = newGameId();
+  await runTx(env, async (tx) => {
+    const me = await tx.get(`users/${uid}`);
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    if (stake > 0) {
+      if (balanceOf(me) < stake) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+      tx.write(`users/${uid}`, { incr: { balance: -stake } });
+    }
+    tx.write(`ludo6/${id}`, {
+      create: true,
+      set: {
+        game: 'ludo6', hostUid: uid, code: tournCode(), isPublic: data.isPublic !== false,
+        stake, pot: stake, maxPlayers, pawnCount, secs, team: data.team === true,
+        doorSafe: data.doorSafe !== false, starSafe: data.starSafe !== false, capForced: data.capForced !== false,
+        status: 'waiting', over: false, settled: false, ver: 1, evN: 0,
+        players: [{ uid, name: tournName(me) }], uids: [uid], paid: stake > 0 ? [uid] : [],
+        createdAtMs: Date.now(),
+      },
+      serverTime: ['createdAt'],
+    });
+  });
+  return { gameId: id };
+}
+
+async function l6Join({ uid, data, env }) {
+  let gid = idStr(data.gameId);
+  if (!gid && typeof data.code === 'string') {
+    const code = data.code.trim().toUpperCase();
+    const found = (await queryDocs(env, 'ludo6', eqFilter('code', code), 5)).filter((g) => g.status === 'waiting');
+    if (!found.length) throw new HttpError('not-found', 'Code inconnu ou table fermée.');
+    gid = found[0].id;
+  }
+  if (!gid) throw new HttpError('invalid-argument', 'Table inconnue.');
+  await runTx(env, async (tx) => {
+    const [g, me] = await tx.getMany([`ludo6/${gid}`, `users/${uid}`]);
+    if (!g || g.status !== 'waiting') throw new HttpError('failed-precondition', "Cette table n'est plus ouverte.");
+    const players = playersOf(g);
+    if (players.some((p) => p.uid === uid)) return;
+    if (players.length >= Math.min(5, intOr(g.maxPlayers, 5))) throw new HttpError('failed-precondition', 'Table complète.');
+    if (!me) throw new HttpError('failed-precondition', 'Compte introuvable.');
+    const stake = intOr(g.stake, 0);
+    if (stake > 0) {
+      if (balanceOf(me) < stake) throw new HttpError('failed-precondition', 'Solde insuffisant.');
+      tx.write(`users/${uid}`, { incr: { balance: -stake } });
+    }
+    const np = [...players, { uid, name: tournName(me) }];
+    tx.write(`ludo6/${gid}`, {
+      set: {
+        players: np, uids: np.map((p) => p.uid),
+        paid: stake > 0 ? [...(Array.isArray(g.paid) ? g.paid : []), uid] : [],
+        pot: stake * np.length, ver: intOr(g.ver, 0) + 1,
+      },
+    });
+  });
+  return { gameId: gid };
+}
+
+async function l6Leave({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Table inconnue.');
+  return runTx(env, async (tx) => {
+    const g = await tx.get(`ludo6/${gid}`);
+    if (!g) throw new HttpError('not-found', 'Table introuvable.');
+    if (g.status !== 'waiting') throw new HttpError('failed-precondition', "On ne peut quitter qu'avant le départ (utilise « Abandonner »).");
+    const players = playersOf(g);
+    if (!players.some((p) => p.uid === uid)) return { ok: true };
+    const stake = intOr(g.stake, 0);
+    if (stake > 0) tx.write(`users/${uid}`, { incr: { balance: stake } });
+    const np = players.filter((p) => p.uid !== uid);
+    if (!np.length) {
+      tx.write(`ludo6/${gid}`, { set: { status: 'cancelled', over: true, settled: true, players: [], uids: [], paid: [], pot: 0, ver: intOr(g.ver, 0) + 1 } });
+      return { ok: true };
+    }
+    tx.write(`ludo6/${gid}`, {
+      set: {
+        players: np, uids: np.map((p) => p.uid),
+        paid: stake > 0 ? (Array.isArray(g.paid) ? g.paid : []).filter((u) => u !== uid) : [],
+        pot: stake * np.length, hostUid: g.hostUid === uid ? np[0].uid : g.hostUid, ver: intOr(g.ver, 0) + 1,
+      },
+    });
+    return { ok: true };
+  });
+}
+
+async function l6Start({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Table inconnue.');
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`ludo6/${gid}`);
+    if (!d) throw new HttpError('not-found', 'Table introuvable.');
+    if (d.hostUid !== uid) throw new HttpError('permission-denied', 'Seul le créateur peut lancer la partie.');
+    if (d.status === 'playing') return { started: true };
+    if (d.status !== 'waiting') throw new HttpError('failed-precondition', 'Cette table ne peut plus être lancée.');
+    const pl = playersOf(d);
+    if (pl.length < 2) throw new HttpError('failed-precondition', 'Il faut au moins 2 joueurs.');
+    const stake = intOr(d.stake, 0);
+    const paid = Array.isArray(d.paid) ? d.paid : [];
+    if (stake > 0 && pl.some((p) => !paid.includes(p.uid))) throw new HttpError('failed-precondition', 'Un joueur n\'a pas validé sa mise.');
+    const now = Date.now();
+    const cols = L6_SEATS[pl.length];
+    const team = d.team === true && pl.length === 4;
+    const set = {
+      status: 'playing', cols, team, over: false, settled: false, cur: cols[0], dice: 0, rolled: false,
+      forfeited: [], afk: [0, 0, 0, 0, 0, 0], last: {}, evN: 0, ver: intOr(d.ver, 0) + 1,
+      deadline: now + (l6SecsOf(d) + 10) * 1000, startedMs: now, pot: stake * pl.length, maxPlayers: pl.length,
+      players: pl.map((p, k) => ({ uid: p.uid, name: p.name, color: cols[k] })),
+    };
+    const pc = Math.min(4, Math.max(1, intOr(d.pawnCount, 4)));
+    for (const c of cols) set['p' + c] = Array(pc).fill(-1);
+    tx.write(`ludo6/${gid}`, { set, serverTime: ['startedAt'] });
+    return { started: true, players: pl.length };
+  });
+}
+
+/** Lancer le dé (le serveur tire). */
+async function l6Roll({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie inconnue.');
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`ludo6/${gid}`);
+    if (!d || d.status !== 'playing' || d.over === true) throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
+    const now = Date.now();
+    l6Tick(d, now);
+    if (d.over !== true) {
+      const me = playersOf(d).find((p) => p.uid === uid);
+      if (!me || me.color !== d.cur) throw new HttpError('failed-precondition', "Ce n'est pas ton tour.");
+      if (d.rolled === true) throw new HttpError('failed-precondition', 'Tu as déjà lancé le dé.');
+      const afk = Array.isArray(d.afk) ? d.afk.slice() : [0, 0, 0, 0, 0, 0];
+      afk[me.color] = 0;
+      d.afk = afk;
+      l6DoRoll(d, now);
+    }
+    await l6Save(tx, gid, d);
+    return { ok: true, dice: d.dice, ver: d.ver };
+  });
+}
+
+/** Jouer un pion avec le dé déjà tiré. */
+async function l6MovePawn({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  const i = intOr(data.pawn, -1);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie inconnue.');
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`ludo6/${gid}`);
+    if (!d || d.status !== 'playing' || d.over === true) throw new HttpError('failed-precondition', "La partie n'est pas en cours.");
+    const now = Date.now();
+    l6Tick(d, now);
+    let denied = '';
+    if (d.over !== true) {
+      const me = playersOf(d).find((p) => p.uid === uid);
+      if (!me || me.color !== d.cur) throw new HttpError('failed-precondition', "Ce n'est pas ton tour.");
+      if (d.rolled !== true) throw new HttpError('failed-precondition', "Lance d'abord le dé.");
+      const legal = l6Legal(d, d.cur, d.dice);
+      if (!legal.includes(i)) {
+        const from = l6P(d, d.cur)[i];
+        denied = from === -1 && d.dice !== 6 ? 'Il faut un 6 pour sortir ce pion.'
+          : from >= 0 && from + d.dice > L6_DONE ? 'Ce pion ne peut pas finir avec ce lancer.'
+          : 'Capture obligatoire : prends un pion adverse !';
+      } else {
+        const afk = Array.isArray(d.afk) ? d.afk.slice() : [0, 0, 0, 0, 0, 0];
+        afk[me.color] = 0;
+        d.afk = afk;
+        l6DoMove(d, i, now);
+      }
+    }
+    if (denied) {
+      await l6Save(tx, gid, d); // le tick éventuel est enregistré
+      return { ok: false, denied };
+    }
+    await l6Save(tx, gid, d);
+    return { ok: true, ver: d.ver };
+  });
+}
+
+async function l6Forfeit({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) throw new HttpError('invalid-argument', 'Partie inconnue.');
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`ludo6/${gid}`);
+    if (!d || d.status !== 'playing' || d.over === true) return { ok: true };
+    const me = playersOf(d).find((p) => p.uid === uid);
+    if (!me) throw new HttpError('permission-denied', 'Tu ne joues pas cette partie.');
+    l6DoForfeit(d, me.color, Date.now());
+    await l6Save(tx, gid, d);
+    return { ok: true };
+  });
+}
+
+/** Appelée régulièrement par chaque joueur : fait avancer la partie si le joueur du tour est absent. */
+async function l6Poke({ uid, data, env }) {
+  const gid = idStr(data.gameId);
+  if (!gid) return { ok: true };
+  const d0 = await readDoc(env, `ludo6/${gid}`);
+  if (!d0 || d0.status !== 'playing' || d0.over === true || Date.now() <= intOr(d0.deadline, 0)) return { ok: true };
+  return runTx(env, async (tx) => {
+    const d = await tx.get(`ludo6/${gid}`);
+    if (!d || d.status !== 'playing' || d.over === true) return { ok: true };
+    if (l6Tick(d, Date.now()) > 0) await l6Save(tx, gid, d);
+    return { ok: true, ticked: true };
+  });
+}
+
+/** Ménage (appelé par la tâche planifiée) : tables en attente trop vieilles, parties dont tout le monde est parti. */
+async function l6Sweep(env) {
+  let n = 0;
+  const now = Date.now();
+  const waiting = await queryDocs(env, 'ludo6', eqFilter('status', 'waiting'), 100).catch(() => []);
+  for (const w of waiting) {
+    if (now - intOr(w.createdAtMs, now) < L6_WAIT_CANCEL_MS) continue;
+    try {
+      await runTx(env, async (tx) => {
+        const g = await tx.get(`ludo6/${w.id}`);
+        if (!g || g.status !== 'waiting') return;
+        refund(tx, Array.isArray(g.paid) ? g.paid : [], intOr(g.stake, 0), g);
+        tx.write(`ludo6/${w.id}`, { set: { status: 'cancelled', over: true, settled: true, refunded: true, ver: intOr(g.ver, 0) + 1 } });
+      });
+      n++;
+    } catch (e) { console.error('l6 sweep wait', w.id, e && e.message); }
+  }
+  const playing = await queryDocs(env, 'ludo6', eqFilter('status', 'playing'), 100).catch(() => []);
+  for (const p of playing) {
+    if (p.over === true || p.settled === true || now <= intOr(p.deadline, 0)) continue;
+    try {
+      await runTx(env, async (tx) => {
+        const d = await tx.get(`ludo6/${p.id}`);
+        if (!d || d.status !== 'playing' || d.over === true) return;
+        if (l6Tick(d, Date.now()) > 0) await l6Save(tx, p.id, d);
+      });
+      n++;
+    } catch (e) { console.error('l6 sweep play', p.id, e && e.message); }
+  }
+  return n;
+}
+
 const HANDLERS = {
+  l6Create,
+  l6Join,
+  l6Leave,
+  l6Start,
+  l6Roll,
+  l6MovePawn,
+  l6Forfeit,
+  l6Poke,
   shopBoardCode,
   shopBoardState,
   shopBoardAct,
