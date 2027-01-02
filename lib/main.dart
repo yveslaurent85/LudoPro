@@ -109,6 +109,7 @@ const Map<String, String> kJeuLiens = {
   'ludo': 'Ludo en ligne',
   'ludo-local': 'Ludo présentiel',
   'table': 'Table Prestige',
+  'admin': 'Administration',
   'deuxdes': 'Deux dés en ligne',
   'deuxdes-local': 'Deux dés présentiel',
   'damier': 'Damier en ligne',
@@ -131,6 +132,8 @@ Widget Function(BuildContext)? _jeuPage(String k) {
       return (_) => const OnlineLobbyScreen();
     case 'ludo-local':
       return (_) => const SetupScreen();
+    case 'admin':
+      return (_) => const AdminGate();
     case 'table':
       return (_) => TablePage(games: _tableGames(), ludoBuilder: (ctx, acc, cfg) => SetupScreen(presetAccounts: acc, auto: cfg));
     case 'deuxdes':
